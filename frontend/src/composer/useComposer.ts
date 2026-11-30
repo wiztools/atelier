@@ -30,9 +30,11 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
   const [prompt, setPrompt] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   // In-progress staged uploads (large dropped/picked media): the composer
-  // shows a per-file progress row while the chunks stream to the backend,
-  // which for a multi-hundred-MB clip takes seconds — long enough to need
-  // visible feedback before the attachment chip exists.
+  // shows a per-file progress row while the slices upload to the backend.
+  // A multi-hundred-MB clip now lands in about a second (the raw-byte upload
+  // route in attachments.ts), so the row is usually brief; a multi-GB one or a
+  // slow disk still needs the visible feedback before the attachment chip
+  // exists.
   const [stagingAttachments, setStagingAttachments] = useState<StagingAttachment[]>([]);
   const [composerDragging, setComposerDragging] = useState(false);
   const composerDragDepth = useRef(0);

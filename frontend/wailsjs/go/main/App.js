@@ -10,10 +10,6 @@ export function AdoptComicPagePNG(arg1) {
   return window['go']['main']['App']['AdoptComicPagePNG'](arg1);
 }
 
-export function AppendMediaUploadChunk(arg1, arg2) {
-  return window['go']['main']['App']['AppendMediaUploadChunk'](arg1, arg2);
-}
-
 export function BeginMediaUpload(arg1, arg2) {
   return window['go']['main']['App']['BeginMediaUpload'](arg1, arg2);
 }

@@ -52,9 +52,10 @@ type App struct {
 	// treats as "no pricing available" (fail-soft zero).
 	falPricing *falPricingCache
 	// mediaUploads tracks in-progress staged uploads (media_upload.go) keyed
-	// by upload ID — the Begin/Append/Complete chunk lifecycle. A session that
-	// never completes (bridge reload, crash) is simply unaddressable; the
-	// uploads sweep reclaims the partial file by age.
+	// by upload ID — the Begin/upload/Complete lifecycle, the slices arriving
+	// as POSTs on the asset handler's upload route. A session that never
+	// completes (bridge reload, crash) is simply unaddressable; the uploads
+	// sweep reclaims the partial file by age.
 	mediaUploads   map[string]*MediaUploadSession
 	mediaUploadsMu sync.Mutex
 	// editOps tracks the editors' in-flight operations keyed by

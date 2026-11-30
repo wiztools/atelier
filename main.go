@@ -173,6 +173,10 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, mediaUploadPathPrefix) {
+					app.serveMediaUploadChunk(w, r)
+					return
+				}
 				if strings.HasPrefix(r.URL.Path, artifactPrefix) {
 					artifactHandler(w, r)
 					return

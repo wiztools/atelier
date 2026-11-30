@@ -10,6 +10,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -19,6 +20,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"atelier/internal/mediasniff"
+	"atelier/internal/mediasniff/mediasnifftest"
 )
 
 func TestVideoPosterPath(t *testing.T) {
@@ -32,6 +36,101 @@ func TestVideoPosterPath(t *testing.T) {
 		if got := videoPosterPath(tc.video); got != tc.want {
 			t.Errorf("videoPosterPath(%q) = %q, want %q", tc.video, got, tc.want)
 		}
+	}
+}
+
+// mp4Answers is what the three readers the poster consults say about a
+// buffer, as one comparable value so the metadata-only read can be compared
+// with the whole-file read.
+type mp4Answers struct {
+	duration      float64
+	durationOK    bool
+	width, height float64
+	sizeOK        bool
+	audio         bool
+}
+
+func mp4ReaderAnswers(data []byte) mp4Answers {
+	duration, durationOK := mediasniff.MP4Duration(data)
+	width, height, sizeOK := mediasniff.MP4VideoDimensions(data)
+	return mp4Answers{duration, durationOK, width, height, sizeOK, mediasniff.MP4HasAudioTrack(data)}
+}
+
+// TestMP4MetadataBytes pins the poster's header-only read: through every box
+// layout, the two-box buffer answers exactly what the whole file does, and
+// anything that does not parse falls back to the whole file.
+func TestMP4MetadataBytes(t *testing.T) {
+	ftyp := mediasnifftest.FTYP()
+	durationMoov := mediasnifftest.MP4WithDuration(0, 1000, 10500)[len(ftyp):]
+	dimensionsMoov := mediasnifftest.MP4WithVideoTrack(1280, 720, 30)[len(ftyp):]
+	filler := mediasnifftest.MP4Box("free", make([]byte, 1<<20))
+	mdat := mediasnifftest.MP4Box("mdat", make([]byte, 2<<20))
+	// A moov declared in the 64-bit largesize form: size 1, then the size.
+	// The 16-byte header replaces the fixture moov's 8-byte one, so the box
+	// grows by 8 — the declared size must say so.
+	largeMoov := append([]byte{0, 0, 0, 1, 'm', 'o', 'o', 'v'}, make([]byte, 8)...)
+	binary.BigEndian.PutUint64(largeMoov[8:16], uint64(len(durationMoov)+8))
+	largeMoov = append(largeMoov, durationMoov[8:]...)
+
+	concat := func(parts ...[]byte) []byte {
+		var out []byte
+		for _, part := range parts {
+			out = append(out, part...)
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		file []byte
+		// nil means the whole file is the expected read (the fallback).
+		metadata []byte
+	}{
+		{"faststart, moov before the media", concat(ftyp, durationMoov, mdat, filler), concat(ftyp, durationMoov)},
+		{"moov after the media", concat(ftyp, filler, mdat, dimensionsMoov), concat(ftyp, dimensionsMoov)},
+		{"moov in largesize form", concat(ftyp, largeMoov, mdat), concat(ftyp, largeMoov)},
+		{"box larger than the file", concat(ftyp, []byte{0x7f, 0, 0, 0, 'm', 'd', 'a', 't'}), nil},
+		{"not an MP4", []byte("not a video at all"), nil},
+		{"shorter than a box header", []byte("ftyp"), nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "clip.mp4")
+			if err := os.WriteFile(path, tc.file, 0644); err != nil {
+				t.Fatalf("writing clip returned error: %v", err)
+			}
+			got, err := mp4MetadataBytes(path)
+			if err != nil {
+				t.Fatalf("mp4MetadataBytes returned error: %v", err)
+			}
+			want, wantLabel := tc.file, "of the whole file"
+			if tc.metadata != nil {
+				want, wantLabel = tc.metadata, "of the metadata boxes"
+			}
+			if !bytes.Equal(got, want) {
+				t.Fatalf("mp4MetadataBytes read %d bytes, want the %d bytes %s", len(got), len(want), wantLabel)
+			}
+			if gotAnswers, wantAnswers := mp4ReaderAnswers(got), mp4ReaderAnswers(tc.file); gotAnswers != wantAnswers {
+				t.Fatalf("readers over the metadata buffer = %v, want the whole file's %v", gotAnswers, wantAnswers)
+			}
+		})
+	}
+
+	// The point of the read: a multi-MB clip costs its metadata boxes only.
+	path := filepath.Join(t.TempDir(), "clip.mp4")
+	if err := os.WriteFile(path, concat(ftyp, mdat, filler, durationMoov), 0644); err != nil {
+		t.Fatalf("writing clip returned error: %v", err)
+	}
+	got, err := mp4MetadataBytes(path)
+	if err != nil {
+		t.Fatalf("mp4MetadataBytes returned error: %v", err)
+	}
+	if duration, ok := mediasniff.MP4Duration(got); !ok || duration != 10.5 {
+		t.Fatalf("MP4Duration over the metadata buffer = (%v, %v), want (10.5, true)", duration, ok)
+	}
+	if info, err := os.Stat(path); err != nil {
+		t.Fatalf("stat returned error: %v", err)
+	} else if int64(len(got)) > info.Size()/10 {
+		t.Fatalf("metadata buffer is %d bytes of a %d-byte clip — the media is being read", len(got), info.Size())
 	}
 }
 

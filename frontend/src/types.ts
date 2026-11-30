@@ -278,7 +278,7 @@ type Attachment = {
   // chip rendering and request building in submitChat.
   kind: 'image' | 'audio' | 'video' | 'subtitle' | 'markdown';
   // Set when the file was too large to carry as a data URL: it was streamed
-  // to the backend in chunks at attach time (stageMediaFileAsAttachment) and
+  // to the backend in slices at attach time (stageMediaFileAsAttachment) and
   // src/payload are the staged /atelier-artifact/ URL. The backend adopts the
   // staged file into the conversation at turn persistence; stagedPath exists
   // so removing the chip can discard the never-sent upload.

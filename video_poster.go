@@ -22,6 +22,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"image/jpeg"
 	"image/png"
@@ -53,6 +54,70 @@ const videoPosterTimeout = 30 * time.Second
 // enough that virtually every clip has a frame there.
 const defaultVideoPosterSeekSeconds = 0.5
 
+// mp4MetadataMaxBoxBytes bounds one metadata box. A moov runs to a few hundred
+// KB even for a long clip; anything past this is not metadata the sniffers
+// were meant to be handed, and the read falls back to the whole file.
+const mp4MetadataMaxBoxBytes = 256 << 20
+
+// mp4MetadataBytes reads an MP4's top-level ftyp and moov boxes — the only two
+// the mediasniff readers consult — whole, back to back. The readers index
+// boxes by offset and size and skip every other top-level box by its size
+// (mdat above all), so the two-box buffer reads exactly like the file does.
+// The poster generation ran on os.ReadFile before: a ReadFile the size of the
+// clip to learn a duration and a frame size, 4GiB of transient allocation for
+// a 4GiB clip. Any surprise — a header that does not parse, a box larger than
+// the file or than a metadata box should be, a short read — falls back to the
+// whole file, so the answer never differs from what the full read gave.
+func mp4MetadataBytes(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return os.ReadFile(path)
+	}
+	size := info.Size()
+	var metadata []byte
+	for offset := int64(0); offset+8 <= size; {
+		var header [16]byte
+		if _, err := file.ReadAt(header[:8], offset); err != nil {
+			return os.ReadFile(path)
+		}
+		boxSize := uint64(binary.BigEndian.Uint32(header[:4]))
+		headerLen := uint64(8)
+		switch boxSize {
+		case 1: // 64-bit largesize follows the type
+			if _, err := file.ReadAt(header[8:16], offset+8); err != nil {
+				return os.ReadFile(path)
+			}
+			boxSize = binary.BigEndian.Uint64(header[8:16])
+			headerLen = 16
+		case 0: // the box runs to the end of the file
+			boxSize = uint64(size - offset)
+		}
+		if boxSize < headerLen || offset+int64(boxSize) > size {
+			return os.ReadFile(path)
+		}
+		if boxType := string(header[4:8]); boxType == "ftyp" || boxType == "moov" {
+			if boxSize > mp4MetadataMaxBoxBytes {
+				return os.ReadFile(path)
+			}
+			box := make([]byte, boxSize)
+			if _, err := file.ReadAt(box, offset); err != nil {
+				return os.ReadFile(path)
+			}
+			metadata = append(metadata, box...)
+		}
+		offset += int64(boxSize)
+	}
+	if len(metadata) == 0 {
+		return os.ReadFile(path)
+	}
+	return metadata, nil
+}
+
 // videoPosterPath returns the canonical poster path beside a video artifact:
 // the video filename with its extension replaced by "_poster.jpg". IDs are
 // random hex, so the derived name cannot collide with another artifact.
@@ -72,7 +137,7 @@ func generateVideoPoster(config AppConfig, videoPath string) bool {
 	}
 	seekAt := defaultVideoPosterSeekSeconds
 	displayWidth, displayHeight := 0, 0
-	if data, err := os.ReadFile(videoPath); err == nil {
+	if data, err := mp4MetadataBytes(videoPath); err == nil {
 		if duration, ok := mediasniff.MP4Duration(data); ok && duration > 0 {
 			seekAt = clampVideoPosterSeekSeconds(0.1 * duration)
 		}

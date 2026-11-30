@@ -1,9 +1,9 @@
 // Composer attachment reading: turns a picked, dropped, or pasted File into
 // an Attachment — a data URL for small files, or, for audio/video past
-// mediaStageThresholdBytes, a chunked upload staged to disk through the
-// media_upload.go bindings. readFileAsAttachment is the one entry point.
+// mediaStageThresholdBytes, an upload staged to disk through the media_upload.go
+// route and bindings. readFileAsAttachment is the one entry point.
 
-import {AppendMediaUploadChunk, BeginMediaUpload, CompleteMediaUpload, DiscardMediaUpload} from '../wailsjs/go/main/App';
+import {BeginMediaUpload, CompleteMediaUpload, DiscardMediaUpload} from '../wailsjs/go/main/App';
 import {
   bytesToBase64,
   imagePayloadForOllama,
@@ -14,16 +14,22 @@ import {
 } from './mediaIntake';
 import type {Attachment} from './types';
 
-// Attachments above mediaStageThresholdBytes are staged to disk in chunks
+// Attachments above mediaStageThresholdBytes are staged to disk in slices
 // (stageMediaFileAsAttachment) instead of carried as data URLs. 24MiB keeps
 // the data-URL path for everything it is proven to serve (larger attachments
 // persisted fine as ~32MB of base64 in the request JSON) and moves anything
 // bigger off the WebView/bridge/JSON pipeline that cannot carry it.
 const mediaStageThresholdBytes = 24 * 1024 * 1024;
-// Raw bytes per staging chunk — ~11MB of base64 per IPC call: small enough
-// that no single bridge message or JSON allocation gets large, large enough
-// that a 700MB clip is ~90 calls instead of thousands.
-const mediaUploadChunkBytes = 8 * 1024 * 1024;
+// Raw bytes per staging slice. Each slice is one HTTP request body to the
+// backend's upload route — no encoding, no JSON, no bridge message (see
+// media_upload.go for why the route replaced the bound append method). 16MiB
+// measured fastest in a WKWebView sweep of 8–64MiB slices (32MiB and 64MiB
+// were noticeably slower), and it bounds the transient copies each request
+// costs to a few tens of MB while still ticking progress every 16MiB.
+const mediaUploadChunkBytes = 16 * 1024 * 1024;
+// The upload route main.go serves beside /atelier-artifact/, mirrored from
+// Go's mediaUploadPathPrefix.
+const mediaUploadPathPrefix = '/atelier-media-upload/';
 
 async function readImageFile(file: File, nameOverride?: string): Promise<Attachment> {
   const dataURL = await new Promise<string>((resolve, reject) => {
@@ -134,7 +140,7 @@ async function readMarkdownFile(file: File, nameOverride?: string): Promise<Atta
 // base64 payload would have to cross the Wails bridge inside the StreamChat
 // JSON — a 700MB clip becomes a ~933MB string that the WebView cannot
 // stringify, the bridge cannot carry, and a <video> element cannot load. They
-// are staged to disk in chunks instead (media_upload.go) and carry the staged
+// are staged to disk in slices instead (media_upload.go) and carry the staged
 // artifact URL, which renders, plays, and persists like any other artifact.
 async function readFileAsAttachment(file: File, nameOverride?: string, onProgress?: (fraction: number) => void): Promise<Attachment> {
   if (subtitleMimeForFile(file)) {
@@ -153,35 +159,53 @@ async function readFileAsAttachment(file: File, nameOverride?: string, onProgres
   return readImageFile(file, nameOverride);
 }
 
-// stageMediaFileAsAttachment streams a large media file to the backend in
-// base64 chunks (mediaUploadChunkBytes each, so no single IPC call grows past
-// a few MB) and attaches the completed /atelier-artifact/ URL. The upload ID
-// sequencing is strict — begin, appends, complete — and a thrown error aborts
-// the attachment: the composer keeps the rest of the drop and the uploads
-// sweep eventually reclaims the partial file.
+// stageMediaFileAsAttachment sends a large media file to the backend in raw
+// slices (mediaUploadChunkBytes each, one POST per slice on the asset
+// handler's upload route) and attaches the completed /atelier-artifact/ URL.
+// The upload ID sequencing is strict — begin, slices, complete — and a thrown
+// error aborts the attachment: the composer keeps the rest of the drop and the
+// partial file is discarded.
 async function stageMediaFileAsAttachment(file: File, kind: 'audio' | 'video', nameOverride?: string, onProgress?: (fraction: number) => void): Promise<Attachment> {
   const uploadID = await BeginMediaUpload(nameOverride ?? file.name, kind);
+  // Set once Complete consumed the session: from then the staged file is
+  // addressed by its path, and the upload ID no longer resolves.
+  let stagedPath = '';
   try {
     for (let offset = 0; offset < file.size; offset += mediaUploadChunkBytes) {
-      const slice = file.slice(offset, Math.min(offset + mediaUploadChunkBytes, file.size));
-      const chunk = bytesToBase64(await slice.arrayBuffer());
-      await AppendMediaUploadChunk(uploadID, chunk);
-      onProgress?.(Math.min((offset + mediaUploadChunkBytes) / file.size, 1));
+      // An ArrayBuffer, never the Blob: WebKit streams a Blob body and
+      // Wails' reader then ends it at the first "no bytes yet", so the
+      // request would succeed with an EMPTY body. A read-into-memory slice
+      // rides as plain request data.
+      const body = await file.slice(offset, Math.min(offset + mediaUploadChunkBytes, file.size)).arrayBuffer();
+      const response = await fetch(mediaUploadPathPrefix + uploadID, {method: 'POST', body});
+      if (!response.ok) {
+        // The route's own message (an unknown upload, a disk error) is more
+        // useful than the status line.
+        const detail = (await response.text()).trim();
+        throw new Error(detail || `staging failed with HTTP ${response.status}`);
+      }
+      onProgress?.(Math.min((offset + body.byteLength) / file.size, 1));
     }
     const staged = await CompleteMediaUpload(uploadID);
+    stagedPath = staged.path;
+    // Complete reports what actually landed on disk; a clip that staged short
+    // or long must not ride a turn as if it were the whole file.
+    if (staged.size !== file.size) {
+      throw new Error(`staged ${staged.size} of ${file.size} bytes`);
+    }
     return {
       name: nameOverride ?? file.name,
       src: staged.url,
       payload: staged.url,
       kind,
-      stagedPath: staged.path,
+      stagedPath,
     };
   } catch (error) {
-    // A failed staging (disk error, vanished file) discards the partial file
-    // right away — DiscardMediaUpload also resolves in-flight upload IDs —
-    // and the caller surfaces the error while the drop continues with the
-    // remaining files.
-    await DiscardMediaUpload(uploadID).catch(() => {});
+    // A failed staging (disk error, vanished file, a short result) discards
+    // the partial file right away — by path once Complete ran, else by the
+    // in-flight upload ID — and the caller surfaces the error while the drop
+    // continues with the remaining files.
+    await DiscardMediaUpload(stagedPath || uploadID).catch(() => {});
     throw error;
   }
 }

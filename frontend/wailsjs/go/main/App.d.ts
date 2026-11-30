@@ -6,8 +6,6 @@ export function AddEditResultToConversation(arg1:string,arg2:string):Promise<mai
 
 export function AdoptComicPagePNG(arg1:main.AdoptComicPagePNGRequest):Promise<main.AdoptComicPagePNGResult>;
 
-export function AppendMediaUploadChunk(arg1:string,arg2:string):Promise<void>;
-
 export function BeginMediaUpload(arg1:string,arg2:string):Promise<string>;
 
 export function CancelAudioEdit(arg1:string,arg2:string):Promise<void>;

@@ -1,13 +1,17 @@
 package main
 
 // Tests for the staged media upload lifecycle (media_upload.go): the
-// begin/append/complete chunk API, the staged-path resolution every consumer
-// shares, turn-persistence adoption (move into the conversation's artifacts
-// dir), and the artifact-URL branches in the media decode/resolver seams.
+// begin/upload/complete lifecycle over the asset handler's upload route, the
+// staged-path resolution every consumer shares, turn-persistence adoption
+// (link into the conversation's artifacts dir), and the artifact-URL branches
+// in the media decode/resolver seams.
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +21,25 @@ import (
 
 var testVideoBytes = append([]byte{0x00, 0x00, 0x00, 0x18}, append([]byte("ftypmp42"), make([]byte, 64)...)...)
 var testAudioBytes = append([]byte("ID3"), make([]byte, 64)...)
+
+// postMediaUploadSlice sends one slice to the upload route the way the
+// frontend does (stageMediaFileAsAttachment: a POST of the raw bytes) and
+// returns the status.
+func postMediaUploadSlice(app *App, uploadID string, data []byte) int {
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, mediaUploadPathPrefix+uploadID, bytes.NewReader(data))
+	app.serveMediaUploadChunk(recorder, request)
+	return recorder.Code
+}
+
+// appendMediaUploadSlice is postMediaUploadSlice for the slices a test expects
+// to land.
+func appendMediaUploadSlice(t *testing.T, app *App, uploadID string, data []byte) {
+	t.Helper()
+	if status := postMediaUploadSlice(app, uploadID, data); status != http.StatusNoContent {
+		t.Fatalf("upload slice for %q answered %d, want 204", uploadID, status)
+	}
+}
 
 func newMediaUploadTestApp(t *testing.T) (*App, ConfigStorage) {
 	t.Helper()
@@ -35,9 +58,7 @@ func stageTestVideo(t *testing.T, app *App, storage ConfigStorage, data []byte, 
 	if err != nil {
 		t.Fatalf("beginMediaUpload returned error: %v", err)
 	}
-	if err := app.AppendMediaUploadChunk(uploadID, base64.StdEncoding.EncodeToString(data)); err != nil {
-		t.Fatalf("AppendMediaUploadChunk returned error: %v", err)
-	}
+	appendMediaUploadSlice(t, app, uploadID, data)
 	staged, err := app.completeMediaUpload(defaultAppConfig(), uploadID)
 	if err != nil {
 		t.Fatalf("completeMediaUpload returned error: %v", err)
@@ -58,12 +79,8 @@ func TestMediaUploadLifecycle(t *testing.T) {
 	// Two chunks splitting a valid MP4 header across the boundary.
 	first := append([]byte{}, testVideoBytes[:11]...)
 	second := append([]byte{}, testVideoBytes[11:]...)
-	if err := app.AppendMediaUploadChunk(uploadID, base64.StdEncoding.EncodeToString(first)); err != nil {
-		t.Fatalf("first chunk returned error: %v", err)
-	}
-	if err := app.AppendMediaUploadChunk(uploadID, base64.StdEncoding.EncodeToString(second)); err != nil {
-		t.Fatalf("second chunk returned error: %v", err)
-	}
+	appendMediaUploadSlice(t, app, uploadID, first)
+	appendMediaUploadSlice(t, app, uploadID, second)
 	staged, err := app.completeMediaUpload(defaultAppConfig(), uploadID)
 	if err != nil {
 		t.Fatalf("completeMediaUpload returned error: %v", err)
@@ -87,8 +104,53 @@ func TestMediaUploadLifecycle(t *testing.T) {
 	if _, err := app.completeMediaUpload(defaultAppConfig(), uploadID); err == nil {
 		t.Fatal("second complete should have failed — the session was consumed")
 	}
-	if err := app.AppendMediaUploadChunk(uploadID, "AAAA"); err == nil {
-		t.Fatal("append after complete should have failed — the session was consumed")
+	if status := postMediaUploadSlice(app, uploadID, []byte("AAAA")); status == http.StatusNoContent {
+		t.Fatalf("upload after complete answered %d, want a refusal — the session was consumed", status)
+	}
+}
+
+func TestMediaUploadSliceRoute(t *testing.T) {
+	app, storage := newMediaUploadTestApp(t)
+	uploadsDir := mediaUploadsDir(storage)
+
+	// The route takes POSTs only.
+	recorder := httptest.NewRecorder()
+	app.serveMediaUploadChunk(recorder, httptest.NewRequest(http.MethodGet, mediaUploadPathPrefix+"up_any", nil))
+	if recorder.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET answered %d, want 405", recorder.Code)
+	}
+
+	// An unknown upload ID is refused before anything is written: Begin has
+	// not even created the uploads directory yet, and a stray request must not
+	// create it or a file in it.
+	if status := postMediaUploadSlice(app, "up_unknown", testVideoBytes); status != http.StatusNotFound {
+		t.Fatalf("unknown upload answered %d, want 404", status)
+	}
+	if entries, err := os.ReadDir(uploadsDir); !os.IsNotExist(err) && (err != nil || len(entries) != 0) {
+		t.Fatalf("uploads dir after a refused slice = %v (err %v), want absent or empty", entries, err)
+	}
+
+	// Slices land in arrival order: the lifecycle's split MP4 header.
+	uploadID, err := app.beginMediaUpload(storage, "clip.mp4", "video")
+	if err != nil {
+		t.Fatalf("beginMediaUpload returned error: %v", err)
+	}
+	appendMediaUploadSlice(t, app, uploadID, testVideoBytes[:11])
+	appendMediaUploadSlice(t, app, uploadID, testVideoBytes[11:])
+	staged, err := app.completeMediaUpload(defaultAppConfig(), uploadID)
+	if err != nil {
+		t.Fatalf("completeMediaUpload returned error: %v", err)
+	}
+	if staged.Size != int64(len(testVideoBytes)) {
+		t.Fatalf("staged size = %d, want %d", staged.Size, len(testVideoBytes))
+	}
+
+	// A finished upload refuses further slices and leaves the staged bytes alone.
+	if status := postMediaUploadSlice(app, uploadID, []byte("late")); status != http.StatusNotFound {
+		t.Fatalf("slice after complete answered %d, want 404", status)
+	}
+	if string(mustRead(t, staged.Path)) != string(testVideoBytes) {
+		t.Fatal("a refused late slice changed the staged bytes")
 	}
 }
 
@@ -135,18 +197,16 @@ func TestMediaUploadValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("beginMediaUpload returned error: %v", err)
 	}
-	if err := app.AppendMediaUploadChunk("no-such-upload", "AAAA"); err == nil {
-		t.Fatal("append with an unknown upload ID should have failed")
+	if status := postMediaUploadSlice(app, "no-such-upload", []byte("AAAA")); status != http.StatusNotFound {
+		t.Fatalf("upload with an unknown upload ID answered %d, want 404", status)
 	}
 	// Text bytes are not video: complete must refuse, and the session is consumed.
-	if err := app.AppendMediaUploadChunk(uploadID, base64.StdEncoding.EncodeToString([]byte("this is not a video"))); err != nil {
-		t.Fatalf("append returned error: %v", err)
-	}
+	appendMediaUploadSlice(t, app, uploadID, []byte("this is not a video"))
 	if _, err := app.completeMediaUpload(defaultAppConfig(), uploadID); err == nil {
 		t.Fatal("complete should have refused non-video bytes")
 	}
-	if err := app.AppendMediaUploadChunk(uploadID, "AAAA"); err == nil {
-		t.Fatal("session should have been consumed by the failed complete")
+	if status := postMediaUploadSlice(app, uploadID, []byte("AAAA")); status == http.StatusNoContent {
+		t.Fatalf("upload after a failed complete answered %d, want a refusal — the session was consumed", status)
 	}
 }
 
@@ -245,9 +305,7 @@ func TestHistoryContentAdoptsStagedAudioUpload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("beginMediaUpload returned error: %v", err)
 	}
-	if err := app.AppendMediaUploadChunk(uploadID, base64.StdEncoding.EncodeToString(testAudioBytes)); err != nil {
-		t.Fatalf("append returned error: %v", err)
-	}
+	appendMediaUploadSlice(t, app, uploadID, testAudioBytes)
 	staged, err := app.completeMediaUpload(defaultAppConfig(), uploadID)
 	if err != nil {
 		t.Fatalf("complete returned error: %v", err)

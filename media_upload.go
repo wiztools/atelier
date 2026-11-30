@@ -1,28 +1,51 @@
 package main
 
 // media_upload.go stages large user-attached audio/video files on disk BEFORE a
-// turn exists. The attachment path (drop or file picker) can only hand the
+// turn exists. The attachment path (drop, file picker, paste) can only hand the
 // frontend an opaque File blob — no filesystem path — so a 700MB clip would
 // otherwise have to cross the Wails IPC bridge as one ~933MB base64 data URL:
 // the WebView JSON-stringifies it, the bridge copies it, Go decodes it, and
 // every step chokes long before a conversation is even created. Instead the
-// frontend streams the file in base64 chunks through the bound methods below
-// (each call a few MB), and the completed upload is served back as a
-// /atelier-artifact/ URL — the same URL shape history hydration already uses —
-// so it renders, plays, and rides the request as a short string. At turn
-// persistence the staged file is linked into the conversation's artifacts
-// directory (historyContentForMessage) while the staged entry stays put — the
-// request's own payload references it for the rest of the turn — and every
-// consumer of media payloads (local CLI tools, fal, Replicate) resolves the
-// artifact URL to the bytes on disk. Files staged but never sent (a dropped
-// attachment removed from the composer, a crashed session) are reclaimed by
-// the age-based sweep.
+// frontend streams the file's RAW BYTES to the asset handler's upload route
+// (serveMediaUploadChunk, one request per slice), and the completed upload is
+// served back as a /atelier-artifact/ URL — the same URL shape history
+// hydration already uses — so it renders, plays, and rides the request as a
+// short string. At turn persistence the staged file is linked into the
+// conversation's artifacts directory (historyContentForMessage) while the
+// staged entry stays put — the request's own payload references it for the
+// rest of the turn — and every consumer of media payloads (local CLI tools,
+// fal, Replicate) resolves the artifact URL to the bytes on disk. Files staged
+// but never sent (a dropped attachment removed from the composer, a crashed
+// session) are reclaimed by the age-based sweep.
+//
+// The route is an HTTP request, not a bound method, because a binding call is
+// a JSON message posted through WKWebView's script-message bridge: a slice had
+// to be base64-encoded in JS, JSON-stringified, and copied across the bridge
+// before Go could decode it, and the encode alone — String.fromCharCode over
+// 0x8000-byte slices, on the web view's main thread — measured 160–300ms per
+// 8MiB in JavaScriptCore. A request body to the custom scheme skips all of it:
+// WebKit hands Go the bytes as one NSData block. In the real app an 879MiB
+// clip now stages in about 1.7s end to end (upload plus completion), where
+// the bridge took tens of seconds for a 700MB clip.
+//
+// The body must be an ArrayBuffer, never the Blob or File itself: WebKit
+// streams those as an NSInputStream, and Wails' reader treats "no bytes
+// available yet" as end-of-stream, so a Blob body arrives EMPTY (verified
+// live — the request succeeds with zero bytes).
+//
+// A real filesystem path would be simpler still (a copy, nothing through the
+// web view), and Wails offers one in options.DragAndDrop/EnableFileDrop — but
+// every Wails v2 release through v2.17.1 dereferences [NSURL
+// fileSystemRepresentation] without a NULL check inside that handler, so a
+// drag carrying a path-less URL (a mailto: link, a blob: or data: image from a
+// web app) segfaults the process before Go sees the drop. It stays off until
+// that is guarded upstream.
 
 import (
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,10 +66,22 @@ const stagedUploadIDPrefix = "up"
 // still references its staged file, and the sweep must not delete it.
 const stagedUploadMaxAge = 7 * 24 * time.Hour
 
-// MediaUploadSession is the in-progress state for one staged file. Chunk
-// appends are open/append/close per call — stateless against bridge hiccups
-// and simple to reason about; the per-chunk open cost is nothing next to the
-// transfer itself.
+// mediaUploadPathPrefix is the asset-handler route carrying a staged upload's
+// bytes: POST /atelier-media-upload/<uploadID>, one request body per slice,
+// appended in arrival order. It sits beside the /atelier-artifact/ prefix the
+// completed upload is served from; main.go routes both.
+const mediaUploadPathPrefix = "/atelier-media-upload/"
+
+// stagedUploadSniffBytes is how much of a staged file the completion sniff
+// reads. Every magic isVideoBytes/isAudioBytes test sits within the first 197
+// bytes, so the rest of a multi-hundred-MB clip is never loaded to be told
+// what its first bytes already say.
+const stagedUploadSniffBytes = 512
+
+// MediaUploadSession is the in-progress state for one staged file. Slices are
+// open/append/close per request — stateless against bridge hiccups and simple
+// to reason about; the per-request open cost is nothing next to the transfer
+// itself.
 type MediaUploadSession struct {
 	path    string
 	kind    string
@@ -153,26 +188,39 @@ func (a *App) BeginMediaUpload(name string, kind string) (string, error) {
 	return a.beginMediaUpload(config.Storage, name, kind)
 }
 
-// AppendMediaUploadChunk decodes one base64 chunk and appends it to the staged
-// file. The chunk carries raw-file bytes in attachment order.
-func (a *App) AppendMediaUploadChunk(uploadID string, chunk string) error {
+// serveMediaUploadChunk appends one request body's raw bytes to a staged
+// upload. The session must be open — Begin created it and Complete has not
+// consumed it — so an unknown or finished upload ID is a 404 and nothing is
+// written; main.go routes every /atelier-media-upload/ request here. The body
+// is the slice's bytes exactly (no encoding), so the frontend's slice size is
+// the only thing that bounds one request.
+func (a *App) serveMediaUploadChunk(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "media upload slices are POSTed", http.StatusMethodNotAllowed)
+		return
+	}
+	uploadID := strings.TrimPrefix(r.URL.Path, mediaUploadPathPrefix)
 	session, err := a.mediaUploadSession(uploadID)
 	if err != nil {
-		return err
-	}
-	data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(chunk))
-	if err != nil {
-		return fmt.Errorf("media upload chunk is not valid base64: %w", err)
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
 	}
 	file, err := os.OpenFile(session.path, os.O_APPEND|os.O_WRONLY, 0644)
 	if err != nil {
-		return err
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	if _, err := file.Write(data); err != nil {
+	if _, err := io.Copy(file, r.Body); err != nil {
 		file.Close()
-		return err
+		http.Error(w, fmt.Sprintf("writing media upload slice: %v", err), http.StatusInternalServerError)
+		return
 	}
-	return file.Close()
+	if err := file.Close(); err != nil {
+		http.Error(w, fmt.Sprintf("writing media upload slice: %v", err), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // CompleteMediaUpload closes the upload: the bytes are sniffed against the
@@ -195,30 +243,53 @@ func (a *App) completeMediaUpload(config AppConfig, uploadID string) (*StagedMed
 	a.mediaUploadsMu.Lock()
 	delete(a.mediaUploads, uploadID)
 	a.mediaUploadsMu.Unlock()
+	return finishStagedUpload(config, session.path, session.kind)
+}
 
-	data, err := os.ReadFile(session.path)
+// finishStagedUpload validates a fully staged file for its kind and returns
+// the handle the frontend attaches. It reads the file's HEAD for the sniff and
+// takes the size from Stat. The completion used to load the whole clip into
+// memory to learn its length and its first dozen bytes, beside the poster
+// step's own whole-file read — 1.4GiB live at once for a 700MiB clip, before
+// mp4MetadataBytes (video_poster.go) trimmed that read too.
+func finishStagedUpload(config AppConfig, path, kind string) (*StagedMediaUpload, error) {
+	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) == 0 {
+	if info.Size() == 0 {
 		return nil, errors.New("media upload is empty")
 	}
-	if session.kind == "video" && !isVideoBytes(data) {
+	head, err := readFileHead(path, stagedUploadSniffBytes)
+	if err != nil {
+		return nil, err
+	}
+	if kind == "video" && !isVideoBytes(head) {
 		return nil, errors.New("media upload is not a supported video file")
 	}
-	if session.kind == "audio" && !isAudioBytes(data) {
+	if kind == "audio" && !isAudioBytes(head) {
 		return nil, errors.New("media upload is not a supported audio file")
 	}
-	mediaType := mediaTypeForExtension(strings.ToLower(filepath.Ext(session.path)))
-	if session.kind == "video" {
-		generateVideoPoster(config, session.path)
+	mediaType := mediaTypeForExtension(strings.ToLower(filepath.Ext(path)))
+	if kind == "video" {
+		generateVideoPoster(config, path)
 	}
 	return &StagedMediaUpload{
-		Path:      session.path,
-		URL:       artifactPrefix + filepath.ToSlash(session.path),
-		Size:      int64(len(data)),
+		Path:      path,
+		URL:       artifactPrefix + filepath.ToSlash(path),
+		Size:      info.Size(),
 		MediaType: mediaType,
 	}, nil
+}
+
+// readFileHead reads at most the first n bytes of a file.
+func readFileHead(path string, n int) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, int64(n)))
 }
 
 // DiscardMediaUpload removes a staged upload the composer no longer

@@ -2587,7 +2587,7 @@ export function useAppModel() {
   // uploadLibraryAssets files picked or dropped files into the composer's
   // library as first-class upload records (library_assets.go) — no chat turn
   // behind them. Each file rides the composer's own reader
-  // (readFileAsAttachment: data URL for small files, the chunked staged
+  // (readFileAsAttachment: data URL for small files, the staged slice
   // upload for audio/video past 24 MiB), so validation and large-file
   // handling are exactly the attachment path's; the payload handed to the
   // binding is the same string a chat send would carry. Failures are

@@ -148,9 +148,7 @@ func TestUploadLibraryAssetStaged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("beginMediaUpload returned error: %v", err)
 	}
-	if err := app.AppendMediaUploadChunk(uploadID, base64.StdEncoding.EncodeToString(video)); err != nil {
-		t.Fatalf("AppendMediaUploadChunk returned error: %v", err)
-	}
+	appendMediaUploadSlice(t, app, uploadID, video)
 	staged, err := app.completeMediaUpload(config, uploadID)
 	if err != nil {
 		t.Fatalf("completeMediaUpload returned error: %v", err)
