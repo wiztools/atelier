@@ -23,7 +23,34 @@ function keepDistPlaceholder(): Plugin {
   }
 }
 
+// The Go asset handler owns these two prefixes: main.go serves generated
+// artifacts from /atelier-artifact/ and staged-upload slices POST to
+// /atelier-media-upload/. Under `wails dev` every request is proxied to vite
+// first and handed to Go only when vite answers 404 — so they must 404 here,
+// not fall through to vite's index.html fallback, which answers 200 for any
+// unknown path (vite 3 answered 404). Without this, dev mode would serve
+// index.html for artifacts and upload slices would "succeed" without reaching
+// Go. Production is unaffected: the webview talks to the asset handler
+// directly.
+function backendOwnedRoutes(): Plugin {
+  return {
+    name: 'atelier-backend-routes',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const url = request.url ?? ''
+        if (url.startsWith('/atelier-artifact/') || url.startsWith('/atelier-media-upload/')) {
+          response.statusCode = 404
+          response.end()
+          return
+        }
+        next()
+      })
+    },
+  }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), keepDistPlaceholder()]
+  plugins: [react(), keepDistPlaceholder(), backendOwnedRoutes()]
 })
