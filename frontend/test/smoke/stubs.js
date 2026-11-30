@@ -128,6 +128,17 @@
     SaveCompositionEdit: (req) => ({conversationId: req.conversationId, artifactId: 'cmp_5682abb1c3d4', url: '/atelier-artifact/conv_alpha/cmp_5682abb1c3d4.json', doc: req.doc, summary: 'Swim - BGM · audio-only mix'}),
     SaveAudio: cancelledSave('SaveAudio'),
     SaveVideo: cancelledSave('SaveVideo'),
+    // A large dropped clip stages through the real route: Begin mints the id,
+    // the slices POST to the upload middleware run-smoke.mjs installs (each
+    // answers after a quarter second, so a send pressed during the upload is
+    // really waiting on it), and Complete reports the upload at the dropped
+    // file's size.
+    BeginMediaUpload: () => 'up_smoke',
+    CompleteMediaUpload: () => ({
+      path: '/Users/ana/.atelier/history/uploads/up_smoke.mp4',
+      url: '/atelier-artifact/Users/ana/.atelier/history/uploads/up_smoke.mp4',
+      size: 25 * 1024 * 1024, mediaType: 'video/mp4',
+    }),
     SubmitCompositionRender: (req) => {
       renderCount += 1;
       window.__atelier.lastRender = req;

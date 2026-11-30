@@ -515,7 +515,7 @@ export function ChatView({app}: {app: AppModel}) {
                             if (item.stagedPath) {
                               void DiscardMediaUpload(item.stagedPath).catch(() => {});
                             }
-                            app.setAttachments((items) => items.filter((next) => next.name !== item.name));
+                            app.updateAttachments((items) => items.filter((next) => next.name !== item.name));
                           }}
                         >
                           {item.kind === 'audio' ? (

@@ -73,7 +73,16 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
   // changes) reads current values rather than captured ones.
   const composerDraftsRef = useRef<Record<string, ComposerDraft>>({});
   const promptRef = useRef('');
+  // attachmentsRef mirrors the attachments list, written by updateAttachments
+  // at the same moment as the state — never an effect behind it. A send that
+  // waited for an upload resumes the instant the upload's promise settles,
+  // before React has rendered the new chip, and must read the list that chip
+  // is already in.
   const attachmentsRef = useRef<Attachment[]>([]);
+  // Every attachFiles call still reading or uploading, as promises that settle
+  // true when its files attached and false when the intake failed. A send
+  // waits on them (waitForPendingAttaches).
+  const pendingAttachesRef = useRef(new Set<Promise<boolean>>());
 
   // Close the @-mention menu on outside click or document-level Escape. The
   // textarea's own Escape handling (above) closes it too; this covers clicks
@@ -93,14 +102,20 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [mentionOpen]);
 
-  // Keep the mirror refs in sync so navigation handlers (and the stale Cmd+N
-  // keydown closure) always read the latest composer/active-conversation state.
+  // Keep the prompt mirror in sync so navigation handlers (and the stale Cmd+N
+  // keydown closure) always read the latest composer state. The attachments
+  // mirror needs no effect: updateAttachments is its only writer.
   useEffect(() => {
     promptRef.current = prompt;
   }, [prompt]);
-  useEffect(() => {
-    attachmentsRef.current = attachments;
-  }, [attachments]);
+
+  // updateAttachments is the one writer of the attachments. It applies the
+  // update to the ref first, so the ref never lags the state by a render —
+  // which is what lets a send read the list right after an upload lands.
+  function updateAttachments(update: (items: Attachment[]) => Attachment[]) {
+    attachmentsRef.current = update(attachmentsRef.current);
+    setAttachments(attachmentsRef.current);
+  }
 
   // Snapshot the current composer (prompt + attachments) under the conversation
   // being left, so it can be restored when returning. Empty drafts are deleted
@@ -123,7 +138,7 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
   function restoreDraftFor(conversationID: string) {
     const draft = composerDraftsRef.current[conversationID];
     setPrompt(draft?.prompt ?? '');
-    setAttachments(draft?.attachments ?? []);
+    updateAttachments(() => draft?.attachments ?? []);
   }
 
   // Latest filtered mention candidates, mirrored into a ref so the keydown and
@@ -293,7 +308,30 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
   // progress for the large media that stage to disk. nameFor supplies the
   // synthetic name for files without one (pasted bytes, anonymous drops); the
   // staging rows are keyed per call so parallel drops don't cross-talk.
-  async function attachFiles(files: File[], nameFor?: (file: File, index: number) => string) {
+  //
+  // It registers the intake with the pending set before its first await, so a
+  // send pressed right after the drop already waits on it, and resolves true
+  // when every file attached, false when the intake failed.
+  function attachFiles(files: File[], nameFor?: (file: File, index: number) => string): Promise<boolean> {
+    let pending: Promise<boolean>;
+    pending = intakeFiles(files, nameFor).finally(() => pendingAttachesRef.current.delete(pending));
+    pendingAttachesRef.current.add(pending);
+    return pending;
+  }
+
+  // waitForPendingAttaches settles once no intake is in flight: true when
+  // every one attached its files, false when any failed. It loops because a
+  // drop can land while an earlier one is still uploading.
+  async function waitForPendingAttaches(): Promise<boolean> {
+    let attached = true;
+    while (pendingAttachesRef.current.size > 0) {
+      const outcomes = await Promise.allSettled([...pendingAttachesRef.current]);
+      attached = attached && outcomes.every((outcome) => outcome.status === 'fulfilled' && outcome.value);
+    }
+    return attached;
+  }
+
+  async function intakeFiles(files: File[], nameFor?: (file: File, index: number) => string): Promise<boolean> {
     const stagingKeys = files.map((file, index): {key: string; kind: 'audio' | 'video'} | null => {
       const kind = mediaKindForFile(file);
       if (!kind || file.size <= mediaStageThresholdBytes) {
@@ -328,6 +366,7 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
         }),
       );
       appendAttachments(next);
+      return true;
     } catch (error) {
       stagingKeys.forEach((entry) => {
         if (entry) {
@@ -339,6 +378,7 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
       // ran to 100% and vanished — so the reason toasts.
       notifyError("Couldn't attach", error);
       console.error('attaching files failed', error);
+      return false;
     }
   }
 
@@ -354,7 +394,7 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
   // name is unique. Names are the key @-mentions resolve against and back the
   // React key for attachment chips, so uniqueness must hold.
   function appendAttachments(incoming: Attachment[]) {
-    setAttachments((items) => {
+    updateAttachments((items) => {
       const used = items.map((item) => item.name);
       const renamed = incoming.map((item) => {
         const name = uniqueAttachmentName(item.name, used);
@@ -456,12 +496,14 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
     mentionMatchesState,
     mentionOpen,
     prompt,
+    promptRef,
     restoreDraftFor,
-    setAttachments,
     setMentionIndex,
     setPrompt,
     stagingAttachments,
     stashCurrentDraft,
+    updateAttachments,
+    waitForPendingAttaches,
   };
 }
 

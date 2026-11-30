@@ -69,6 +69,7 @@ import {
   ChatEntry,
   EditOpEvent,
   MediaToolSummaryView,
+  Attachment,
 } from '../types';
 import {
   defaultBaseURL,
@@ -265,8 +266,8 @@ export function useAppModel() {
     composerDraftsRef, composerDragging, composerRef, emptyPrompt, handleChatPromptChange,
     handleChatPromptKeyDown, handleChatPromptPaste, handleChatPromptScroll, handleComposerDragEnter,
     handleComposerDragLeave, handleComposerDrop, insertAssetReference, mentionIndex, mentionListRef,
-    mentionMatchesState, mentionOpen, prompt, restoreDraftFor, setAttachments, setMentionIndex, setPrompt,
-    stagingAttachments, stashCurrentDraft,
+    mentionMatchesState, mentionOpen, prompt, promptRef, restoreDraftFor, setMentionIndex, setPrompt,
+    stagingAttachments, stashCurrentDraft, updateAttachments, waitForPendingAttaches,
   } = useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef, mentionCandidates, submitChat});
   const {
     cancelEditingConversationTitle, chatsOpen, confirmPurgeArchived, conversationList, conversations,
@@ -2162,9 +2163,54 @@ export function useAppModel() {
     }
   }
 
+  // submittingRef holds the send from Enter or the Send button for as long as
+  // one is waiting or running: a second Enter during the wait must not resume
+  // into the same composer and send it twice.
+  const submittingRef = useRef(false);
+
+  // submitChat is Enter and the Send button. It first waits for files still
+  // being attached — a large clip uploads for seconds, and a send that went
+  // without it would answer as if the user never attached it, while the chip
+  // turned up afterwards for the NEXT message. Then it sends whatever the
+  // composer holds once the last one lands.
   async function submitChat() {
+    if (!prompt.trim() || !composerModel || activeStream || !composerModelIsValid) {
+      return;
+    }
+    if (submittingRef.current) {
+      return;
+    }
+    submittingRef.current = true;
+    try {
+      const conversationAtPress = activeConversationIDRef.current;
+      // A failed intake cancels the send rather than sending without the
+      // file: the composer keeps its contents and the intake's own toast has
+      // already said what went wrong.
+      if (!(await waitForPendingAttaches())) {
+        return;
+      }
+      // The user may have switched conversations while waiting; the send
+      // belongs to the composer Enter was pressed in, not to the one on
+      // screen now.
+      if (activeConversationIDRef.current !== conversationAtPress) {
+        return;
+      }
+      await sendComposer(promptRef.current, attachmentsRef.current);
+    } finally {
+      submittingRef.current = false;
+    }
+  }
+
+  // sendComposer is the send itself, taking the prompt and attachments as
+  // they are NOW: the caller passes the refs' values, so an attachment that
+  // landed during the wait is in the list even though this render's state
+  // does not show it yet.
+  async function sendComposer(prompt: string, attachments: Attachment[]) {
     const trimmed = prompt.trim();
-    if (!trimmed || !composerModel || activeStream || !composerModelIsValid) {
+    // The prompt may have been cleared while waiting; a stream may have
+    // started by another door (visibleStreamRef is the ref the closure's
+    // activeStream state cannot be, this soon after an await).
+    if (!trimmed || visibleStreamRef.current) {
       return;
     }
 
@@ -2181,7 +2227,7 @@ export function useAppModel() {
       const hasComposerMedia = attachments.some((item) => item.kind === 'video' || item.kind === 'audio');
       const hasComicMedia = attachments.some((item) => item.kind === 'image');
       if (editorKind && (editorKind !== 'composition' || hasComposerMedia) && (editorKind !== 'comic' || hasComicMedia)) {
-        await launchEditorConversation(editorKind, trimmed);
+        await launchEditorConversation(editorKind, trimmed, attachments);
         return;
       }
     }
@@ -2248,7 +2294,7 @@ export function useAppModel() {
     ];
 
     setPrompt('');
-    setAttachments([]);
+    updateAttachments(() => []);
     // The composer contents are being sent, not stashed — drop any stored draft
     // for the current key ('' for a brand-new chat) so it isn't resurrected.
     delete composerDraftsRef.current[activeConversationIDRef.current];
@@ -2269,7 +2315,7 @@ export function useAppModel() {
   // artifact, the editors' one identity input. On a creation failure the
   // composer keeps its contents: nothing was persisted, so the send must look
   // like it never happened.
-  async function launchEditorConversation(kind: 'image' | 'video' | 'audio' | 'subtitle' | 'markdown' | 'composition' | 'comic', trimmed: string) {
+  async function launchEditorConversation(kind: 'image' | 'video' | 'audio' | 'subtitle' | 'markdown' | 'composition' | 'comic', trimmed: string, attachments: Attachment[]) {
     const referencedAssetIds = [
       ...new Set(
         parseComposerMentions(trimmed, mentionBindingPool()).flatMap((segment) =>
@@ -2311,7 +2357,7 @@ export function useAppModel() {
     // The launch is on disk — the composer contents are being sent, not
     // stashed; drop the new-chat draft so it isn't resurrected.
     setPrompt('');
-    setAttachments([]);
+    updateAttachments(() => []);
     delete composerDraftsRef.current[activeConversationIDRef.current];
     try {
       await refreshConversations();
@@ -2786,7 +2832,7 @@ export function useAppModel() {
     mentionMatchesState,
     handleChatPromptPaste,
     mentionIndex,
-    setAttachments,
+    updateAttachments,
     chatPromptMirrorRef,
     handleChatPromptChange,
     refreshConversations,

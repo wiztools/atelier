@@ -88,6 +88,51 @@ const SCENARIO = [
     if (!s) return false;
     return window.__atelier.emit('chat:chunk', {requestID: s.requestID, conversationId: s.conversationId || 'conv_alpha', done: true, model: 'qwen3:8b', provider: 'ollama'}) > 0;
   })()`, 2000],
+  // A large clip dropped on the composer stages in the background, and Enter
+  // pressed while it is still uploading must WAIT for it: the request that
+  // goes out carries the staged video, rather than the clip turning up in the
+  // composer afterwards for the next message. The upload answers each of the
+  // clip's two slices after 250ms, so the Enter below lands mid-upload.
+  ['staging-enter', `(() => {
+    window.__smokeStreamBefore = window.__atelier.lastStream && window.__atelier.lastStream.requestID;
+    const file = new File([new Uint8Array(25 * 1024 * 1024)], 'clip.mp4', {type: 'video/mp4'});
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    document.querySelector('.composer').dispatchEvent(new DragEvent('drop', {bubbles: true, cancelable: true, dataTransfer: transfer}));
+    return new Promise((resolve) => {
+      const started = performance.now();
+      (function pressEnterOnTheStagingRow() {
+        if (document.querySelector('.composer-staging-row')) {
+          __smoke.type('textarea', 'Describe this clip') && __smoke.key('textarea', 'Enter');
+          resolve(true);
+        } else if (performance.now() - started > 5000) {
+          resolve(false);
+        } else {
+          setTimeout(pressEnterOnTheStagingRow, 20);
+        }
+      })();
+    });
+  })()`, 300],
+  ['staging-sent', `new Promise((resolve) => {
+    const expected = '/atelier-artifact/Users/ana/.atelier/history/uploads/up_smoke.mp4';
+    const started = performance.now();
+    (function checkTheRequest() {
+      const sent = window.__atelier.lastStream;
+      if (sent && sent.requestID !== window.__smokeStreamBefore) {
+        const last = sent.messages[sent.messages.length - 1];
+        const ok = last.content === 'Describe this clip' && !!last.videos && last.videos.length === 1 && last.videos[0] === expected;
+        if (ok) {
+          // End the turn the way the backend does, so no stream is left in flight.
+          window.__atelier.emit('chat:chunk', {requestID: sent.requestID, conversationId: sent.conversationId || 'conv_alpha', done: true, model: 'qwen3:8b', provider: 'ollama'});
+        }
+        resolve(ok);
+      } else if (performance.now() - started > 5000) {
+        resolve(false);
+      } else {
+        setTimeout(checkTheRequest, 20);
+      }
+    })();
+  })`, 1500],
   ['editor-open', `__smoke.click('button[title="Open in the markdown editor"]')`, 1500],
   ['editor-close', `__smoke.click('button[aria-label="Close editor"]')`, 1000],
   ['assets-panel', `__smoke.click('button[aria-label="Show assets panel"]')`, 1500],
@@ -338,6 +383,23 @@ async function runSession(label, root, outDir) {
     plugins: [react(), {
       name: 'atelier-smoke-stubs',
       transformIndexHtml: () => [{tag: 'script', children: readFileSync(join(here, 'stubs.js'), 'utf8'), injectTo: 'head-prepend'}],
+      // The staging upload route Wails' asset handler serves in the real app.
+      // Each slice answers 204 a quarter second after its body lands, so the
+      // staging-enter step can press Enter while a 25MiB clip is still
+      // uploading (two slices).
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (request.method !== 'POST' || !request.url.startsWith('/atelier-media-upload/')) {
+            next();
+            return;
+          }
+          request.resume();
+          request.on('end', () => setTimeout(() => {
+            response.statusCode = 204;
+            response.end();
+          }, 250));
+        });
+      },
     }],
     // fs.strict off: a baseline worktree's node_modules is a symlink outside its root.
     server: {port, strictPort: true, host: '127.0.0.1', fs: {strict: false}},
