@@ -153,17 +153,49 @@ func resolveMarkdownContent(storage ConfigStorage, conversationID, artifactID st
 
 // ResolveMarkdownEditSource loads a markdown artifact into the editor: the
 // text plus the identity the UI needs. Read-only — nothing here mutates the
-// conversation, matching the editor's local-until-save model.
-func (a *App) ResolveMarkdownEditSource(conversationID, artifactID string) (MarkdownSourceInfo, error) {
+// conversation, matching the editor's local-until-save model. When
+// conversationID is empty (opening an uploaded ast_* document from a brand-new
+// chat), libraryID scopes the lookup in the library store.
+func (a *App) ResolveMarkdownEditSource(conversationID, artifactID, libraryID string) (MarkdownSourceInfo, error) {
 	config, err := loadReadyConfig()
 	if err != nil {
 		return MarkdownSourceInfo{}, err
 	}
 	conversationID = strings.TrimSpace(conversationID)
-	if conversationID == "" {
+	artifactID = strings.TrimSpace(artifactID)
+	libraryID = strings.TrimSpace(libraryID)
+	if conversationID != "" {
+		content, title, err := resolveMarkdownContent(config.Storage, conversationID, artifactID)
+		if err == nil {
+			return markdownSourceForContent(config.Storage, conversationID, title, *content)
+		}
+		if strings.HasPrefix(artifactID, "ast_") {
+			detail, detailErr := getConversation(config.Storage, conversationID)
+			if detailErr != nil {
+				return MarkdownSourceInfo{}, detailErr
+			}
+			libID, libErr := libraryIDForProjectID(config.Storage, detail.Conversation.ProjectID)
+			if libErr != nil {
+				return MarkdownSourceInfo{}, libErr
+			}
+			if libID != "" {
+				uploadContent, _, uploadErr := resolveLibraryUploadContent(config.Storage, libID, artifactID, "markdown")
+				if uploadErr != nil {
+					return MarkdownSourceInfo{}, uploadErr
+				}
+				return markdownSourceForContent(config.Storage, conversationID, detail.Conversation.Title, uploadContent)
+			}
+		}
+		return MarkdownSourceInfo{}, err
+	}
+	if libraryID == "" || !strings.HasPrefix(artifactID, "ast_") {
 		return MarkdownSourceInfo{}, errors.New("markdown editing opens a conversation asset, and no conversation was given")
 	}
-	return loadMarkdownSource(config.Storage, conversationID, artifactID)
+	uploadContent, record, err := resolveLibraryUploadContent(config.Storage, libraryID, artifactID, "markdown")
+	if err != nil {
+		return MarkdownSourceInfo{}, err
+	}
+	return markdownSourceForContent(config.Storage, "", record.Name, uploadContent)
 }
 
 // loadMarkdownSource reads a conversation's markdown artifact (artifactID
@@ -226,10 +258,11 @@ func documentFormatForExtension(extension string) string {
 // dialect. The source artifact is provenance for the turn's summary; the
 // original file is never touched.
 type SaveMarkdownEditRequest struct {
-	ConversationID   string `json:"conversationId"`
-	SourceArtifactID string `json:"sourceArtifactId,omitempty"`
-	Format           string `json:"format,omitempty"`
-	Text             string `json:"text"`
+	ConversationID   string               `json:"conversationId"`
+	SourceArtifactID string               `json:"sourceArtifactId,omitempty"`
+	Format           string               `json:"format,omitempty"`
+	Text             string               `json:"text"`
+	Lifecycle        *EditorSaveLifecycle `json:"lifecycle,omitempty"`
 }
 
 // SaveMarkdownEditResult names what the save produced: the new artifact's
@@ -237,20 +270,23 @@ type SaveMarkdownEditRequest struct {
 // read it) plus what was written — Format echoes the save's dialect, the
 // Edits panel rows key their PDF/FDX actions on it.
 type SaveMarkdownEditResult struct {
-	ArtifactID string `json:"artifactId"`
-	URL        string `json:"url"`
-	Format     string `json:"format"`
-	WordCount  int    `json:"wordCount"`
+	ConversationID string `json:"conversationId"`
+	ArtifactID     string `json:"artifactId"`
+	URL            string `json:"url"`
+	Format         string `json:"format"`
+	WordCount      int    `json:"wordCount"`
 }
 
 // SaveMarkdownEdit commits the edited document to the conversation: the text
 // lands as a fresh md_<hex>.md artifact and a short assistant turn records
-// the edit (source, word count). The editor's draft stays intact — every save
-// is additive, mirroring how the other editors never overwrite their sources.
-// Refused while the conversation streams, like every other sanctioned rewrite.
+// the edit (source, word count). When ConversationID is empty (editing an
+// uploaded library document from a brand-new chat), openEditorSaveTarget
+// births the host conversation from Lifecycle via editor_save.go. The editor's
+// draft stays intact — every save is additive, mirroring how the other editors
+// never overwrite their sources.
 func (a *App) SaveMarkdownEdit(req SaveMarkdownEditRequest) (SaveMarkdownEditResult, error) {
 	conversationID := strings.TrimSpace(req.ConversationID)
-	if conversationID == "" {
+	if conversationID == "" && req.Lifecycle == nil {
 		return SaveMarkdownEditResult{}, errors.New("saving a document to a conversation requires a conversation id")
 	}
 	format := strings.ToLower(strings.TrimSpace(req.Format))
@@ -260,26 +296,23 @@ func (a *App) SaveMarkdownEdit(req SaveMarkdownEditRequest) (SaveMarkdownEditRes
 	if format != document.FormatMarkdown && format != document.FormatFountain {
 		return SaveMarkdownEditResult{}, fmt.Errorf(`document format must be "markdown" or "fountain", got %q`, req.Format)
 	}
-	a.streamsMu.Lock()
-	for _, active := range a.streamConversations {
-		if active == conversationID {
-			a.streamsMu.Unlock()
-			return SaveMarkdownEditResult{}, errors.New("the conversation is still streaming — wait for the turn to finish before saving")
-		}
-	}
-	a.streamsMu.Unlock()
 
 	config, err := loadReadyConfig()
 	if err != nil {
 		return SaveMarkdownEditResult{}, err
 	}
-	store := newHistoryStore(config.Storage)
-	loaded, err := store.loadForAppend(conversationID, "chat", "a chat", config.Tools.Filesystem.Root)
+	fallbackTitle := "Document"
+	if format == document.FormatFountain {
+		fallbackTitle = "Screenplay"
+	}
+	birthTitle := uploadRecordBirthTitle(config.Storage, req.Lifecycle, req.SourceArtifactID, fallbackTitle)
+	target, err := a.openEditorSaveTarget(config, conversationID, birthTitle, req.Lifecycle)
 	if err != nil {
 		return SaveMarkdownEditResult{}, err
 	}
-	content, err := writeMarkdownAttachment(loaded.ArtifactsDir, []byte(req.Text), markdownFormatExtension(format))
+	content, err := writeMarkdownAttachment(target.ArtifactsDir, []byte(req.Text), markdownFormatExtension(format))
 	if err != nil {
+		target.discard()
 		return SaveMarkdownEditResult{}, err
 	}
 	source := strings.TrimSpace(req.SourceArtifactID)
@@ -289,27 +322,19 @@ func (a *App) SaveMarkdownEdit(req SaveMarkdownEditRequest) (SaveMarkdownEditRes
 	words := markdownWordCount(req.Text)
 	nowText := time.Now().Format(time.RFC3339)
 	summary := fmt.Sprintf("Edited document from %s · %d words · saved as %s", source, words, markdownFormatLabel(format))
-	assistantTurn := buildChatAssistantTurn(conversationID, loaded.NextTurnNumber, nowText, summary, "", "", "", "", 0, HarnessRun{}, "")
+	assistantTurn := buildChatAssistantTurn(target.ConversationID, target.TurnNumber, nowText, summary, "", "", "", "", 0, HarnessRun{}, "")
 	assistantTurn.Content = append(assistantTurn.Content, content)
 
-	loaded.Conversation.UpdatedAt = nowText
-	loaded.Conversation.Stats.TurnCount++
-	loaded.Conversation.Stats.ArtifactCount++
-	if err := store.writeConversation(loaded.Path, loaded.Conversation); err != nil {
+	if err := target.commit(assistantTurn, nowText); err != nil {
+		target.discard()
 		return SaveMarkdownEditResult{}, err
-	}
-	if err := store.writeTurn(loaded.TurnsDir, assistantTurn); err != nil {
-		return SaveMarkdownEditResult{}, err
-	}
-	absArtifactsDir, err := filepath.Abs(loaded.ArtifactsDir)
-	if err != nil {
-		absArtifactsDir = loaded.ArtifactsDir
 	}
 	return SaveMarkdownEditResult{
-		ArtifactID: content.ArtifactID,
-		URL:        artifactPrefix + filepath.Join(absArtifactsDir, filepath.Base(content.Path)),
-		Format:     format,
-		WordCount:  words,
+		ConversationID: target.ConversationID,
+		ArtifactID:     content.ArtifactID,
+		URL:            target.artifactURL(content.Path),
+		Format:         format,
+		WordCount:      words,
 	}, nil
 }
 

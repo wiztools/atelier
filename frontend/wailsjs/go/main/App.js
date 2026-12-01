@@ -502,8 +502,8 @@ export function ResolveAudioEditInput(arg1, arg2) {
   return window['go']['main']['App']['ResolveAudioEditInput'](arg1, arg2);
 }
 
-export function ResolveAudioEditSource(arg1, arg2) {
-  return window['go']['main']['App']['ResolveAudioEditSource'](arg1, arg2);
+export function ResolveAudioEditSource(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ResolveAudioEditSource'](arg1, arg2, arg3);
 }
 
 export function ResolveComicEditSource(arg1, arg2) {
@@ -526,16 +526,16 @@ export function ResolveDocumentCompare(arg1) {
   return window['go']['main']['App']['ResolveDocumentCompare'](arg1);
 }
 
-export function ResolveEditSource(arg1, arg2) {
-  return window['go']['main']['App']['ResolveEditSource'](arg1, arg2);
+export function ResolveEditSource(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ResolveEditSource'](arg1, arg2, arg3);
 }
 
-export function ResolveMarkdownEditSource(arg1, arg2) {
-  return window['go']['main']['App']['ResolveMarkdownEditSource'](arg1, arg2);
+export function ResolveMarkdownEditSource(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ResolveMarkdownEditSource'](arg1, arg2, arg3);
 }
 
-export function ResolveSubtitleEditSource(arg1, arg2) {
-  return window['go']['main']['App']['ResolveSubtitleEditSource'](arg1, arg2);
+export function ResolveSubtitleEditSource(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ResolveSubtitleEditSource'](arg1, arg2, arg3);
 }
 
 export function ResolveToolPermission(arg1, arg2) {
@@ -546,8 +546,8 @@ export function ResolveVideoEditInput(arg1, arg2) {
   return window['go']['main']['App']['ResolveVideoEditInput'](arg1, arg2);
 }
 
-export function ResolveVideoEditSource(arg1, arg2) {
-  return window['go']['main']['App']['ResolveVideoEditSource'](arg1, arg2);
+export function ResolveVideoEditSource(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ResolveVideoEditSource'](arg1, arg2, arg3);
 }
 
 export function RevealFile(arg1) {

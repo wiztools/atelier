@@ -190,14 +190,19 @@ const SCENARIO = [
   ['models-back', `__smoke.click('button.back-button')`, 800],
   ['usage-report', `__smoke.click('button[aria-label="Usage report for this conversation"]')`, 1500],
   ['usage-back', `__smoke.click('button.back-button')`, 800],
-  // An uploaded library asset whose provenance still populates conversationId
-  // must keep the delete pill alone in the 110px slot — no hidden Edit button
-  // stacked underneath it.
+  // An uploaded library asset renders BOTH its delete pill and its Edit button
+  // inside .asset-actions, and clicking Edit opens the video editor directly on
+  // the ast_ upload under the active chat (Model A).
   ['library-upload', `__smoke.click('.history-open', 'Poster draft')`, 1200],
-  ['library-upload-no-edit', `(() => {
+  ['library-upload-edit-open', `(() => {
     const card = [...document.querySelectorAll('.asset-card')].find((el) => el.getAttribute('title') === 'clip.mp4');
-    return !!card && card.querySelector('.asset-delete-button') !== null && card.querySelector('.asset-edit-button') === null;
-  })()`, 200],
+    if (!card || card.querySelector('.asset-delete-button') === null) return false;
+    const edit = card.querySelector('.asset-edit-button');
+    if (!edit) return false;
+    edit.click();
+    return true;
+  })()`, 1200],
+  ['library-upload-editor-close', `document.querySelector('.video-editor') !== null && __smoke.click('button[aria-label="Close editor"]')`, 800],
   ['search', `__smoke.click('[aria-label="Search chats"]') && new Promise((resolve) => setTimeout(() => resolve(__smoke.type('[aria-label="Search conversation history"]', 'poster')), 200))`, 1200],
   ['settings-providers', `__smoke.click('.settings-button')`, 1500],
   ['settings-models', `__smoke.click('button[aria-selected]', 'Models')`, 1200],

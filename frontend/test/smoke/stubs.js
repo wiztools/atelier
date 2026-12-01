@@ -130,6 +130,7 @@
       tools: [{name: 'generate_image', calls: 1, failures: 0, costMicros: 3000, costUnknown: false}],
     }),
     ResolveMarkdownEditSource: () => ({conversationId: 'conv_alpha', conversationTitle: 'Storyboard ideas', artifactId: 'md_0a1b2c3d', url: '/atelier-artifact/conv_alpha/md_0a1b2c3d.md', mimeType: 'text/markdown', format: 'markdown', text: '# Shot list\n\n- Opening wide on the city\n- Close-up on the poster\n', wordCount: 11}),
+    ResolveVideoEditSource: (conversationId, artifactId) => ({conversationId: conversationId || '', conversationTitle: conversationId ? 'Poster draft' : 'clip.mp4', artifactId, url: `/atelier-artifact/lib_1/assets/${artifactId}.mp4`, mimeType: 'video/mp4', width: 1280, height: 720, mediaKind: 'video', durationSeconds: 6, sourceDigest: 'smoke-digest', thumbnails: []}),
     SearchConversations: () => ({results: [{conversation: conversations[1], titleMatched: true, matches: []}], truncated: false}),
     SeedComposition: (req) => ({conversationId: req.conversationId, conversationTitle: 'Storyboard ideas', doc: seeds[window.__atelier.seed], missingRefs: [], warnings: []}),
     SaveCompositionEdit: (req) => ({conversationId: req.conversationId, artifactId: 'cmp_5682abb1c3d4', url: '/atelier-artifact/conv_alpha/cmp_5682abb1c3d4.json', doc: req.doc, summary: 'Swim - BGM · audio-only mix'}),

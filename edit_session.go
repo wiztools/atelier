@@ -108,6 +108,10 @@ type ImageEditSubmitRequest struct {
 	// parent-side artifact. First submit checks it before copying the source so
 	// a normalized preview cannot crop stale bytes after an external change.
 	SourceDigest string `json:"sourceDigest,omitempty"`
+	// LibraryID and Lifecycle ride only on a DETACHED first submit (opening an
+	// uploaded ast_ asset from a brand-new chat with no ParentConversationID).
+	LibraryID string               `json:"libraryId,omitempty"`
+	Lifecycle *EditorSaveLifecycle `json:"lifecycle,omitempty"`
 }
 
 // EditOperationState is the immediate response to a submit: the (possibly
@@ -116,6 +120,9 @@ type ImageEditSubmitRequest struct {
 type EditOperationState struct {
 	SessionConversationID string        `json:"sessionConversationId"`
 	CreatedSession        bool          `json:"createdSession"`
+	ParentConversationID  string        `json:"parentConversationId,omitempty"`
+	ParentTitle           string        `json:"parentTitle,omitempty"`
+	CreatedParent         bool          `json:"createdParent,omitempty"`
 	Operation             EditOperation `json:"operation"`
 	SourceURL             string        `json:"sourceUrl,omitempty"`
 }
@@ -217,30 +224,70 @@ type editOpRun struct {
 	cancel         context.CancelFunc
 }
 
+// resolveMediaEditSource resolves an image, video, or audio artifact for an
+// editor open. When conversationID is set, the conversation's own turns are
+// searched first; an uploaded library record (ast_*) not present on any turn
+// falls back to the conversation's project's library. When conversationID is
+// empty (a detached draft on a brand-new chat), libraryID must be supplied and
+// artifactID must be an ast_* upload in that library.
+func resolveMediaEditSource(storage ConfigStorage, conversationID, artifactID, libraryID, mediaKind string) (HistoryContent, string, string, error) {
+	conversationID = strings.TrimSpace(conversationID)
+	artifactID = strings.TrimSpace(artifactID)
+	libraryID = strings.TrimSpace(libraryID)
+	if conversationID != "" {
+		detail, err := getConversation(storage, conversationID)
+		if err != nil {
+			return HistoryContent{}, "", "", err
+		}
+		if content, originTurnID, ok := findMediaContent(detail, artifactID, mediaKind); ok {
+			return content, originTurnID, detail.Conversation.Title, nil
+		}
+		if strings.HasPrefix(artifactID, "ast_") {
+			libID, err := libraryIDForProjectID(storage, detail.Conversation.ProjectID)
+			if err != nil {
+				return HistoryContent{}, "", "", err
+			}
+			if libID != "" {
+				content, _, err := resolveLibraryUploadContent(storage, libID, artifactID, mediaKind)
+				if err != nil {
+					return HistoryContent{}, "", "", err
+				}
+				return content, "", detail.Conversation.Title, nil
+			}
+		}
+		return HistoryContent{}, "", "", fmt.Errorf("%s %q not found in conversation %s", mediaKind, artifactID, conversationID)
+	}
+	if libraryID == "" || !strings.HasPrefix(artifactID, "ast_") {
+		return HistoryContent{}, "", "", errors.New("a conversation id and artifact id are required to open the editor")
+	}
+	content, record, err := resolveLibraryUploadContent(storage, libraryID, artifactID, mediaKind)
+	if err != nil {
+		return HistoryContent{}, "", "", err
+	}
+	return content, "", record.Name, nil
+}
+
 // ResolveEditSource validates an image artifact as an editable source and
 // returns what the editor canvas needs to open it. conversationID is the
-// conversation whose asset the user clicked — the editor seeds its draft from
-// explicit identity, never from a bare URL.
-func (a *App) ResolveEditSource(conversationID, artifactID string) (EditSourceInfo, error) {
+// conversation whose asset the user clicked — or empty when opening a library
+// upload (ast_*) from a brand-new chat, with libraryID scoping the lookup.
+func (a *App) ResolveEditSource(conversationID, artifactID, libraryID string) (EditSourceInfo, error) {
 	config, err := loadReadyConfig()
 	if err != nil {
 		return EditSourceInfo{}, err
 	}
 	conversationID = strings.TrimSpace(conversationID)
 	artifactID = strings.TrimSpace(artifactID)
-	if conversationID == "" || artifactID == "" {
+	libraryID = strings.TrimSpace(libraryID)
+	if artifactID == "" || (conversationID == "" && libraryID == "") {
 		return EditSourceInfo{}, errors.New("a conversation id and artifact id are required to open the editor")
 	}
-	detail, err := getConversation(config.Storage, conversationID)
+	content, originTurnID, title, err := resolveMediaEditSource(config.Storage, conversationID, artifactID, libraryID, "image")
 	if err != nil {
 		return EditSourceInfo{}, err
 	}
-	content, originTurnID, ok := findImageContent(detail, artifactID)
-	if !ok {
-		return EditSourceInfo{}, fmt.Errorf("image %q not found in conversation %s", artifactID, conversationID)
-	}
 	cleanupEditSourcePreviews()
-	return editSourceInfoForPreview(config, conversationID, detail.Conversation.Title, originTurnID, content)
+	return editSourceInfoForPreview(config, conversationID, title, originTurnID, content)
 }
 
 // ReleaseEditSourcePreview removes a normalized temporary preview returned by
@@ -516,25 +563,69 @@ func (a *App) SubmitImageEdit(req ImageEditSubmitRequest) (EditOperationState, e
 
 	sessionID := strings.TrimSpace(req.SessionConversationID)
 	createdSession := false
+	createdParent := false
+	parentTitle := ""
 	var sourceNotices []string
 	if sessionID == "" {
 		if strings.TrimSpace(req.InputArtifactID) != "" {
 			return EditOperationState{}, errors.New("an input artifact can only be selected within an existing edit session")
 		}
 		// First submit: the source is resolved in its OWNING conversation
-		// (the parent), normalized (orientation baked, Go-decodable),
-		// and copied into a fresh child that owns it from here on.
+		// (or, for an ast_ library upload, in the library — birthing the host
+		// chat when opened from a brand-new conversation), normalized
+		// (orientation baked, Go-decodable), and copied into a fresh child
+		// that owns it from here on.
 		sourceArtifactID := strings.TrimSpace(req.SourceArtifactID)
-		if parentID == "" || sourceArtifactID == "" {
+		if sourceArtifactID == "" {
 			return EditOperationState{}, errors.New("the source conversation and artifact must be named")
 		}
-		parentDetail, err := getConversation(config.Storage, parentID)
-		if err != nil {
-			return EditOperationState{}, fmt.Errorf("the conversation this image belongs to is unavailable: %w", err)
-		}
-		sourceContent, sourceTurnID, ok := findImageContent(parentDetail, sourceArtifactID)
-		if !ok {
-			return EditOperationState{}, fmt.Errorf("image %q not found in conversation %s", sourceArtifactID, parentID)
+		var parentDetail ConversationDetail
+		var sourceContent HistoryContent
+		sourceTurnID := ""
+		birthTitle := ""
+		detachedBirth := parentID == ""
+		if detachedBirth {
+			if !strings.HasPrefix(sourceArtifactID, "ast_") {
+				return EditOperationState{}, errors.New("the source conversation and artifact must be named")
+			}
+			if req.Lifecycle == nil {
+				return EditOperationState{}, errors.New("saving a detached editor draft requires its creation context — close and reopen the editor, then try again")
+			}
+			libID, err := resolveDetachedUploadLibrary(config.Storage, req.Lifecycle, req.LibraryID)
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			content, record, err := resolveLibraryUploadContent(config.Storage, libID, sourceArtifactID, "image")
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			sourceContent = content
+			birthTitle = record.Name
+		} else {
+			var err error
+			parentDetail, err = getConversation(config.Storage, parentID)
+			if err != nil {
+				return EditOperationState{}, fmt.Errorf("the conversation this image belongs to is unavailable: %w", err)
+			}
+			if content, turnID, ok := findImageContent(parentDetail, sourceArtifactID); ok {
+				sourceContent = content
+				sourceTurnID = turnID
+			} else if strings.HasPrefix(sourceArtifactID, "ast_") {
+				libID, libErr := libraryIDForProjectID(config.Storage, parentDetail.Conversation.ProjectID)
+				if libErr != nil {
+					return EditOperationState{}, libErr
+				}
+				if libID == "" {
+					return EditOperationState{}, fmt.Errorf("image %q not found in conversation %s", sourceArtifactID, parentID)
+				}
+				content, _, uploadErr := resolveLibraryUploadContent(config.Storage, libID, sourceArtifactID, "image")
+				if uploadErr != nil {
+					return EditOperationState{}, uploadErr
+				}
+				sourceContent = content
+			} else {
+				return EditOperationState{}, fmt.Errorf("image %q not found in conversation %s", sourceArtifactID, parentID)
+			}
 		}
 		sourcePath, err := contentArtifactPath(config.Storage, parentID, sourceContent)
 		if err != nil {
@@ -579,8 +670,24 @@ func (a *App) SubmitImageEdit(req ImageEditSubmitRequest) (EditOperationState, e
 				return EditOperationState{}, err
 			}
 		}
+		var discardParent func()
+		if detachedBirth {
+			parentDetail, discardParent, err = birthEditHostConversation(config, birthTitle, sourceContent, req.Lifecycle)
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			parentID = parentDetail.Conversation.ID
+			parentTitle = parentDetail.Conversation.Title
+			sourceTurnID = "turn_000001"
+			createdParent = true
+		} else {
+			parentTitle = parentDetail.Conversation.Title
+		}
 		sessionID, _, err = createEditSession(store, config, parentDetail, sourceContent, sourceTurnID, normalized, ext, nowText)
 		if err != nil {
+			if discardParent != nil {
+				discardParent()
+			}
 			return EditOperationState{}, err
 		}
 		createdSession = true
@@ -739,6 +846,9 @@ func (a *App) SubmitImageEdit(req ImageEditSubmitRequest) (EditOperationState, e
 	return EditOperationState{
 		SessionConversationID: sessionID,
 		CreatedSession:        createdSession,
+		ParentConversationID:  parentID,
+		ParentTitle:           parentTitle,
+		CreatedParent:         createdParent,
 		Operation:             op,
 		SourceURL:             sourceURL,
 	}, nil

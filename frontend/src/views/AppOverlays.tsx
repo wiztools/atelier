@@ -65,7 +65,7 @@ export function AppOverlays({app}: {app: AppModel}) {
                         const context = previewEditContext;
                         app.setPreviewImage('');
                         app.setPreviewEditContext(null);
-                        void app.openImageEditor(context.conversationID, context.artifactID);
+                        void app.openImageEditor(context.conversationID, context.artifactID, context.libraryID);
                       }}
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

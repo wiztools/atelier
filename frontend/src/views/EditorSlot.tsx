@@ -13,6 +13,7 @@ import {AppModel} from '../app/useAppModel';
 // TypeScript narrows a const through a closure, never a property access.
 export function EditorSlot({app}: {app: AppModel}) {
   const {
+    editorHandle,
     videoEditorHandle,
     audioEditorHandle,
     subtitleEditorHandle,
@@ -22,10 +23,10 @@ export function EditorSlot({app}: {app: AppModel}) {
   } = app;
   return (
     <>
-          {app.editorHandle ? (
+          {editorHandle ? (
             <div className="editor-slot" hidden={app.view !== 'app'}>
               <ImageEditor
-                handle={app.editorHandle}
+                handle={editorHandle}
                 defaultProvider={app.inpaintProvider}
                 falDefaultModel={app.falInpaintModel}
                 replicateDefaultModel={app.replicateInpaintModel}
@@ -47,6 +48,8 @@ export function EditorSlot({app}: {app: AppModel}) {
                 onSessionCreated={() => {
                   void app.refreshConversations();
                 }}
+                onConversationCreated={(conversationID) => {void app.adoptEditorConversation(conversationID, editorHandle.draft);}}
+                onResultAdded={(conversationID) => app.refreshAfterConversationWrite(conversationID)}
               />
             </div>
           ) : videoEditorHandle ? (
@@ -64,7 +67,8 @@ export function EditorSlot({app}: {app: AppModel}) {
                   });
                 }}
                 onSessionCreated={() => {void app.refreshConversations();}}
-                onResultAdded={() => app.refreshAfterConversationWrite(videoEditorHandle.source.conversationId)}
+                onConversationCreated={(conversationID) => {void app.adoptEditorConversation(conversationID, videoEditorHandle.draft);}}
+                onResultAdded={(conversationID) => app.refreshAfterConversationWrite(conversationID)}
                 onDirtyChange={(dirty) => {app.videoEditorDirty.current = dirty;}}
                 onOpenSettings={() => {void app.openSettings();}}
               />
@@ -84,7 +88,8 @@ export function EditorSlot({app}: {app: AppModel}) {
                   });
                 }}
                 onSessionCreated={() => {void app.refreshConversations();}}
-                onResultAdded={() => app.refreshAfterConversationWrite(audioEditorHandle.source.conversationId)}
+                onConversationCreated={(conversationID) => {void app.adoptEditorConversation(conversationID, audioEditorHandle.draft);}}
+                onResultAdded={(conversationID) => app.refreshAfterConversationWrite(conversationID)}
                 onDirtyChange={(dirty) => {app.audioEditorDirty.current = dirty;}}
               />
             </div>
@@ -108,7 +113,8 @@ export function EditorSlot({app}: {app: AppModel}) {
                   });
                 }}
                 onDirtyChange={(dirty) => {app.subtitleEditorDirty.current = dirty;}}
-                onSavedToConversation={() => app.refreshAfterConversationWrite(subtitleEditorHandle.source.conversationId)}
+                onSavedToConversation={(conversationID) => app.refreshAfterConversationWrite(conversationID)}
+                onConversationCreated={(conversationID) => {void app.adoptEditorConversation(conversationID, subtitleEditorHandle.draft);}}
                 onPreview={(asset) => {
                   if (asset.kind === 'image') {app.setPreviewImage(asset.url ?? '');}
                   else {app.setPreviewMedia(asset.url ?? '', asset.kind === 'audio' ? 'audio' : 'video');}
@@ -130,7 +136,8 @@ export function EditorSlot({app}: {app: AppModel}) {
                   });
                 }}
                 onDirtyChange={(dirty) => {app.markdownEditorDirty.current = dirty;}}
-                onSavedToConversation={() => app.refreshAfterConversationWrite(markdownEditorHandle.source.conversationId)}
+                onSavedToConversation={(conversationID) => app.refreshAfterConversationWrite(conversationID)}
+                onConversationCreated={(conversationID) => {void app.adoptEditorConversation(conversationID, markdownEditorHandle.draft);}}
               />
             </div>
           ) : compositionEditorHandle ? (

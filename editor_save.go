@@ -11,6 +11,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -185,4 +186,51 @@ func (target editorSaveTarget) artifactURL(contentPath string) string {
 		dir = target.ArtifactsDir
 	}
 	return artifactPrefix + filepath.Join(dir, filepath.Base(contentPath))
+}
+
+// birthEditHostConversation materializes a host chat conversation for a
+// detached media-editor session (image, video, audio) whose first edit runs
+// against an uploaded library asset before any conversation exists. It reuses
+// beginEditorConversation for project/workspace/model pinning and writes turn
+// 1 as a user turn referencing the uploaded ast_ file (absolute path, no byte
+// copy — the same entry resolveReferencedAssets writes on @-mentions), so
+// opening the chat shows the source media and follow-up prompts see it.
+// Callers must invoke discard if creating the child edit session fails.
+func birthEditHostConversation(config AppConfig, title string, sourceContent HistoryContent, lifecycle *EditorSaveLifecycle) (ConversationDetail, func(), error) {
+	workspace, conversation, err := beginEditorConversation(config, title, lifecycle)
+	if err != nil {
+		return ConversationDetail{}, nil, err
+	}
+	discard := func() {
+		_ = os.RemoveAll(workspace.Dir)
+	}
+	nowText := conversation.CreatedAt
+	label := strings.TrimSpace(title)
+	if label == "" {
+		label = sourceContent.ArtifactID
+	}
+	turn := HistoryTurn{
+		SchemaVersion:  1,
+		ID:             "turn_000001",
+		ConversationID: workspace.ID,
+		CreatedAt:      nowText,
+		Kind:           "chat",
+		Role:           "user",
+		Content: []HistoryContent{
+			{Type: "text", Text: fmt.Sprintf("Editing %s", label)},
+			sourceContent,
+		},
+	}
+	conversation.UpdatedAt = nowText
+	conversation.Stats.TurnCount = 1
+	conversation.Stats.ArtifactCount = 1
+	store := newHistoryStore(config.Storage)
+	if err := store.writeSnapshot(workspace, conversation, turn); err != nil {
+		discard()
+		return ConversationDetail{}, nil, err
+	}
+	return ConversationDetail{
+		Conversation: conversation,
+		Turns:        []HistoryTurn{turn},
+	}, discard, nil
 }

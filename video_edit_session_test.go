@@ -58,7 +58,7 @@ JSON
 	artifact := writeRealVideoEditorParent(t, config, parent, source)
 	app := editTestOfflineApp()
 	t.Cleanup(func() { app.shutdown(context.Background()) })
-	info, err := app.ResolveVideoEditSource(parent, artifact)
+	info, err := app.ResolveVideoEditSource(parent, artifact, "")
 	if err != nil {
 		t.Fatal(err)
 	}

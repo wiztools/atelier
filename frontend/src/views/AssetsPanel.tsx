@@ -1,10 +1,11 @@
 import {useMemo, useRef, useState} from 'react';
-import {composerAcceptAttribute, composerHasMediaDrag, dropAcceptsFile, videoThumbnailOnlySrc} from '../mediaIntake';
+import {composerAcceptAttribute, composerHasMediaDrag, dropAcceptsFile} from '../mediaIntake';
 import {AudioPlayer} from '../media/AudioPlayer';
 import {LazyPanelVideo} from '../media/LazyPanelVideo';
 import {assetTurnLabel} from '../composerMentions';
 import {transcriptChipLabel} from '../historyContent';
 import {assetMatchesQuery} from '../assets/assetSearch';
+import {resolveAssetEditTarget} from '../assets/assetEditTarget';
 import {ContainerNameInput} from '../dialogs/ContainerNameInput';
 import {AppModel} from '../app/useAppModel';
 import type {main} from '../../wailsjs/go/models';
@@ -223,7 +224,9 @@ export function AssetsPanel({app}: {app: AppModel}) {
                   No assets match “{assetQuery.trim()}”. Ids and aliases match as substrings.
                 </p>
               ) : (
-                visibleAssets.map((asset) => (
+                visibleAssets.map((asset) => {
+                  const editTarget = resolveAssetEditTarget(asset, app.activeConversationID, app.composerLibraryID);
+                  return (
                   <figure
                     key={`${asset.id}-${asset.originTurnId}`}
                     className={`asset-card asset-${asset.kind}`}
@@ -236,9 +239,20 @@ export function AssetsPanel({app}: {app: AppModel}) {
                           className="asset-image-button"
                           onClick={() => {
                             app.setPreviewImage(asset.url || '');
-                            app.setPreviewEditContext(app.editArtifactIDFromURL(asset.url || '') && asset.conversationId
-                              ? {conversationID: asset.conversationId, artifactID: app.editArtifactIDFromURL(asset.url || '') ?? asset.id}
-                              : null);
+                            if (editTarget && editTarget.kind === 'image') {
+                              const artifactID = asset.role === 'upload'
+                                ? editTarget.artifactID
+                                : app.editArtifactIDFromURL(asset.url || '');
+                              app.setPreviewEditContext(artifactID
+                                ? {
+                                  conversationID: editTarget.conversationID,
+                                  artifactID,
+                                  ...(editTarget.libraryID ? {libraryID: editTarget.libraryID} : {}),
+                                }
+                                : null);
+                            } else {
+                              app.setPreviewEditContext(null);
+                            }
                           }}
                           aria-label="Preview image asset"
                           title="Preview image asset"
@@ -265,221 +279,217 @@ export function AssetsPanel({app}: {app: AppModel}) {
                       {/* Sibling of the media (never nested inside the image
                           zoom button — a button cannot contain a button) so the
                           hover reveal overlays every preview variant without
-                          stealing the zoom/play gestures. */}
-                      {/* Compositions and comics are not @-mentionable (v1):
-                          a mention has no slot and the model cannot read the
-                          project, so the affordance would be a dead end. */}
-                      {asset.kind !== 'composition' && asset.kind !== 'comic' ? (
+                          stealing the zoom/play gestures. Packed in a flex row
+                          from the top-right so uploads carry Edit beside Delete
+                          with no blank holes when an optional pill is absent. */}
+                      <div className="asset-actions">
+                        {/* The alias affordance is the one overlay every kind
+                            and role gets — naming is search metadata, not tied
+                            to previewability or mentionability. Clicking while
+                            this row already edits abandons the draft (its blur
+                            has already committed it). */}
                         <button
                           type="button"
-                          className="asset-reference-button"
-                          // Suppress the mousedown default so the click can't
-                          // steal focus from the composer: engines that focus
-                          // buttons on mousedown (Chromium) would blur the
-                          // textarea before onClick fires, defeating the
-                          // caret-position insert in insertAssetReference.
-                          // Keyboard focus (Tab) is unaffected.
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => app.insertAssetReference(asset)}
-                          aria-label="Reference this asset in the composer"
-                          title="Reference this asset in the composer"
-                        >
-                          <span aria-hidden="true">@</span>
-                        </button>
-                      ) : null}
-                      {/* The alias affordance is the one overlay every kind
-                          and role gets — naming is search metadata, not tied
-                          to previewability or mentionability. Clicking while
-                          this row already edits abandons the draft (its blur
-                          has already committed it). */}
-                      <button
-                        type="button"
-                        className={editingAliasID === asset.id ? 'asset-alias-button active' : 'asset-alias-button'}
-                        onClick={() => {
-                          if (editingAliasID === asset.id) {
-                            setEditingAliasID('');
-                            return;
-                          }
-                          setAliasDraft(asset.alias ?? '');
-                          setEditingAliasID(asset.id);
-                        }}
-                        aria-label={asset.alias ? 'Edit alias' : 'Add alias'}
-                        title={asset.alias ? `Edit alias — currently “${asset.alias}”` : 'Add an alias to find this asset by name'}
-                      >
-                        {/* A tag: the naming glyph, distinct from the pencil
-                            the per-kind Edit buttons share. */}
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0l-7-7V4h9.6l7.4 7.4a2 2 0 0 1 0 2Z" />
-                          <circle cx="7.5" cy="7.5" r="0.5" fill="currentColor" />
-                        </svg>
-                      </button>
-                      {/* Same sibling rule as the reference button; hidden when
-                          the artifact is missing on disk — there is nothing to
-                          save. */}
-                      {asset.url ? (
-                        <button
-                          type="button"
-                          className="asset-download-button"
-                          onClick={() => app.downloadAsset(asset)}
-                          aria-label="Download asset"
-                          title="Download asset"
-                        >
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 4v11" />
-                            <path d="m7 10 5 5 5-5" />
-                            <path d="M5 20h14" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {/* Uploaded library records (role "upload") carry ast_ ids
-                          with no conversation turn behind them even when
-                          provenance populates conversationId: conversation-bound
-                          editors cannot resolve them, and the delete pill owns
-                          the 110px slot alone rather than stacking on top of an
-                          unreachable Edit button. */}
-                      {asset.role !== 'upload' && asset.url && asset.conversationId ? (
-                        <>
-                          {asset.kind === 'image' ? (
-                            <button
-                              type="button"
-                              className="asset-edit-button"
-                              disabled={app.editorOpening}
-                              onClick={() => void app.openImageEditor(asset.conversationId, asset.id)}
-                              aria-label="Edit image with AI"
-                              title="Edit image with AI"
-                            >
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                            </button>
-                          ) : null}
-                          {/* The video editor's trim stage plays the clip, so a container
-                              WebKit cannot decode gets no Edit door here either. */}
-                          {asset.kind === 'video' && !videoThumbnailOnlySrc(asset.url) ? (
-                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                              onClick={() => void app.openVideoEditor(asset.conversationId, asset.id)}
-                              aria-label="Edit video" title="Edit video">
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                            </button>
-                          ) : null}
-                          {asset.kind === 'audio' ? (
-                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                              onClick={() => void app.openAudioEditor(asset.conversationId, asset.id)}
-                              aria-label="Edit audio" title="Edit audio">
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                            </button>
-                          ) : null}
-                          {asset.kind === 'transcript' ? (
-                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                              onClick={() => void app.openSubtitleEditor(asset.conversationId, asset.id)}
-                              aria-label="Edit subtitles" title="Edit subtitles">
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                            </button>
-                          ) : null}
-                          {asset.kind === 'markdown' ? (
-                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                              onClick={() => void app.openMarkdownEditor(asset.conversationId, asset.id)}
-                              aria-label="Edit document" title="Edit document">
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                            </button>
-                          ) : null}
-                          {asset.kind === 'comic' ? (
-                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                              onClick={() => void app.openComicEditor(asset.conversationId, asset.id)}
-                              aria-label="Open comic" title="Open this comic revision in the comic editor">
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                            </button>
-                          ) : null}
-                          {asset.kind === 'composition' ? (
-                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                              onClick={() => void app.openCompositionEditor(asset.conversationId, asset.id)}
-                              aria-label="Open composition" title="Open this composition revision in the video composer">
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="M12 20h9" />
-                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                              </svg>
-                            </button>
-                          ) : null}
-                        </>
-                      ) : null}
-                      {/* Navigation needs no artifact on disk — unlike download,
-                          a missing file still has a conversation to jump to. */}
-                      {asset.conversationId ? (
-                        <button
-                          type="button"
-                          className="asset-conversation-button"
-                          onClick={() => app.openAssetConversation(asset)}
-                          aria-label={
-                            app.composerLibraryID && asset.conversationId !== app.activeConversationID
-                              ? `Open ${asset.conversationTitle || 'conversation'}`
-                              : 'Jump to this asset in the conversation'
-                          }
-                          title={
-                            app.composerLibraryID && asset.conversationId !== app.activeConversationID
-                              ? `Open in ${asset.conversationTitle || 'conversation'}`
-                              : 'Jump to the turn that produced this asset'
-                          }
-                        >
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {/* Uploads carry the one delete affordance in the panel:
-                          the record is the asset's whole existence (the
-                          library owns the file), so removal is a real delete
-                          — armed, then confirmed with a second click. Derived
-                          assets keep their conversation-owned lifecycle and
-                          offer nothing here. */}
-                      {asset.role === 'upload' ? (
-                        <button
-                          type="button"
-                          className={armedDeleteID === asset.id ? 'asset-delete-button armed' : 'asset-delete-button'}
-                          aria-label={armedDeleteID === asset.id ? 'Click again to remove this upload' : 'Remove this upload from the library'}
-                          title={armedDeleteID === asset.id ? 'Click again to remove' : (asset.name ? `Remove ${asset.name} from the library` : 'Remove this upload from the library')}
+                          className={editingAliasID === asset.id ? 'asset-alias-button active' : 'asset-alias-button'}
                           onClick={() => {
-                            if (armedDeleteID === asset.id) {
-                              setArmedDeleteID('');
-                              void app.deleteLibraryAsset(asset);
-                            } else {
-                              setArmedDeleteID(asset.id);
-                              // 6s confirm window: short enough to read as
-                              // deliberate, long enough that a user who
-                              // clicked, looked for feedback, and clicked
-                              // again still lands inside it.
-                              window.setTimeout(() => setArmedDeleteID((current) => (current === asset.id ? '' : current)), 6000);
+                            if (editingAliasID === asset.id) {
+                              setEditingAliasID('');
+                              return;
                             }
+                            setAliasDraft(asset.alias ?? '');
+                            setEditingAliasID(asset.id);
                           }}
-                          onBlur={() => {
-                            if (armedDeleteID === asset.id) {
-                              setArmedDeleteID('');
-                            }
-                          }}
+                          aria-label={asset.alias ? 'Edit alias' : 'Add alias'}
+                          title={asset.alias ? `Edit alias — currently “${asset.alias}”` : 'Add an alias to find this asset by name'}
                         >
+                          {/* A tag: the naming glyph, distinct from the pencil
+                              the per-kind Edit buttons share. */}
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M4 7h16" />
-                            <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                            <path d="M6 7v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7" />
-                            <path d="M10 11v6M14 11v6" />
+                            <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0l-7-7V4h9.6l7.4 7.4a2 2 0 0 1 0 2Z" />
+                            <circle cx="7.5" cy="7.5" r="0.5" fill="currentColor" />
                           </svg>
                         </button>
-                      ) : null}
+                        {/* Uploads carry the one delete affordance in the panel:
+                            the record is the asset's whole existence (the
+                            library owns the file), so removal is a real delete
+                            — armed, then confirmed with a second click. Derived
+                            assets keep their conversation-owned lifecycle and
+                            offer nothing here. */}
+                        {asset.role === 'upload' ? (
+                          <button
+                            type="button"
+                            className={armedDeleteID === asset.id ? 'asset-delete-button armed' : 'asset-delete-button'}
+                            aria-label={armedDeleteID === asset.id ? 'Click again to remove this upload' : 'Remove this upload from the library'}
+                            title={armedDeleteID === asset.id ? 'Click again to remove' : (asset.name ? `Remove ${asset.name} from the library` : 'Remove this upload from the library')}
+                            onClick={() => {
+                              if (armedDeleteID === asset.id) {
+                                setArmedDeleteID('');
+                                void app.deleteLibraryAsset(asset);
+                              } else {
+                                setArmedDeleteID(asset.id);
+                                // 6s confirm window: short enough to read as
+                                // deliberate, long enough that a user who
+                                // clicked, looked for feedback, and clicked
+                                // again still lands inside it.
+                                window.setTimeout(() => setArmedDeleteID((current) => (current === asset.id ? '' : current)), 6000);
+                              }
+                            }}
+                            onBlur={() => {
+                              if (armedDeleteID === asset.id) {
+                                setArmedDeleteID('');
+                              }
+                            }}
+                          >
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M4 7h16" />
+                              <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                              <path d="M6 7v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7" />
+                              <path d="M10 11v6M14 11v6" />
+                            </svg>
+                          </button>
+                        ) : null}
+                        {editTarget ? (
+                          <>
+                            {editTarget.kind === 'image' ? (
+                              <button
+                                type="button"
+                                className="asset-edit-button"
+                                disabled={app.editorOpening}
+                                onClick={() => void app.openImageEditor(editTarget.conversationID, editTarget.artifactID, editTarget.libraryID)}
+                                aria-label="Edit image with AI"
+                                title="Edit image with AI"
+                              >
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M12 20h9" />
+                                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                </svg>
+                              </button>
+                            ) : null}
+                            {editTarget.kind === 'video' ? (
+                              <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                                onClick={() => void app.openVideoEditor(editTarget.conversationID, editTarget.artifactID, editTarget.libraryID)}
+                                aria-label="Edit video" title="Edit video">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M12 20h9" />
+                                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                </svg>
+                              </button>
+                            ) : null}
+                            {editTarget.kind === 'audio' ? (
+                              <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                                onClick={() => void app.openAudioEditor(editTarget.conversationID, editTarget.artifactID, editTarget.libraryID)}
+                                aria-label="Edit audio" title="Edit audio">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M12 20h9" />
+                                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                </svg>
+                              </button>
+                            ) : null}
+                            {editTarget.kind === 'transcript' ? (
+                              <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                                onClick={() => void app.openSubtitleEditor(editTarget.conversationID, editTarget.artifactID, editTarget.libraryID)}
+                                aria-label="Edit subtitles" title="Edit subtitles">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M12 20h9" />
+                                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                </svg>
+                              </button>
+                            ) : null}
+                            {editTarget.kind === 'markdown' ? (
+                              <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                                onClick={() => void app.openMarkdownEditor(editTarget.conversationID, editTarget.artifactID, editTarget.libraryID)}
+                                aria-label="Edit document" title="Edit document">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M12 20h9" />
+                                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                </svg>
+                              </button>
+                            ) : null}
+                            {editTarget.kind === 'comic' ? (
+                              <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                                onClick={() => void app.openComicEditor(editTarget.conversationID, editTarget.artifactID)}
+                                aria-label="Open comic" title="Open this comic revision in the comic editor">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M12 20h9" />
+                                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                </svg>
+                              </button>
+                            ) : null}
+                            {editTarget.kind === 'composition' ? (
+                              <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                                onClick={() => void app.openCompositionEditor(editTarget.conversationID, editTarget.artifactID)}
+                                aria-label="Open composition" title="Open this composition revision in the video composer">
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M12 20h9" />
+                                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                                </svg>
+                              </button>
+                            ) : null}
+                          </>
+                        ) : null}
+                        {/* Navigation needs no artifact on disk — unlike download,
+                            a missing file still has a conversation to jump to. */}
+                        {asset.conversationId ? (
+                          <button
+                            type="button"
+                            className="asset-conversation-button"
+                            onClick={() => app.openAssetConversation(asset)}
+                            aria-label={
+                              app.composerLibraryID && asset.conversationId !== app.activeConversationID
+                                ? `Open ${asset.conversationTitle || 'conversation'}`
+                                : 'Jump to this asset in the conversation'
+                            }
+                            title={
+                              app.composerLibraryID && asset.conversationId !== app.activeConversationID
+                                ? `Open in ${asset.conversationTitle || 'conversation'}`
+                                : 'Jump to the turn that produced this asset'
+                            }
+                          >
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                            </svg>
+                          </button>
+                        ) : null}
+                        {/* Same sibling rule as the reference button; hidden when
+                            the artifact is missing on disk — there is nothing to
+                            save. */}
+                        {asset.url ? (
+                          <button
+                            type="button"
+                            className="asset-download-button"
+                            onClick={() => app.downloadAsset(asset)}
+                            aria-label="Download asset"
+                            title="Download asset"
+                          >
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M12 4v11" />
+                              <path d="m7 10 5 5 5-5" />
+                              <path d="M5 20h14" />
+                            </svg>
+                          </button>
+                        ) : null}
+                        {/* Compositions and comics are not @-mentionable (v1):
+                            a mention has no slot and the model cannot read the
+                            project, so the affordance would be a dead end. */}
+                        {asset.kind !== 'composition' && asset.kind !== 'comic' ? (
+                          <button
+                            type="button"
+                            className="asset-reference-button"
+                            // Suppress the mousedown default so the click can't
+                            // steal focus from the composer: engines that focus
+                            // buttons on mousedown (Chromium) would blur the
+                            // textarea before onClick fires, defeating the
+                            // caret-position insert in insertAssetReference.
+                            // Keyboard focus (Tab) is unaffected.
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => app.insertAssetReference(asset)}
+                            aria-label="Reference this asset in the composer"
+                            title="Reference this asset in the composer"
+                          >
+                            <span aria-hidden="true">@</span>
+                          </button>
+                        ) : null}
+                      </div>
                     </div>
                     <figcaption>
                       <span className="asset-kind">{asset.kind}</span>
@@ -501,7 +511,8 @@ export function AssetsPanel({app}: {app: AppModel}) {
                       ) : null}
                     </figcaption>
                   </figure>
-                ))
+                  );
+                })
               )}
             </div>
             {uploadDragging ? (

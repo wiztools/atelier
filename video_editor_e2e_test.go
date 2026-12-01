@@ -101,7 +101,7 @@ func TestVideoEditorRealPipeline(t *testing.T) {
 			artifactID := writeRealVideoEditorParent(t, config, parentID, input)
 			app := editTestOfflineApp()
 			defer app.shutdown(t.Context())
-			info, err := app.ResolveVideoEditSource(parentID, artifactID)
+			info, err := app.ResolveVideoEditSource(parentID, artifactID, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -258,7 +258,7 @@ func TestVideoTrimRealPipeline(t *testing.T) {
 	artifactID := writeRealVideoEditorParent(t, config, parentID, input)
 	app := editTestOfflineApp()
 	defer app.shutdown(t.Context())
-	info, err := app.ResolveVideoEditSource(parentID, artifactID)
+	info, err := app.ResolveVideoEditSource(parentID, artifactID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestAudioTrimRealPipeline(t *testing.T) {
 	artifactID := writeRealAudioEditorParent(t, config, parentID, input)
 	app := editTestOfflineApp()
 	defer app.shutdown(t.Context())
-	info, err := app.ResolveAudioEditSource(parentID, artifactID)
+	info, err := app.ResolveAudioEditSource(parentID, artifactID, "")
 	if err != nil {
 		t.Fatal(err)
 	}

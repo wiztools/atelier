@@ -201,7 +201,7 @@ func TestResolveMarkdownEditSource(t *testing.T) {
 	markdownConversationFixture(t, config.Storage)
 	app := NewApp()
 
-	info, err := app.ResolveMarkdownEditSource("conv_doc", "md_new")
+	info, err := app.ResolveMarkdownEditSource("conv_doc", "md_new", "")
 	if err != nil {
 		t.Fatalf("ResolveMarkdownEditSource returned error: %v", err)
 	}
@@ -221,16 +221,16 @@ func TestResolveMarkdownEditSource(t *testing.T) {
 	}
 
 	// Non-markdown artifacts are a miss, not a fallback.
-	if _, err := app.ResolveMarkdownEditSource("conv_doc", "trc_old"); err == nil {
+	if _, err := app.ResolveMarkdownEditSource("conv_doc", "trc_old", ""); err == nil {
 		t.Fatal("a transcript id must not resolve as a markdown source")
 	}
-	if _, err := app.ResolveMarkdownEditSource("conv_doc", "img_old"); err == nil {
+	if _, err := app.ResolveMarkdownEditSource("conv_doc", "img_old", ""); err == nil {
 		t.Fatal("an image id must not resolve as a markdown source")
 	}
-	if _, err := app.ResolveMarkdownEditSource("conv_doc", "md_missing"); err == nil {
+	if _, err := app.ResolveMarkdownEditSource("conv_doc", "md_missing", ""); err == nil {
 		t.Fatal("an unknown id must fail")
 	}
-	if _, err := app.ResolveMarkdownEditSource("", "md_new"); err == nil {
+	if _, err := app.ResolveMarkdownEditSource("", "md_new", ""); err == nil {
 		t.Fatal("an empty conversation id must fail")
 	}
 }

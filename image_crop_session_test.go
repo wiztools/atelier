@@ -56,7 +56,7 @@ func TestCropSessionChainingAdoptionAndInpaint(t *testing.T) {
 	config := editTestHome(t)
 	artifact := writeEditParentFixture(t, config, "conv_crop_chain", "Parent", "")
 	app := editTestOfflineApp()
-	source, err := app.ResolveEditSource("conv_crop_chain", artifact)
+	source, err := app.ResolveEditSource("conv_crop_chain", artifact, "")
 	if err != nil {
 		t.Fatal(err)
 	}

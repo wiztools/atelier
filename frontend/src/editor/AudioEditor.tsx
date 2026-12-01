@@ -27,6 +27,7 @@ import {
   trimRegionBounds,
   validateAudioTrimParams,
 } from './audioTrimModel';
+import {DetachedDraft, detachedDraftLifecycle} from './detachedDraft';
 import './audioEditor.css';
 
 type AudioEditSourceInfo = main.EditSourceInfo;
@@ -34,6 +35,7 @@ type AudioEditSourceInfo = main.EditSourceInfo;
 export type AudioEditorHandle = {
   source: AudioEditSourceInfo;
   sessionID?: string;
+  draft?: DetachedDraft;
 };
 
 type AudioEditOperation = Omit<main.EditOperation, 'convertValues' | 'audioTrim'> & {
@@ -56,6 +58,8 @@ type AudioEditSubmitRequest = {
   sessionConversationId: string;
   inputArtifactId: string;
   sourceDigest?: string;
+  libraryId?: string;
+  lifecycle?: main.EditorSaveLifecycle;
   trim?: AudioTrimParams;
 };
 
@@ -111,10 +115,12 @@ export function AudioEditor(props: {
   onClose: () => void;
   onOpenParent: (conversationID: string) => void;
   onSessionCreated: (sessionID: string) => void;
-  onResultAdded?: () => void;
+  onConversationCreated?: (conversationID: string) => void;
+  onResultAdded?: (conversationID: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
-  const [parentID] = useState(props.handle.source.conversationId);
+  const [parentID, setParentID] = useState(props.handle.source.conversationId);
+  const parentIDRef = useRef(props.handle.source.conversationId);
   const [sourceArtifactID] = useState(props.handle.source.artifactId);
   const [sessionID, setSessionID] = useState(props.handle.sessionID ?? '');
   const [session, setSession] = useState<AudioEditSessionState | null>(null);
@@ -341,27 +347,41 @@ export function AudioEditor(props: {
     setSubmitting(true);
     try {
       const submittedTrim = validateAudioTrimParams({version: 1, source: {durationSeconds: duration}, segments: segmentsFromDraft(trimDraft, duration)});
+      const hostID = parentIDRef.current;
       const request: AudioEditSubmitRequest = {
-        parentConversationId: parentID,
+        parentConversationId: hostID,
         sourceArtifactId: sourceArtifactID,
         sessionConversationId: sessionID,
         inputArtifactId: sessionID ? source.artifactId : '',
         sourceDigest: sessionID ? '' : source.sourceDigest,
+        ...(!hostID && props.handle.draft ? {
+          libraryId: props.handle.draft.libraryID || undefined,
+          lifecycle: detachedDraftLifecycle(props.handle.draft),
+        } : {}),
         trim: submittedTrim,
       };
       const state = await AppBindings.SubmitAudioEdit(main.AudioEditSubmitRequest.createFrom(request));
+      const effectiveParentID = state.parentConversationId || hostID;
+      if (!hostID && state.createdParent && effectiveParentID) {
+        parentIDRef.current = effectiveParentID;
+        setParentID(effectiveParentID);
+        props.onConversationCreated?.(effectiveParentID);
+      }
       const operation = eventOperations.current.get(state.operation.id) || state.operation;
       setSession((current) => {
         const operations = mergeOperations(current?.operations || [], [state.operation, operation]);
         return {
           source,
-          parentConversationId: parentID,
-          parentAvailable: true,
+          parentConversationId: effectiveParentID,
+          parentTitle: state.parentTitle || current?.parentTitle,
+          parentAvailable: Boolean(effectiveParentID),
           parentStreaming: false,
           falConfigured: false,
           replicateConfigured: false,
           runwareConfigured: false,
           ...current,
+          ...(effectiveParentID ? {parentConversationId: effectiveParentID} : {}),
+          ...(state.parentTitle ? {parentTitle: state.parentTitle} : {}),
           conversationId: state.sessionConversationId,
           operations,
           runningOperationId: operations.find((op) => !terminalStatus(op.status))?.id || '',
@@ -473,7 +493,7 @@ export function AudioEditor(props: {
         if (!current) return current;
         return {...current, operations: current.operations.map((item) => item.id === op.id ? {...item, adoptedAt: new Date().toISOString()} : item)};
       });
-      props.onResultAdded?.();
+      if (parentIDRef.current) props.onResultAdded?.(parentIDRef.current);
       notifySuccess('Added to the conversation', {message: 'Edited audio'});
     } catch (error) {
       notifyError("Couldn't add to the conversation", error);

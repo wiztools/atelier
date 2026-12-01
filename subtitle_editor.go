@@ -72,41 +72,70 @@ func subtitleCueWarnings(cues []SubtitleCue) []string {
 // resolveSubtitleContent finds the subtitle content entry an editor open
 // names, plus the conversation title for provenance labels. artifactID is
 // exact; the entry must be a transcript artifact carrying VTT/SRT content —
-// plain .txt transcripts are not subtitle files.
-func resolveSubtitleContent(storage ConfigStorage, conversationID, artifactID string) (*HistoryContent, string, error) {
+// plain .txt transcripts are not subtitle files. When conversationID is set,
+// turns are searched first and an uploaded ast_* record falls back to the
+// conversation's project's library. When conversationID is empty (detached
+// draft), libraryID must be supplied and artifactID must be an ast_* upload.
+func resolveSubtitleContent(storage ConfigStorage, conversationID, artifactID, libraryID string) (*HistoryContent, string, error) {
+	conversationID = strings.TrimSpace(conversationID)
 	artifactID = strings.TrimSpace(artifactID)
+	libraryID = strings.TrimSpace(libraryID)
 	if artifactID == "" {
 		return nil, "", errors.New("subtitle artifact id is empty")
 	}
-	detail, err := getConversation(storage, conversationID)
-	if err != nil {
-		return nil, "", err
-	}
-	for i := len(detail.Turns) - 1; i >= 0; i-- {
-		for j := range detail.Turns[i].Content {
-			content := detail.Turns[i].Content[j]
-			if content.ArtifactID == artifactID && subtitleArtifactExtension(content) != "" {
+	if conversationID != "" {
+		detail, err := getConversation(storage, conversationID)
+		if err != nil {
+			return nil, "", err
+		}
+		for i := len(detail.Turns) - 1; i >= 0; i-- {
+			for j := range detail.Turns[i].Content {
+				content := detail.Turns[i].Content[j]
+				if content.ArtifactID == artifactID && subtitleArtifactExtension(content) != "" {
+					return &content, detail.Conversation.Title, nil
+				}
+			}
+		}
+		if strings.HasPrefix(artifactID, "ast_") {
+			libID, err := libraryIDForProjectID(storage, detail.Conversation.ProjectID)
+			if err != nil {
+				return nil, "", err
+			}
+			if libID != "" {
+				content, _, err := resolveLibraryUploadContent(storage, libID, artifactID, "transcript")
+				if err != nil {
+					return nil, "", err
+				}
 				return &content, detail.Conversation.Title, nil
 			}
 		}
+		return nil, "", fmt.Errorf("no subtitle artifact with id %q in this conversation", artifactID)
 	}
-	return nil, "", fmt.Errorf("no subtitle artifact with id %q in this conversation", artifactID)
+	if libraryID == "" || !strings.HasPrefix(artifactID, "ast_") {
+		return nil, "", errors.New("subtitle editing opens a conversation asset, and no conversation was given")
+	}
+	content, record, err := resolveLibraryUploadContent(storage, libraryID, artifactID, "transcript")
+	if err != nil {
+		return nil, "", err
+	}
+	return &content, record.Name, nil
 }
 
 // ResolveSubtitleEditSource loads a subtitle artifact into the editor: the
 // parsed cues, the content-detected format, and the identity the UI needs
 // (reply chips, linked-media default). Read-only — nothing here mutates the
 // conversation, matching the editor's local-until-export model.
-func (a *App) ResolveSubtitleEditSource(conversationID, artifactID string) (SubtitleSourceInfo, error) {
+func (a *App) ResolveSubtitleEditSource(conversationID, artifactID, libraryID string) (SubtitleSourceInfo, error) {
 	config, err := loadReadyConfig()
 	if err != nil {
 		return SubtitleSourceInfo{}, err
 	}
 	conversationID = strings.TrimSpace(conversationID)
-	if conversationID == "" {
+	libraryID = strings.TrimSpace(libraryID)
+	if conversationID == "" && libraryID == "" {
 		return SubtitleSourceInfo{}, errors.New("subtitle editing opens a conversation asset, and no conversation was given")
 	}
-	content, title, err := resolveSubtitleContent(config.Storage, conversationID, artifactID)
+	content, title, err := resolveSubtitleContent(config.Storage, conversationID, artifactID, libraryID)
 	if err != nil {
 		return SubtitleSourceInfo{}, err
 	}
@@ -182,28 +211,31 @@ func renderSubtitlesForSave(format string, wire []SubtitleCue) ([]byte, string, 
 // The source artifact is provenance for the turn's summary; the original
 // file is never touched.
 type SaveSubtitleEditRequest struct {
-	ConversationID   string        `json:"conversationId"`
-	SourceArtifactID string        `json:"sourceArtifactId,omitempty"`
-	Format           string        `json:"format"`
-	Cues             []SubtitleCue `json:"cues"`
+	ConversationID   string               `json:"conversationId"`
+	SourceArtifactID string               `json:"sourceArtifactId,omitempty"`
+	Format           string               `json:"format"`
+	Cues             []SubtitleCue        `json:"cues"`
+	Lifecycle        *EditorSaveLifecycle `json:"lifecycle,omitempty"`
 }
 
 // SaveSubtitleEditResult names what the save produced: the new artifact's
 // identity (the reply chips, the assets panel, and a later editor open all
 // read it) plus what was written.
 type SaveSubtitleEditResult struct {
-	ArtifactID string `json:"artifactId"`
-	URL        string `json:"url"`
-	Format     string `json:"format"`
-	CueCount   int    `json:"cueCount"`
+	ConversationID string `json:"conversationId"`
+	ArtifactID     string `json:"artifactId"`
+	URL            string `json:"url"`
+	Format         string `json:"format"`
+	CueCount       int    `json:"cueCount"`
 }
 
 // SaveSubtitleEdit commits the edited cue doc to the conversation: the
 // rendered file lands as a fresh trc_<hex>.<ext> transcript artifact and a
 // short assistant turn records the edit (source, cue count, target format).
-// The machine draft stays intact — every save is additive, mirroring how the
-// media editors never overwrite their sources. Refused while the
-// conversation streams, like every other sanctioned rewrite.
+// When ConversationID is empty (editing an uploaded library subtitle from a
+// brand-new chat), openEditorSaveTarget births the host conversation from
+// Lifecycle via editor_save.go. The machine draft stays intact — every save is
+// additive, mirroring how the media editors never overwrite their sources.
 func (a *App) SaveSubtitleEdit(req SaveSubtitleEditRequest) (SaveSubtitleEditResult, error) {
 	// The render half validates and serializes; the extension it reports is
 	// already baked into the artifact path by writeSubtitleAttachment.
@@ -213,29 +245,22 @@ func (a *App) SaveSubtitleEdit(req SaveSubtitleEditRequest) (SaveSubtitleEditRes
 	}
 	format := strings.ToLower(strings.TrimSpace(req.Format))
 	conversationID := strings.TrimSpace(req.ConversationID)
-	if conversationID == "" {
+	if conversationID == "" && req.Lifecycle == nil {
 		return SaveSubtitleEditResult{}, errors.New("saving subtitles to a conversation requires a conversation id")
 	}
-	a.streamsMu.Lock()
-	for _, active := range a.streamConversations {
-		if active == conversationID {
-			a.streamsMu.Unlock()
-			return SaveSubtitleEditResult{}, errors.New("the conversation is still streaming — wait for the turn to finish before saving")
-		}
-	}
-	a.streamsMu.Unlock()
 
 	config, err := loadReadyConfig()
 	if err != nil {
 		return SaveSubtitleEditResult{}, err
 	}
-	store := newHistoryStore(config.Storage)
-	loaded, err := store.loadForAppend(conversationID, "chat", "a chat", config.Tools.Filesystem.Root)
+	birthTitle := uploadRecordBirthTitle(config.Storage, req.Lifecycle, req.SourceArtifactID, "Subtitles")
+	target, err := a.openEditorSaveTarget(config, conversationID, birthTitle, req.Lifecycle)
 	if err != nil {
 		return SaveSubtitleEditResult{}, err
 	}
-	content, err := writeSubtitleAttachment(loaded.ArtifactsDir, data)
+	content, err := writeSubtitleAttachment(target.ArtifactsDir, data)
 	if err != nil {
+		target.discard()
 		return SaveSubtitleEditResult{}, err
 	}
 	source := strings.TrimSpace(req.SourceArtifactID)
@@ -244,26 +269,18 @@ func (a *App) SaveSubtitleEdit(req SaveSubtitleEditRequest) (SaveSubtitleEditRes
 	}
 	nowText := time.Now().Format(time.RFC3339)
 	summary := fmt.Sprintf("Edited subtitles from %s · %d cues · saved as %s", source, len(req.Cues), strings.ToUpper(format))
-	assistantTurn := buildChatAssistantTurn(conversationID, loaded.NextTurnNumber, nowText, summary, "", "", "", "", 0, HarnessRun{}, "")
+	assistantTurn := buildChatAssistantTurn(target.ConversationID, target.TurnNumber, nowText, summary, "", "", "", "", 0, HarnessRun{}, "")
 	assistantTurn.Content = append(assistantTurn.Content, content)
 
-	loaded.Conversation.UpdatedAt = nowText
-	loaded.Conversation.Stats.TurnCount++
-	loaded.Conversation.Stats.ArtifactCount++
-	if err := store.writeConversation(loaded.Path, loaded.Conversation); err != nil {
+	if err := target.commit(assistantTurn, nowText); err != nil {
+		target.discard()
 		return SaveSubtitleEditResult{}, err
-	}
-	if err := store.writeTurn(loaded.TurnsDir, assistantTurn); err != nil {
-		return SaveSubtitleEditResult{}, err
-	}
-	absArtifactsDir, err := filepath.Abs(loaded.ArtifactsDir)
-	if err != nil {
-		absArtifactsDir = loaded.ArtifactsDir
 	}
 	return SaveSubtitleEditResult{
-		ArtifactID: content.ArtifactID,
-		URL:        artifactPrefix + filepath.Join(absArtifactsDir, filepath.Base(content.Path)),
-		Format:     format,
-		CueCount:   len(req.Cues),
+		ConversationID: target.ConversationID,
+		ArtifactID:     content.ArtifactID,
+		URL:            target.artifactURL(content.Path),
+		Format:         format,
+		CueCount:       len(req.Cues),
 	}, nil
 }

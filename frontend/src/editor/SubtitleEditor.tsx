@@ -25,6 +25,7 @@ import {
   updateCueText,
   updateCueTimes,
 } from './subtitleModel';
+import {DetachedDraft, detachedDraftLifecycle} from './detachedDraft';
 import './subtitleEditor.css';
 
 export type SubtitleEditorHandle = {
@@ -34,6 +35,7 @@ export type SubtitleEditorHandle = {
   // the conversation's project, or empty when the conversation belongs to no
   // project — the picker then covers the conversation only.
   libraryID: string;
+  draft?: DetachedDraft;
 };
 
 type SubtitleAsset = main.ConversationAsset;
@@ -88,7 +90,8 @@ export function SubtitleEditor(props: {
   // Fired after a save lands a new artifact on the conversation, so the
   // parent can refresh the sidebar and the assets panel (the audio editor's
   // onResultAdded counterpart).
-  onSavedToConversation?: () => void;
+  onSavedToConversation?: (conversationID: string) => void;
+  onConversationCreated?: (conversationID: string) => void;
   // The linked-media picker's per-row Preview: routes the asset into the
   // app-level preview dialog (EditorSlot wires the kind split) without
   // leaving the picker.
@@ -100,7 +103,8 @@ export function SubtitleEditor(props: {
   // source" — the provenance the next save records.
   const [activeArtifactID, setActiveArtifactID] = useState(source.artifactId);
   const [loadingRevision, setLoadingRevision] = useState(false);
-  const sourceConversationID = useState(source.conversationId)[0];
+  const [conversationID, setConversationID] = useState(source.conversationId);
+  const conversationIDRef = useRef(source.conversationId);
 
   const [doc, setDoc] = useState<SubtitleDoc>(() => ({
     format: (source.format === 'vtt' || source.format === 'srt' ? source.format : 'vtt') as SubtitleFormat,
@@ -184,7 +188,7 @@ export function SubtitleEditor(props: {
     let cancelled = false;
     const load = async () => {
       try {
-        const conversationAssets = asArray(await AppBindings.ListConversationAssets(sourceConversationID));
+        const conversationAssets = conversationID ? asArray(await AppBindings.ListConversationAssets(conversationID)) : [];
         let combined = conversationAssets;
         if (props.libraryID) {
           const libraryAssets = asArray(await AppBindings.ListLibraryAssets(props.libraryID));
@@ -208,7 +212,7 @@ export function SubtitleEditor(props: {
     return () => {
       cancelled = true;
     };
-  }, [sourceConversationID, props.libraryID]);
+  }, [conversationID, props.libraryID]);
 
   const activeIndex = activeSubtitleIndex(doc, mediaTime, offset);
 
@@ -256,11 +260,13 @@ export function SubtitleEditor(props: {
   const saveDoc = async () => {
     setSaving(true);
     try {
+      const hostID = conversationIDRef.current;
       const result = await AppBindings.SaveSubtitleEdit(main.SaveSubtitleEditRequest.createFrom({
-        conversationId: sourceConversationID,
+        conversationId: hostID,
         sourceArtifactId: activeArtifactID,
         format: exportFormat,
         cues: doc.cues,
+        ...(hostID ? {} : props.handle.draft ? {lifecycle: detachedDraftLifecycle(props.handle.draft)} : {}),
       }));
       setLog((entries) => [
         {format: result.format, cueCount: result.cueCount, at: new Date().toLocaleTimeString(), artifactId: result.artifactId, url: result.url},
@@ -271,7 +277,13 @@ export function SubtitleEditor(props: {
       // chains its provenance from it.
       setBaseline(cloneSubtitleDoc(doc));
       setActiveArtifactID(result.artifactId);
-      props.onSavedToConversation?.();
+      if (!hostID && result.conversationId) {
+        conversationIDRef.current = result.conversationId;
+        setConversationID(result.conversationId);
+        props.onConversationCreated?.(result.conversationId);
+      } else {
+        props.onSavedToConversation?.(hostID);
+      }
       notifySuccess('Saved to the conversation', {message: 'Subtitles'});
     } catch (error) {
       notifyError("Couldn't save to the conversation", error);
@@ -288,7 +300,7 @@ export function SubtitleEditor(props: {
     if (loadingRevision || entry.artifactId === activeArtifactID) return;
     setLoadingRevision(true);
     try {
-      const revision = await AppBindings.ResolveSubtitleEditSource(sourceConversationID, entry.artifactId);
+      const revision = await AppBindings.ResolveSubtitleEditSource(conversationIDRef.current, entry.artifactId, '');
       const format: SubtitleFormat = revision.format === 'srt' ? 'srt' : 'vtt';
       const next: SubtitleDoc = {format, cues: (revision.cues ?? []).map((cue) => ({...cue}))};
       setUndoStack((stack) => [...stack, doc].slice(-undoLimit));
@@ -437,8 +449,8 @@ export function SubtitleEditor(props: {
     <section className="subtitle-editor">
       <EditorHeader
         title="Subtitle Editor"
-        parentAvailable
-        parentConversationID={sourceConversationID}
+        parentAvailable={!!conversationID}
+        parentConversationID={conversationID}
         onClose={props.onClose}
         onOpenParent={props.onOpenParent}
       />
@@ -521,7 +533,7 @@ export function SubtitleEditor(props: {
                       >
                         <span className="subtitle-picker-name">{asset.id.slice(0, 16)} · {asset.kind}</span>
                         <span className="subtitle-picker-provenance">
-                          {asset.role === 'user' ? 'attached' : 'generated'} · {linkedMediaProvenance(asset, sourceConversationID)}
+                          {asset.role === 'user' ? 'attached' : 'generated'} · {linkedMediaProvenance(asset, conversationID)}
                         </span>
                       </button>
                       {/* Sibling of the row button, never nested in it — a

@@ -46,10 +46,10 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
   captureDetachedDraft: () => DetachedDraft;
 }) {
   // The edit context the preview's Edit button uses: the conversation whose
-  // card opened the preview plus the artifact id parsed from its URL. Null
-  // for data: URLs (the image isn't persisted yet, so there is nothing to
-  // seed an edit from).
-  const [previewEditContext, setPreviewEditContext] = useState<{conversationID: string; artifactID: string} | null>(null);
+  // card opened the preview (or "" for an uploaded library image opened from a
+  // brand-new chat, with libraryID scoping the lookup) plus the artifact id.
+  // Null for data: URLs (not persisted yet).
+  const [previewEditContext, setPreviewEditContext] = useState<{conversationID: string; artifactID: string; libraryID?: string} | null>(null);
   // The image editor workspace: a draft seeded from a source image (no
   // conversation exists yet) or a reopened session. Rendering it replaces the
   // chat transcript area, like the settings screens do.
@@ -204,7 +204,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
     action();
   }
 
-  async function openVideoEditor(conversationID: string, artifactID: string) {
+  async function openVideoEditor(conversationID: string, artifactID: string, libraryID = '') {
     if (!(await confirmLeaveEditor())) return;
     cancelVideoPreparation();
     cancelImagePreparation();
@@ -213,13 +213,20 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
     videoOpeningIdentity.current = {conversationID, artifactID};
     setVideoEditorOpening(true);
     try {
-      const owner = await GetConversation(conversationID);
-      if (generation !== videoOpenGeneration.current) return;
-      if (owner.conversation.kind === 'edit') {
-        await openEditSession(conversationID);
-        return;
+      let draft: DetachedDraft | undefined;
+      let effectiveLibraryID = libraryID;
+      if (conversationID) {
+        const owner = await GetConversation(conversationID);
+        if (generation !== videoOpenGeneration.current) return;
+        if (owner.conversation.kind === 'edit') {
+          await openEditSession(conversationID);
+          return;
+        }
+      } else {
+        draft = captureDetachedDraft();
+        effectiveLibraryID = libraryID || draft.libraryID;
       }
-      const source = await ResolveVideoEditSource(conversationID, artifactID);
+      const source = await ResolveVideoEditSource(conversationID, artifactID, effectiveLibraryID);
       if (generation !== videoOpenGeneration.current) {
         void ReleaseVideoEditSourcePreview(source.url);
         for (const thumbnail of source.thumbnails ?? []) void ReleaseVideoEditSourcePreview(thumbnail);
@@ -233,7 +240,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
       subtitleEditorDirty.current = false;
       videoEditorDirty.current = false;
       markdownEditorDirty.current = false;
-      setVideoEditorHandle({source, sessionID: ''});
+      setVideoEditorHandle({source, sessionID: '', ...(draft ? {draft} : {})});
       // Preparation can complete while the user is in Settings; loading the
       // editor must not yank them out of it — Back will reveal it.
       setView((current) => (current === 'settings' ? current : 'app'));
@@ -275,7 +282,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
     setAudioEditorOpening(false);
   }
 
-  async function openImageEditor(conversationID: string, artifactID: string) {
+  async function openImageEditor(conversationID: string, artifactID: string, libraryID = '') {
     if (!(await confirmLeaveEditor())) return;
     cancelVideoPreparation();
     cancelImagePreparation();
@@ -283,7 +290,13 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
     const generation = ++imageOpenGeneration.current;
     setImageEditorOpening(true);
     try {
-      const source = await ResolveEditSource(conversationID, artifactID);
+      let draft: DetachedDraft | undefined;
+      let effectiveLibraryID = libraryID;
+      if (!conversationID) {
+        draft = captureDetachedDraft();
+        effectiveLibraryID = libraryID || draft.libraryID;
+      }
+      const source = await ResolveEditSource(conversationID, artifactID, effectiveLibraryID);
       if (generation !== imageOpenGeneration.current) return;
       setVideoEditorHandle(null);
       setAudioEditorHandle(null);
@@ -293,7 +306,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
       subtitleEditorDirty.current = false;
       videoEditorDirty.current = false;
       markdownEditorDirty.current = false;
-      setEditorHandle({source, sessionID: ''});
+      setEditorHandle({source, sessionID: '', ...(draft ? {draft} : {})});
       setView((current) => (current === 'settings' ? current : 'app'));
     } catch (error) {
       if (generation === imageOpenGeneration.current) notifyError("Couldn't open the image editor", error);
@@ -302,7 +315,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
     }
   }
 
-  async function openAudioEditor(conversationID: string, artifactID: string) {
+  async function openAudioEditor(conversationID: string, artifactID: string, libraryID = '') {
     if (!(await confirmLeaveEditor())) return;
     cancelVideoPreparation();
     cancelImagePreparation();
@@ -310,13 +323,20 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
     const generation = ++audioOpenGeneration.current;
     setAudioEditorOpening(true);
     try {
-      const owner = await GetConversation(conversationID);
-      if (generation !== audioOpenGeneration.current) return;
-      if (owner.conversation.kind === 'edit') {
-        await openEditSession(conversationID);
-        return;
+      let draft: DetachedDraft | undefined;
+      let effectiveLibraryID = libraryID;
+      if (conversationID) {
+        const owner = await GetConversation(conversationID);
+        if (generation !== audioOpenGeneration.current) return;
+        if (owner.conversation.kind === 'edit') {
+          await openEditSession(conversationID);
+          return;
+        }
+      } else {
+        draft = captureDetachedDraft();
+        effectiveLibraryID = libraryID || draft.libraryID;
       }
-      const source = await ResolveAudioEditSource(conversationID, artifactID);
+      const source = await ResolveAudioEditSource(conversationID, artifactID, effectiveLibraryID);
       if (generation !== audioOpenGeneration.current) return;
       setEditorHandle(null);
       setDocumentCompareHandle(null);
@@ -327,7 +347,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
       videoEditorDirty.current = false;
       markdownEditorDirty.current = false;
       audioEditorDirty.current = false;
-      setAudioEditorHandle({source, sessionID: ''});
+      setAudioEditorHandle({source, sessionID: '', ...(draft ? {draft} : {})});
       setView((current) => (current === 'settings' ? current : 'app'));
     } catch (error) {
       if (generation === audioOpenGeneration.current) notifyError("Couldn't open the audio editor", error);
@@ -339,7 +359,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
   // openSubtitleEditor mirrors openAudioEditor minus the session machinery:
   // the subtitle editor is local-until-export, so the resolve is the whole
   // load — cues, format, and the artifact identity the reply chips opened by.
-  async function openSubtitleEditor(conversationID: string, artifactID: string) {
+  async function openSubtitleEditor(conversationID: string, artifactID: string, libraryID = '') {
     if (!(await confirmLeaveEditor())) return;
     cancelVideoPreparation();
     cancelImagePreparation();
@@ -347,13 +367,23 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
     const generation = ++subtitleOpenGeneration.current;
     setSubtitleEditorOpening(true);
     try {
-      const owner = await GetConversation(conversationID);
-      if (generation !== subtitleOpenGeneration.current) return;
-      if (owner.conversation.kind === 'edit') {
-        await openEditSession(conversationID);
-        return;
+      let draft: DetachedDraft | undefined;
+      let effectiveLibraryID = libraryID;
+      let pickerLibraryID = '';
+      if (conversationID) {
+        const owner = await GetConversation(conversationID);
+        if (generation !== subtitleOpenGeneration.current) return;
+        if (owner.conversation.kind === 'edit') {
+          await openEditSession(conversationID);
+          return;
+        }
+        pickerLibraryID = libraryIDForProject(owner.conversation.projectId ?? '');
+      } else {
+        draft = captureDetachedDraft();
+        effectiveLibraryID = libraryID || draft.libraryID;
+        pickerLibraryID = effectiveLibraryID;
       }
-      const source = await ResolveSubtitleEditSource(conversationID, artifactID);
+      const source = await ResolveSubtitleEditSource(conversationID, artifactID, effectiveLibraryID);
       if (generation !== subtitleOpenGeneration.current) return;
       setEditorHandle(null);
       setDocumentCompareHandle(null);
@@ -365,12 +395,8 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
       markdownEditorDirty.current = false;
       subtitleEditorDirty.current = false;
       // The linked-media picker's scope comes from the conversation's own
-      // record: the library that owns its project, or none for an independent
-      // conversation. Resolved here rather than at render time — the sidebar's
-      // conversation list is only the newest slice by mtime, so a project
-      // conversation outside it would otherwise silently lose its library
-      // scope.
-      setSubtitleEditorHandle({source, libraryID: libraryIDForProject(owner.conversation.projectId ?? '')});
+      // record (or the pending project's library on a detached upload).
+      setSubtitleEditorHandle({source, libraryID: pickerLibraryID, ...(draft ? {draft} : {})});
       setView((current) => (current === 'settings' ? current : 'app'));
     } catch (error) {
       if (generation === subtitleOpenGeneration.current) notifyError("Couldn't open the subtitle editor", error);
@@ -383,7 +409,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
   // local-until-save, so the resolve is the whole load — the document text and
   // the artifact identity the reply chips opened by. No session machinery, no
   // edit conversation kind: documents are never media-edit subjects.
-  async function openMarkdownEditor(conversationID: string, artifactID: string) {
+  async function openMarkdownEditor(conversationID: string, artifactID: string, libraryID = '') {
     if (!(await confirmLeaveEditor())) return;
     cancelVideoPreparation();
     cancelImagePreparation();
@@ -391,7 +417,13 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
     const generation = ++markdownOpenGeneration.current;
     setMarkdownEditorOpening(true);
     try {
-      const source = await ResolveMarkdownEditSource(conversationID, artifactID);
+      let draft: DetachedDraft | undefined;
+      let effectiveLibraryID = libraryID;
+      if (!conversationID) {
+        draft = captureDetachedDraft();
+        effectiveLibraryID = libraryID || draft.libraryID;
+      }
+      const source = await ResolveMarkdownEditSource(conversationID, artifactID, effectiveLibraryID);
       if (generation !== markdownOpenGeneration.current) return;
       setEditorHandle(null);
       setDocumentCompareHandle(null);
@@ -402,7 +434,7 @@ function useEditors({setView, openSettings, libraryIDForProject, captureDetached
       audioEditorDirty.current = false;
       subtitleEditorDirty.current = false;
       markdownEditorDirty.current = false;
-      setMarkdownEditorHandle({source});
+      setMarkdownEditorHandle({source, ...(draft ? {draft} : {})});
       setView((current) => (current === 'settings' ? current : 'app'));
     } catch (error) {
       if (generation === markdownOpenGeneration.current) notifyError("Couldn't open the document editor", error);

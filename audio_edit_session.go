@@ -20,12 +20,14 @@ import (
 )
 
 type AudioEditSubmitRequest struct {
-	ParentConversationID  string           `json:"parentConversationId"`
-	SourceArtifactID      string           `json:"sourceArtifactId"`
-	SessionConversationID string           `json:"sessionConversationId,omitempty"`
-	InputArtifactID       string           `json:"inputArtifactId,omitempty"`
-	SourceDigest          string           `json:"sourceDigest,omitempty"`
-	Trim                  *AudioTrimParams `json:"trim,omitempty"`
+	ParentConversationID  string               `json:"parentConversationId"`
+	SourceArtifactID      string               `json:"sourceArtifactId"`
+	SessionConversationID string               `json:"sessionConversationId,omitempty"`
+	InputArtifactID       string               `json:"inputArtifactId,omitempty"`
+	SourceDigest          string               `json:"sourceDigest,omitempty"`
+	LibraryID             string               `json:"libraryId,omitempty"`
+	Lifecycle             *EditorSaveLifecycle `json:"lifecycle,omitempty"`
+	Trim                  *AudioTrimParams     `json:"trim,omitempty"`
 }
 
 // requireAudioEditCLIs is the editor's tool gate — the same pair the Video
@@ -41,29 +43,26 @@ func requireAudioEditCLIs(config AppConfig) error {
 	return nil
 }
 
-func (a *App) ResolveAudioEditSource(conversationID, artifactID string) (EditSourceInfo, error) {
+func (a *App) ResolveAudioEditSource(conversationID, artifactID, libraryID string) (EditSourceInfo, error) {
 	config, err := loadReadyConfig()
 	if err != nil {
 		return EditSourceInfo{}, err
 	}
 	conversationID = strings.TrimSpace(conversationID)
 	artifactID = strings.TrimSpace(artifactID)
-	if conversationID == "" || artifactID == "" {
+	libraryID = strings.TrimSpace(libraryID)
+	if artifactID == "" || (conversationID == "" && libraryID == "") {
 		return EditSourceInfo{}, errors.New("a conversation id and artifact id are required to open the audio editor")
 	}
 	if err := requireAudioEditCLIs(config); err != nil {
 		return EditSourceInfo{}, err
 	}
-	detail, err := getConversation(config.Storage, conversationID)
+	content, originTurnID, title, err := resolveMediaEditSource(config.Storage, conversationID, artifactID, libraryID, "audio")
 	if err != nil {
 		return EditSourceInfo{}, err
 	}
-	content, originTurnID, ok := findAudioContent(detail, artifactID)
-	if !ok {
-		return EditSourceInfo{}, fmt.Errorf("audio %q not found in conversation %s", artifactID, conversationID)
-	}
 	cleanupEditSourcePreviews()
-	return audioEditSourceInfoFor(config.Storage, conversationID, detail.Conversation.Title, originTurnID, content)
+	return audioEditSourceInfoFor(config.Storage, conversationID, title, originTurnID, content)
 }
 
 func (a *App) ResolveAudioEditInput(sessionID, artifactID string) (EditSourceInfo, error) {
@@ -195,6 +194,8 @@ func (a *App) SubmitAudioEdit(req AudioEditSubmitRequest) (EditOperationState, e
 	store := newHistoryStore(config.Storage)
 	nowText := time.Now().Format(time.RFC3339)
 	createdSession := false
+	createdParent := false
+	parentTitle := ""
 	sourceURL := ""
 
 	if sessionID == "" {
@@ -202,19 +203,59 @@ func (a *App) SubmitAudioEdit(req AudioEditSubmitRequest) (EditOperationState, e
 			return EditOperationState{}, errors.New("an input artifact can only be selected within an existing audio edit session")
 		}
 		sourceArtifactID := strings.TrimSpace(req.SourceArtifactID)
-		if parentID == "" || sourceArtifactID == "" {
+		if sourceArtifactID == "" {
 			return EditOperationState{}, errors.New("the source conversation and audio artifact must be named")
 		}
-		parentDetail, err := getConversation(config.Storage, parentID)
-		if err != nil {
-			return EditOperationState{}, fmt.Errorf("the conversation this audio belongs to is unavailable: %w", err)
-		}
-		if parentDetail.Conversation.Kind != "chat" {
-			return EditOperationState{}, errors.New("this audio already belongs to an edit session — reopen that editor instead")
-		}
-		sourceContent, sourceTurnID, ok := findAudioContent(parentDetail, sourceArtifactID)
-		if !ok {
-			return EditOperationState{}, fmt.Errorf("audio %q not found in conversation %s", sourceArtifactID, parentID)
+		var parentDetail ConversationDetail
+		var sourceContent HistoryContent
+		sourceTurnID := ""
+		birthTitle := ""
+		detachedBirth := parentID == ""
+		if detachedBirth {
+			if !strings.HasPrefix(sourceArtifactID, "ast_") {
+				return EditOperationState{}, errors.New("the source conversation and audio artifact must be named")
+			}
+			if req.Lifecycle == nil {
+				return EditOperationState{}, errors.New("saving a detached editor draft requires its creation context — close and reopen the editor, then try again")
+			}
+			libID, err := resolveDetachedUploadLibrary(config.Storage, req.Lifecycle, req.LibraryID)
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			content, record, err := resolveLibraryUploadContent(config.Storage, libID, sourceArtifactID, "audio")
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			sourceContent = content
+			birthTitle = record.Name
+		} else {
+			var err error
+			parentDetail, err = getConversation(config.Storage, parentID)
+			if err != nil {
+				return EditOperationState{}, fmt.Errorf("the conversation this audio belongs to is unavailable: %w", err)
+			}
+			if parentDetail.Conversation.Kind != "chat" {
+				return EditOperationState{}, errors.New("this audio already belongs to an edit session — reopen that editor instead")
+			}
+			if content, turnID, ok := findAudioContent(parentDetail, sourceArtifactID); ok {
+				sourceContent = content
+				sourceTurnID = turnID
+			} else if strings.HasPrefix(sourceArtifactID, "ast_") {
+				libID, libErr := libraryIDForProjectID(config.Storage, parentDetail.Conversation.ProjectID)
+				if libErr != nil {
+					return EditOperationState{}, libErr
+				}
+				if libID == "" {
+					return EditOperationState{}, fmt.Errorf("audio %q not found in conversation %s", sourceArtifactID, parentID)
+				}
+				content, _, uploadErr := resolveLibraryUploadContent(config.Storage, libID, sourceArtifactID, "audio")
+				if uploadErr != nil {
+					return EditOperationState{}, uploadErr
+				}
+				sourceContent = content
+			} else {
+				return EditOperationState{}, fmt.Errorf("audio %q not found in conversation %s", sourceArtifactID, parentID)
+			}
 		}
 		sourcePath, err := contentArtifactPath(config.Storage, parentID, sourceContent)
 		if err != nil {
@@ -236,8 +277,24 @@ func (a *App) SubmitAudioEdit(req AudioEditSubmitRequest) (EditOperationState, e
 		if err := checkAudioEditSourceMatch(&trim, duration, "the source audio", "reopen the editor"); err != nil {
 			return EditOperationState{}, err
 		}
+		var discardParent func()
+		if detachedBirth {
+			parentDetail, discardParent, err = birthEditHostConversation(config, birthTitle, sourceContent, req.Lifecycle)
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			parentID = parentDetail.Conversation.ID
+			parentTitle = parentDetail.Conversation.Title
+			sourceTurnID = "turn_000001"
+			createdParent = true
+		} else {
+			parentTitle = parentDetail.Conversation.Title
+		}
 		sessionID, sourceURL, err = createAudioEditSession(store, parentDetail, sourceContent, sourceTurnID, sourcePath, nowText)
 		if err != nil {
+			if discardParent != nil {
+				discardParent()
+			}
 			return EditOperationState{}, err
 		}
 		createdSession = true
@@ -320,7 +377,15 @@ func (a *App) SubmitAudioEdit(req AudioEditSubmitRequest) (EditOperationState, e
 	}
 	launched = true
 	go a.executeAudioEditOperation(opCtx, opCancel, config, sessionID, turn.ID, op, inputPath)
-	return EditOperationState{SessionConversationID: sessionID, CreatedSession: createdSession, Operation: op, SourceURL: sourceURL}, nil
+	return EditOperationState{
+		SessionConversationID: sessionID,
+		CreatedSession:        createdSession,
+		ParentConversationID:  parentID,
+		ParentTitle:           parentTitle,
+		CreatedParent:         createdParent,
+		Operation:             op,
+		SourceURL:             sourceURL,
+	}, nil
 }
 
 // audioEditSourceDuration reports the render-facing duration of a source file:

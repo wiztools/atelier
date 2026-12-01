@@ -9,12 +9,12 @@ package main
 // library owns the bytes outright (they survive conversation deletion, and a
 // per-asset delete is possible for the first time).
 //
-// The ast_ id prefix is deliberate, the up_ rationale in reverse: helpers
-// throughout the app key conversation-artifact ids by prefix (img_/aud_/vid_/
-// md_/trc_), and a distinct prefix keeps a library record from ever being
-// mistaken for one — editor opens and conversation-scoped resolvers cannot
-// resolve it, which is correct: an upload is referenced by @-mention and
-// downloaded, not opened in a conversation-bound editor.
+// The ast_ id prefix distinguishes library-owned uploads from conversation
+// artifacts (img_/aud_/vid_/md_/trc_). Uploads have no conversation turn of
+// their own, so editors resolve ast_ ids through the library store directly
+// (resolveLibraryUploadContent): when opened from an active chat that chat is
+// the parent; when opened from a brand-new chat, the first edit/save gives
+// birth to the host chat via editor_save.go.
 
 import (
 	"errors"
@@ -383,4 +383,130 @@ func deleteLibraryAsset(storage ConfigStorage, assetID string) error {
 // DeleteLibraryAsset removes an uploaded library asset.
 func (a *App) DeleteLibraryAsset(assetID string) error {
 	return deleteLibraryAsset(loadStorageOrEmpty(), assetID)
+}
+
+// findLibraryAssetRecord loads one uploaded asset's record directly from a
+// library's assets directory and verifies its media file exists on disk.
+// Returns the record and its absolute media path.
+func findLibraryAssetRecord(storage ConfigStorage, libraryID, assetID string) (LibraryAsset, string, error) {
+	libraryID = strings.TrimSpace(libraryID)
+	assetID = strings.TrimSpace(assetID)
+	if libraryID == "" {
+		return LibraryAsset{}, "", errors.New("a library id is required to locate an uploaded asset")
+	}
+	if !strings.HasPrefix(assetID, "ast_") || filepath.Base(assetID) != assetID {
+		return LibraryAsset{}, "", fmt.Errorf("%q is not a library upload id", assetID)
+	}
+	if _, err := findLibrary(storage, libraryID); err != nil {
+		return LibraryAsset{}, "", err
+	}
+	assetsDir := libraryAssetsDir(storage, libraryID)
+	var record LibraryAsset
+	if err := readJSONFile(filepath.Join(assetsDir, assetID+".json"), &record); err != nil {
+		return LibraryAsset{}, "", fmt.Errorf("uploaded asset %q not found in library %s", assetID, libraryID)
+	}
+	if record.ID != assetID || strings.TrimSpace(record.FileName) == "" {
+		return LibraryAsset{}, "", fmt.Errorf("uploaded asset %q is invalid", assetID)
+	}
+	mediaPath := filepath.Join(assetsDir, filepath.Base(record.FileName))
+	absPath, err := filepath.Abs(mediaPath)
+	if err != nil {
+		absPath = mediaPath
+	}
+	if _, err := os.Stat(absPath); err != nil {
+		return LibraryAsset{}, "", fmt.Errorf("the file for %s is missing on disk", assetID)
+	}
+	return record, absPath, nil
+}
+
+// libraryIDForProjectID returns the owning library id for a project, or ""
+// when projectID is empty (a standalone conversation).
+func libraryIDForProjectID(storage ConfigStorage, projectID string) (string, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return "", nil
+	}
+	project, _, err := findProject(storage, projectID)
+	if err != nil {
+		return "", err
+	}
+	return project.LibraryID, nil
+}
+
+// resolveLibraryUploadContent turns an uploaded library asset (ast_*) into a
+// HistoryContent carrying its absolute media path, verified against
+// expectedKind ("image", "video", "audio", "transcript", "markdown"). Every
+// editor source resolver accepts absolute HistoryContent.Path values directly,
+// so the returned entry flows through the existing preview, normalization, and
+// session machinery unchanged.
+func resolveLibraryUploadContent(storage ConfigStorage, libraryID, artifactID, expectedKind string) (HistoryContent, LibraryAsset, error) {
+	record, absPath, err := findLibraryAssetRecord(storage, libraryID, artifactID)
+	if err != nil {
+		return HistoryContent{}, LibraryAsset{}, err
+	}
+	if record.Kind != expectedKind {
+		return HistoryContent{}, LibraryAsset{}, fmt.Errorf("uploaded asset %q is %s media, not %s", artifactID, record.Kind, expectedKind)
+	}
+	content := HistoryContent{
+		Type:       record.Kind,
+		ArtifactID: record.ID,
+		Path:       absPath,
+		MimeType:   record.MimeType,
+		Width:      record.Width,
+		Height:     record.Height,
+	}
+	switch expectedKind {
+	case "transcript":
+		if subtitleArtifactExtension(content) == "" {
+			return HistoryContent{}, LibraryAsset{}, fmt.Errorf("uploaded asset %q is not a VTT or SRT subtitle file", artifactID)
+		}
+	case "markdown":
+		if markdownArtifactExtension(content) == "" {
+			return HistoryContent{}, LibraryAsset{}, fmt.Errorf("uploaded asset %q is not a markdown or screenplay document", artifactID)
+		}
+	}
+	return content, record, nil
+}
+
+// resolveDetachedUploadLibrary determines the library id for a detached edit
+// request (no existing parent conversation). When lifecycle pins a ProjectID,
+// that project's library is authoritative and must agree with fallbackLibraryID
+// if both are provided.
+func resolveDetachedUploadLibrary(storage ConfigStorage, lifecycle *EditorSaveLifecycle, fallbackLibraryID string) (string, error) {
+	fallbackLibraryID = strings.TrimSpace(fallbackLibraryID)
+	if lifecycle != nil && strings.TrimSpace(lifecycle.ProjectID) != "" {
+		projectLibID, err := libraryIDForProjectID(storage, lifecycle.ProjectID)
+		if err != nil {
+			return "", err
+		}
+		if fallbackLibraryID != "" && fallbackLibraryID != projectLibID {
+			return "", errors.New("the target project does not belong to the upload's library")
+		}
+		return projectLibID, nil
+	}
+	if fallbackLibraryID != "" {
+		if _, err := findLibrary(storage, fallbackLibraryID); err != nil {
+			return "", err
+		}
+		return fallbackLibraryID, nil
+	}
+	return "", errors.New("a library or project is required to edit an uploaded asset")
+}
+
+// uploadRecordBirthTitle returns the display filename for an uploaded ast_
+// artifact when birthing a host conversation, or fallback when unavailable.
+func uploadRecordBirthTitle(storage ConfigStorage, lifecycle *EditorSaveLifecycle, artifactID, fallback string) string {
+	artifactID = strings.TrimSpace(artifactID)
+	if !strings.HasPrefix(artifactID, "ast_") || lifecycle == nil {
+		return fallback
+	}
+	libID, err := libraryIDForProjectID(storage, lifecycle.ProjectID)
+	if err != nil || libID == "" {
+		return fallback
+	}
+	record, _, err := findLibraryAssetRecord(storage, libID, artifactID)
+	if err != nil || strings.TrimSpace(record.Name) == "" {
+		return fallback
+	}
+	return record.Name
 }

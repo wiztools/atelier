@@ -20,36 +20,35 @@ import (
 )
 
 type VideoEditSubmitRequest struct {
-	ParentConversationID  string              `json:"parentConversationId"`
-	SourceArtifactID      string              `json:"sourceArtifactId"`
-	SessionConversationID string              `json:"sessionConversationId,omitempty"`
-	InputArtifactID       string              `json:"inputArtifactId,omitempty"`
-	SourceDigest          string              `json:"sourceDigest,omitempty"`
-	Reframe               *VideoReframeParams `json:"reframe,omitempty"`
-	Trim                  *VideoTrimParams    `json:"trim,omitempty"`
+	ParentConversationID  string               `json:"parentConversationId"`
+	SourceArtifactID      string               `json:"sourceArtifactId"`
+	SessionConversationID string               `json:"sessionConversationId,omitempty"`
+	InputArtifactID       string               `json:"inputArtifactId,omitempty"`
+	SourceDigest          string               `json:"sourceDigest,omitempty"`
+	LibraryID             string               `json:"libraryId,omitempty"`
+	Lifecycle             *EditorSaveLifecycle `json:"lifecycle,omitempty"`
+	Reframe               *VideoReframeParams  `json:"reframe,omitempty"`
+	Trim                  *VideoTrimParams     `json:"trim,omitempty"`
 }
 
 type videoPreviewJob struct {
 	cancel context.CancelFunc
 }
 
-func (a *App) ResolveVideoEditSource(conversationID, artifactID string) (EditSourceInfo, error) {
+func (a *App) ResolveVideoEditSource(conversationID, artifactID, libraryID string) (EditSourceInfo, error) {
 	config, err := loadReadyConfig()
 	if err != nil {
 		return EditSourceInfo{}, err
 	}
 	conversationID = strings.TrimSpace(conversationID)
 	artifactID = strings.TrimSpace(artifactID)
-	if conversationID == "" || artifactID == "" {
+	libraryID = strings.TrimSpace(libraryID)
+	if artifactID == "" || (conversationID == "" && libraryID == "") {
 		return EditSourceInfo{}, errors.New("a conversation id and artifact id are required to open the video editor")
 	}
-	detail, err := getConversation(config.Storage, conversationID)
+	content, originTurnID, title, err := resolveMediaEditSource(config.Storage, conversationID, artifactID, libraryID, "video")
 	if err != nil {
 		return EditSourceInfo{}, err
-	}
-	content, originTurnID, ok := findVideoContent(detail, artifactID)
-	if !ok {
-		return EditSourceInfo{}, fmt.Errorf("video %q not found in conversation %s", artifactID, conversationID)
 	}
 	key := videoEditPreviewKey(conversationID, artifactID)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -69,7 +68,7 @@ func (a *App) ResolveVideoEditSource(conversationID, artifactID string) (EditSou
 		cancel()
 	}()
 	cleanupEditSourcePreviews()
-	info, err := videoEditSourceInfoForPreview(ctx, config, conversationID, detail.Conversation.Title, originTurnID, content)
+	info, err := videoEditSourceInfoForPreview(ctx, config, conversationID, title, originTurnID, content)
 	if err != nil {
 		return EditSourceInfo{}, err
 	}
@@ -413,6 +412,8 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 	store := newHistoryStore(config.Storage)
 	nowText := time.Now().Format(time.RFC3339)
 	createdSession := false
+	createdParent := false
+	parentTitle := ""
 	sourceURL := ""
 
 	if sessionID == "" {
@@ -420,19 +421,62 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 			return EditOperationState{}, errors.New("an input artifact can only be selected within an existing video edit session")
 		}
 		sourceArtifactID := strings.TrimSpace(req.SourceArtifactID)
-		if parentID == "" || sourceArtifactID == "" {
+		if sourceArtifactID == "" {
 			return EditOperationState{}, errors.New("the source conversation and video artifact must be named")
 		}
-		parentDetail, err := getConversation(config.Storage, parentID)
-		if err != nil {
-			return EditOperationState{}, fmt.Errorf("the conversation this video belongs to is unavailable: %w", err)
-		}
-		if parentDetail.Conversation.Kind != "chat" {
-			return EditOperationState{}, errors.New("this video already belongs to an edit session — reopen that editor instead")
-		}
-		sourceContent, sourceTurnID, ok := findVideoContent(parentDetail, sourceArtifactID)
-		if !ok {
-			return EditOperationState{}, fmt.Errorf("video %q not found in conversation %s", sourceArtifactID, parentID)
+		// Keep the original parentID ("" when detached) for the preview-cache
+		// lookup below so a detached open's normalized preview is reused.
+		previewConversationID := parentID
+		var parentDetail ConversationDetail
+		var sourceContent HistoryContent
+		sourceTurnID := ""
+		birthTitle := ""
+		detachedBirth := parentID == ""
+		if detachedBirth {
+			if !strings.HasPrefix(sourceArtifactID, "ast_") {
+				return EditOperationState{}, errors.New("the source conversation and video artifact must be named")
+			}
+			if req.Lifecycle == nil {
+				return EditOperationState{}, errors.New("saving a detached editor draft requires its creation context — close and reopen the editor, then try again")
+			}
+			libID, err := resolveDetachedUploadLibrary(config.Storage, req.Lifecycle, req.LibraryID)
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			content, record, err := resolveLibraryUploadContent(config.Storage, libID, sourceArtifactID, "video")
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			sourceContent = content
+			birthTitle = record.Name
+		} else {
+			var err error
+			parentDetail, err = getConversation(config.Storage, parentID)
+			if err != nil {
+				return EditOperationState{}, fmt.Errorf("the conversation this video belongs to is unavailable: %w", err)
+			}
+			if parentDetail.Conversation.Kind != "chat" {
+				return EditOperationState{}, errors.New("this video already belongs to an edit session — reopen that editor instead")
+			}
+			if content, turnID, ok := findVideoContent(parentDetail, sourceArtifactID); ok {
+				sourceContent = content
+				sourceTurnID = turnID
+			} else if strings.HasPrefix(sourceArtifactID, "ast_") {
+				libID, libErr := libraryIDForProjectID(config.Storage, parentDetail.Conversation.ProjectID)
+				if libErr != nil {
+					return EditOperationState{}, libErr
+				}
+				if libID == "" {
+					return EditOperationState{}, fmt.Errorf("video %q not found in conversation %s", sourceArtifactID, parentID)
+				}
+				content, _, uploadErr := resolveLibraryUploadContent(config.Storage, libID, sourceArtifactID, "video")
+				if uploadErr != nil {
+					return EditOperationState{}, uploadErr
+				}
+				sourceContent = content
+			} else {
+				return EditOperationState{}, fmt.Errorf("video %q not found in conversation %s", sourceArtifactID, parentID)
+			}
 		}
 		sourcePath, err := contentArtifactPath(config.Storage, parentID, sourceContent)
 		if err != nil {
@@ -450,7 +494,7 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 		// Reuse the exact preview pixels while holding editSubmitMu. Releasing
 		// a draft takes the same lock, so its file cannot disappear mid-copy.
 		a.videoPreviewMu.Lock()
-		prepared, cached := a.videoSourcePreviews[videoEditPreviewKey(parentID, sourceArtifactID)]
+		prepared, cached := a.videoSourcePreviews[videoEditPreviewKey(previewConversationID, sourceArtifactID)]
 		a.videoPreviewMu.Unlock()
 		normalized := ""
 		probe := ToolProbeResult{}
@@ -471,8 +515,24 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 		if err := checkVideoEditSourceMatch(reframe, trim, probe, "the normalized source", "reopen the editor"); err != nil {
 			return EditOperationState{}, err
 		}
+		var discardParent func()
+		if detachedBirth {
+			parentDetail, discardParent, err = birthEditHostConversation(config, birthTitle, sourceContent, req.Lifecycle)
+			if err != nil {
+				return EditOperationState{}, err
+			}
+			parentID = parentDetail.Conversation.ID
+			parentTitle = parentDetail.Conversation.Title
+			sourceTurnID = "turn_000001"
+			createdParent = true
+		} else {
+			parentTitle = parentDetail.Conversation.Title
+		}
 		sessionID, sourceURL, err = createVideoEditSession(store, config, parentDetail, sourceContent, sourceTurnID, normalized, probe, notices, nowText)
 		if err != nil {
+			if discardParent != nil {
+				discardParent()
+			}
 			return EditOperationState{}, err
 		}
 		createdSession = true
@@ -560,7 +620,15 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 	}
 	launched = true
 	go a.executeVideoEditOperation(opCtx, opCancel, config, sessionID, turn.ID, op, inputPath, probe)
-	return EditOperationState{SessionConversationID: sessionID, CreatedSession: createdSession, Operation: op, SourceURL: sourceURL}, nil
+	return EditOperationState{
+		SessionConversationID: sessionID,
+		CreatedSession:        createdSession,
+		ParentConversationID:  parentID,
+		ParentTitle:           parentTitle,
+		CreatedParent:         createdParent,
+		Operation:             op,
+		SourceURL:             sourceURL,
+	}, nil
 }
 
 // checkVideoEditSourceMatch refuses a submit whose parameters were derived from

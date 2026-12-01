@@ -604,7 +604,7 @@ func TestResolveEditSource(t *testing.T) {
 	artifactID := writeEditParentFixture(t, config, "conv_edit_p7", "Parent", "")
 	app := NewApp()
 
-	info, err := app.ResolveEditSource("conv_edit_p7", artifactID)
+	info, err := app.ResolveEditSource("conv_edit_p7", artifactID, "")
 	if err != nil {
 		t.Fatalf("ResolveEditSource returned error: %v", err)
 	}
@@ -614,10 +614,10 @@ func TestResolveEditSource(t *testing.T) {
 	if info.URL == "" {
 		t.Fatal("source info must carry a renderable URL")
 	}
-	if _, err := app.ResolveEditSource("conv_edit_p7", "img_missing0001"); err == nil {
+	if _, err := app.ResolveEditSource("conv_edit_p7", "img_missing0001", ""); err == nil {
 		t.Fatal("unknown artifact must be refused")
 	}
-	if _, err := app.ResolveEditSource("conv_missing00", artifactID); err == nil {
+	if _, err := app.ResolveEditSource("conv_missing00", artifactID, ""); err == nil {
 		t.Fatal("unknown conversation must be refused")
 	}
 }

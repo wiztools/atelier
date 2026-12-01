@@ -84,7 +84,7 @@ JSON
 	artifact := writeRealAudioEditorParent(t, config, parent, source)
 	app := editTestOfflineApp()
 	t.Cleanup(func() { app.shutdown(context.Background()) })
-	info, err := app.ResolveAudioEditSource(parent, artifact)
+	info, err := app.ResolveAudioEditSource(parent, artifact, "")
 	if err != nil {
 		t.Fatal(err)
 	}

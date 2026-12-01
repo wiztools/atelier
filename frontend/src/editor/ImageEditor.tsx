@@ -9,6 +9,7 @@ import {EditorHeader} from './EditorHeader';
 import {CanvasStage} from './CanvasStage';
 import {MaskPoint, MaskStroke, exportMaskPNG, maskHasSelection, repaintMask} from './MaskBrushTool';
 import {CropRect, fitCrop, moveCrop, pixelCrop} from './cropGeometry';
+import {DetachedDraft, detachedDraftLifecycle} from './detachedDraft';
 
 // ImageEditor is the edit workspace: canvas stage + mask brush on the left,
 // the operation inspector on the right, the operation chain along the bottom.
@@ -26,6 +27,7 @@ import {CropRect, fitCrop, moveCrop, pixelCrop} from './cropGeometry';
 export type ImageEditorHandle = {
   source: main.EditSourceInfo;
   sessionID?: string;
+  draft?: DetachedDraft;
 };
 
 const editEventOp = 'atelier:edit-op';
@@ -98,11 +100,14 @@ export function ImageEditor(props: {
   onClose: () => void;
   onOpenParent: (conversationID: string) => void;
   onSessionCreated: (sessionID: string) => void;
+  onConversationCreated?: (conversationID: string) => void;
+  onResultAdded?: (conversationID: string) => void;
 }) {
   const {handle} = props;
   const [session, setSession] = useState<main.EditSessionState | null>(null);
   const [loadError, setLoadError] = useState('');
-  const [parentID] = useState(handle.source.conversationId);
+  const [parentID, setParentID] = useState(handle.source.conversationId);
+  const parentIDRef = useRef(handle.source.conversationId);
   const [sourceArtifactID] = useState(handle.source.artifactId);
   const [sessionID, setSessionID] = useState(handle.sessionID ?? '');
 
@@ -493,23 +498,44 @@ export function ImageEditor(props: {
     submitLock.current = true;
     setSubmitting(true);
     try {
+      const hostID = parentIDRef.current;
       const state = await SubmitImageEdit(main.ImageEditSubmitRequest.createFrom({
         kind: tool,
-        parentConversationId: parentID,
+        parentConversationId: hostID,
         sourceArtifactId: sourceArtifactID,
         sessionConversationId: sessionID,
         inputArtifactId: sessionID ? canvas.artifactID : '',
         sourceDigest: sessionID ? '' : handle.source.sourceDigest,
+        ...(!hostID && handle.draft ? {
+          libraryId: handle.draft.libraryID || undefined,
+          lifecycle: detachedDraftLifecycle(handle.draft),
+        } : {}),
         crop: tool === 'crop' ? {...canonicalCrop, sourceWidth: canvas.width, sourceHeight: canvas.height, aspectRatio: cropRatio === 'free' ? '' : cropRatio} : undefined,
         prompt: prompt.trim(),
         maskPng: tool === 'inpaint' && mask ? exportMaskPNG(mask) : '',
         provider: tool === 'inpaint' ? provider : '',
         model: tool === 'inpaint' ? effectiveModel : '',
       }));
+      const effectiveParentID = state.parentConversationId || hostID;
+      if (!hostID && state.createdParent && effectiveParentID) {
+        parentIDRef.current = effectiveParentID;
+        setParentID(effectiveParentID);
+        props.onConversationCreated?.(effectiveParentID);
+      }
       setSession((current) => {
         const operations = mergeOperations(current?.operations || [], [state.operation, eventOperations.current.get(state.operation.id) || state.operation]);
-        return main.EditSessionState.createFrom({source: handle.source, parentConversationId: parentID, parentAvailable: true, ...current, conversationId: state.sessionConversationId,
-          operations, runningOperationId: operations.find((op) => !terminalStatus(op.status))?.id || ''});
+        return main.EditSessionState.createFrom({
+          source: handle.source,
+          parentConversationId: effectiveParentID,
+          parentTitle: state.parentTitle || current?.parentTitle || handle.source.conversationTitle,
+          parentAvailable: Boolean(effectiveParentID),
+          ...current,
+          ...(effectiveParentID ? {parentConversationId: effectiveParentID} : {}),
+          ...(state.parentTitle ? {parentTitle: state.parentTitle} : {}),
+          conversationId: state.sessionConversationId,
+          operations,
+          runningOperationId: operations.find((op) => !terminalStatus(op.status))?.id || '',
+        });
       });
       if (state.createdSession) {
         setSessionID(state.sessionConversationId);
@@ -564,6 +590,7 @@ export function ImageEditor(props: {
         );
         return main.EditSessionState.createFrom({...current, operations});
       });
+      if (parentIDRef.current) props.onResultAdded?.(parentIDRef.current);
       notifySuccess('Added to the conversation', {message: 'Edited image'});
     } catch (error) {
       notifyError("Couldn't add to the conversation", error);

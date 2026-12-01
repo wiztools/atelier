@@ -15,7 +15,7 @@ func TestResolveSubtitleEditSource(t *testing.T) {
 	subtitleConversationFixture(t, config.Storage)
 	app := NewApp()
 
-	source, err := app.ResolveSubtitleEditSource("conv_sub", "trc_new")
+	source, err := app.ResolveSubtitleEditSource("conv_sub", "trc_new", "")
 	if err != nil {
 		t.Fatalf("ResolveSubtitleEditSource returned error: %v", err)
 	}
@@ -33,7 +33,7 @@ func TestResolveSubtitleEditSource(t *testing.T) {
 	}
 
 	// The older .vtt resolves by explicit id and parses as VTT.
-	source, err = app.ResolveSubtitleEditSource("conv_sub", "trc_old")
+	source, err = app.ResolveSubtitleEditSource("conv_sub", "trc_old", "")
 	if err != nil {
 		t.Fatalf("ResolveSubtitleEditSource(vtt) returned error: %v", err)
 	}
@@ -42,13 +42,13 @@ func TestResolveSubtitleEditSource(t *testing.T) {
 	}
 
 	// A plain .txt transcript is not subtitle material.
-	if _, err := app.ResolveSubtitleEditSource("conv_sub", "trc_plain"); err == nil {
+	if _, err := app.ResolveSubtitleEditSource("conv_sub", "trc_plain", ""); err == nil {
 		t.Fatal("a .txt transcript must not resolve as a subtitle source")
 	}
-	if _, err := app.ResolveSubtitleEditSource("conv_sub", "trc_missing"); err == nil {
+	if _, err := app.ResolveSubtitleEditSource("conv_sub", "trc_missing", ""); err == nil {
 		t.Fatal("an unknown artifact id must fail")
 	}
-	if _, err := app.ResolveSubtitleEditSource("", "trc_old"); err == nil {
+	if _, err := app.ResolveSubtitleEditSource("", "trc_old", ""); err == nil {
 		t.Fatal("an empty conversation id must fail")
 	}
 }

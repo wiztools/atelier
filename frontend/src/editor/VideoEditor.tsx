@@ -51,6 +51,7 @@ import {
   trimRegionBounds,
   validateVideoTrimParams,
 } from './videoTrimModel';
+import {DetachedDraft, detachedDraftLifecycle} from './detachedDraft';
 import './videoEditor.css';
 
 type VideoEditSourceInfo = main.EditSourceInfo;
@@ -58,6 +59,7 @@ type VideoEditSourceInfo = main.EditSourceInfo;
 export type VideoEditorHandle = {
   source: VideoEditSourceInfo;
   sessionID?: string;
+  draft?: DetachedDraft;
 };
 
 type VideoEditOperation = Omit<main.EditOperation, 'convertValues' | 'reframe' | 'trim'> & {
@@ -81,6 +83,8 @@ type VideoEditSubmitRequest = {
   sessionConversationId: string;
   inputArtifactId: string;
   sourceDigest?: string;
+  libraryId?: string;
+  lifecycle?: main.EditorSaveLifecycle;
   reframe?: VideoReframeParams;
   trim?: VideoTrimParams;
 };
@@ -164,11 +168,13 @@ export function VideoEditor(props: {
   onClose: () => void;
   onOpenParent: (conversationID: string) => void;
   onSessionCreated: (sessionID: string) => void;
-  onResultAdded?: () => void;
+  onConversationCreated?: (conversationID: string) => void;
+  onResultAdded?: (conversationID: string) => void;
   onDirtyChange?: (dirty: boolean) => void;
   onOpenSettings?: () => void;
 }) {
-  const [parentID] = useState(props.handle.source.conversationId);
+  const [parentID, setParentID] = useState(props.handle.source.conversationId);
+  const parentIDRef = useRef(props.handle.source.conversationId);
   const [sourceArtifactID] = useState(props.handle.source.artifactId);
   const [sessionID, setSessionID] = useState(props.handle.sessionID ?? '');
   const [session, setSession] = useState<VideoEditSessionState | null>(null);
@@ -515,28 +521,42 @@ export function VideoEditor(props: {
         ? validateVideoTrimParams({version: 1, source: sourceForParams(source), segments: segmentsFromDraft(trimDraft, duration)})
         : undefined;
       const submittedReframe = tool === 'trim' ? undefined : validateVideoReframe(params);
+      const hostID = parentIDRef.current;
       const request: VideoEditSubmitRequest = {
-        parentConversationId: parentID,
+        parentConversationId: hostID,
         sourceArtifactId: sourceArtifactID,
         sessionConversationId: sessionID,
         inputArtifactId: sessionID ? source.artifactId : '',
         sourceDigest: sessionID ? '' : source.sourceDigest,
+        ...(!hostID && props.handle.draft ? {
+          libraryId: props.handle.draft.libraryID || undefined,
+          lifecycle: detachedDraftLifecycle(props.handle.draft),
+        } : {}),
         reframe: submittedReframe,
         trim: submittedTrim,
       };
       const state = await AppBindings.SubmitVideoEdit(main.VideoEditSubmitRequest.createFrom(request));
+      const effectiveParentID = state.parentConversationId || hostID;
+      if (!hostID && state.createdParent && effectiveParentID) {
+        parentIDRef.current = effectiveParentID;
+        setParentID(effectiveParentID);
+        props.onConversationCreated?.(effectiveParentID);
+      }
       const operation = eventOperations.current.get(state.operation.id) || state.operation;
       setSession((current) => {
         const operations = mergeOperations(current?.operations || [], [state.operation, operation]);
         return {
           source,
-          parentConversationId: parentID,
-          parentAvailable: true,
+          parentConversationId: effectiveParentID,
+          parentTitle: state.parentTitle || current?.parentTitle,
+          parentAvailable: Boolean(effectiveParentID),
           parentStreaming: false,
           falConfigured: false,
           replicateConfigured: false,
           runwareConfigured: false,
           ...current,
+          ...(effectiveParentID ? {parentConversationId: effectiveParentID} : {}),
+          ...(state.parentTitle ? {parentTitle: state.parentTitle} : {}),
           conversationId: state.sessionConversationId,
           operations,
           runningOperationId: operations.find((op) => !terminalStatus(op.status))?.id || '',
@@ -687,7 +707,7 @@ export function VideoEditor(props: {
         if (!current) return current;
         return {...current, operations: current.operations.map((item) => item.id === op.id ? {...item, adoptedAt: new Date().toISOString()} : item)};
       });
-      props.onResultAdded?.();
+      if (parentIDRef.current) props.onResultAdded?.(parentIDRef.current);
       notifySuccess('Added to the conversation', {message: 'Edited video'});
     } catch (error) {
       notifyError("Couldn't add to the conversation", error);

@@ -73,7 +73,7 @@ func TestSaveMarkdownEditFountainFormat(t *testing.T) {
 	}
 
 	// The resolve hands the dialect back; an invalid format is refused.
-	info, err := app.ResolveMarkdownEditSource("conv_doc", result.ArtifactID)
+	info, err := app.ResolveMarkdownEditSource("conv_doc", result.ArtifactID, "")
 	if err != nil || info.Format != "fountain" {
 		t.Fatalf("resolve format = %q, err %v", info.Format, err)
 	}

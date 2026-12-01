@@ -37,10 +37,12 @@ import {
   fountainSpaceBefore,
   fountainWarnings,
 } from './fountainModel';
+import {DetachedDraft, detachedDraftLifecycle} from './detachedDraft';
 import './markdownEditor.css';
 
 export type MarkdownEditorHandle = {
   source: main.MarkdownSourceInfo;
+  draft?: DetachedDraft;
 };
 
 // The two document dialects — what the save format select offers and what
@@ -150,7 +152,8 @@ export function MarkdownEditor(props: {
   onDirtyChange?: (dirty: boolean) => void;
   // Fired after a save lands a new artifact on the conversation, so the
   // parent can refresh the sidebar and the assets panel.
-  onSavedToConversation?: () => void;
+  onSavedToConversation?: (conversationID: string) => void;
+  onConversationCreated?: (conversationID: string) => void;
 }) {
   const {source} = props.handle;
   // The revision the editor is currently working from — the provenance the
@@ -159,7 +162,8 @@ export function MarkdownEditor(props: {
   const [activeArtifactID, setActiveArtifactID] = useState(source.artifactId);
   const [activeURL, setActiveURL] = useState(source.url);
   const [loadingRevision, setLoadingRevision] = useState(false);
-  const sourceConversationID = useState(source.conversationId)[0];
+  const [conversationID, setConversationID] = useState(source.conversationId);
+  const conversationIDRef = useRef(source.conversationId);
 
   const [text, setTextState] = useState(source.text ?? '');
   const [baseline, setBaseline] = useState(source.text ?? '');
@@ -442,11 +446,13 @@ export function MarkdownEditor(props: {
   const saveDoc = async (): Promise<main.SaveMarkdownEditResult | null> => {
     setSaving(true);
     try {
+      const hostID = conversationIDRef.current;
       const result = await AppBindings.SaveMarkdownEdit(main.SaveMarkdownEditRequest.createFrom({
-        conversationId: sourceConversationID,
+        conversationId: hostID,
         sourceArtifactId: activeArtifactID,
         format,
         text,
+        ...(hostID ? {} : props.handle.draft ? {lifecycle: detachedDraftLifecycle(props.handle.draft)} : {}),
       }));
       setLog((entries) => [
         {at: new Date().toLocaleTimeString(), artifactId: result.artifactId, url: result.url, wordCount: result.wordCount, format: result.format === 'fountain' ? 'fountain' : 'markdown'},
@@ -458,7 +464,13 @@ export function MarkdownEditor(props: {
       setBaseline(text);
       setActiveArtifactID(result.artifactId);
       setActiveURL(result.url);
-      props.onSavedToConversation?.();
+      if (!hostID && result.conversationId) {
+        conversationIDRef.current = result.conversationId;
+        setConversationID(result.conversationId);
+        props.onConversationCreated?.(result.conversationId);
+      } else {
+        props.onSavedToConversation?.(hostID);
+      }
       notifySuccess('Saved to the conversation', {message: fountain ? 'Screenplay' : 'Document'});
       return result;
     } catch (error) {
@@ -476,7 +488,7 @@ export function MarkdownEditor(props: {
     if (loadingRevision || entry.artifactId === activeArtifactID) return;
     setLoadingRevision(true);
     try {
-      const revision = await AppBindings.ResolveMarkdownEditSource(sourceConversationID, entry.artifactId);
+      const revision = await AppBindings.ResolveMarkdownEditSource(conversationIDRef.current, entry.artifactId, '');
       setUndoStack((stack) => [...stack, text].slice(-undoLimit));
       setRedoStack([]);
       setTextState(revision.text);
@@ -575,8 +587,8 @@ export function MarkdownEditor(props: {
     <section className="markdown-editor">
       <EditorHeader
         title={fountain ? 'Screenplay Editor' : 'Markdown Editor'}
-        parentAvailable
-        parentConversationID={sourceConversationID}
+        parentAvailable={!!conversationID}
+        parentConversationID={conversationID}
         onClose={props.onClose}
         onOpenParent={props.onOpenParent}
       />

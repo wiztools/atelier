@@ -913,12 +913,154 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ConversationModelOverrides {
+	    primaryProvider?: string;
+	    primaryModel?: string;
+	    harnessProvider?: string;
+	    harnessModel?: string;
+	    imageProvider?: string;
+	    imageModel?: string;
+	    videoProvider?: string;
+	    videoModel?: string;
+	    videoImageModel?: string;
+	    imageEditModel?: string;
+	    upscaleModel?: string;
+	    inpaintProvider?: string;
+	    inpaintModel?: string;
+	    videoExtendModel?: string;
+	    videoMotionModel?: string;
+	    videoKeyframeModel?: string;
+	    videoUpscaleModel?: string;
+	    videoReframeModel?: string;
+	    videoRestyleModel?: string;
+	    characterProvider?: string;
+	    videoCharacterModel?: string;
+	    speechProvider?: string;
+	    audioModel?: string;
+	    soundEffectsModel?: string;
+	    soundEffectsVideoModel?: string;
+	    audioCloneModel?: string;
+	    audioExtendModel?: string;
+	    voiceDesignModel?: string;
+	    voiceChangerModel?: string;
+	    transcribeModel?: string;
+	    lipsyncImageModel?: string;
+	    lipsyncVideoModel?: string;
+	    lipsyncProvider?: string;
+	    audioProvider?: string;
+	    transcriptionProvider?: string;
+	    whisperModel?: string;
+	    whisperBinary?: string;
+	    whisperVADModel?: string;
+	    imageAspectRatio?: string;
+	    imageSizePreset?: string;
+	    imageSteps?: number;
+	    videoDuration?: string;
+	    videoAspectRatio?: string;
+	    videoResolution?: string;
+	    soundDuration?: string;
+	    audioExtendDuration?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConversationModelOverrides(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.primaryProvider = source["primaryProvider"];
+	        this.primaryModel = source["primaryModel"];
+	        this.harnessProvider = source["harnessProvider"];
+	        this.harnessModel = source["harnessModel"];
+	        this.imageProvider = source["imageProvider"];
+	        this.imageModel = source["imageModel"];
+	        this.videoProvider = source["videoProvider"];
+	        this.videoModel = source["videoModel"];
+	        this.videoImageModel = source["videoImageModel"];
+	        this.imageEditModel = source["imageEditModel"];
+	        this.upscaleModel = source["upscaleModel"];
+	        this.inpaintProvider = source["inpaintProvider"];
+	        this.inpaintModel = source["inpaintModel"];
+	        this.videoExtendModel = source["videoExtendModel"];
+	        this.videoMotionModel = source["videoMotionModel"];
+	        this.videoKeyframeModel = source["videoKeyframeModel"];
+	        this.videoUpscaleModel = source["videoUpscaleModel"];
+	        this.videoReframeModel = source["videoReframeModel"];
+	        this.videoRestyleModel = source["videoRestyleModel"];
+	        this.characterProvider = source["characterProvider"];
+	        this.videoCharacterModel = source["videoCharacterModel"];
+	        this.speechProvider = source["speechProvider"];
+	        this.audioModel = source["audioModel"];
+	        this.soundEffectsModel = source["soundEffectsModel"];
+	        this.soundEffectsVideoModel = source["soundEffectsVideoModel"];
+	        this.audioCloneModel = source["audioCloneModel"];
+	        this.audioExtendModel = source["audioExtendModel"];
+	        this.voiceDesignModel = source["voiceDesignModel"];
+	        this.voiceChangerModel = source["voiceChangerModel"];
+	        this.transcribeModel = source["transcribeModel"];
+	        this.lipsyncImageModel = source["lipsyncImageModel"];
+	        this.lipsyncVideoModel = source["lipsyncVideoModel"];
+	        this.lipsyncProvider = source["lipsyncProvider"];
+	        this.audioProvider = source["audioProvider"];
+	        this.transcriptionProvider = source["transcriptionProvider"];
+	        this.whisperModel = source["whisperModel"];
+	        this.whisperBinary = source["whisperBinary"];
+	        this.whisperVADModel = source["whisperVADModel"];
+	        this.imageAspectRatio = source["imageAspectRatio"];
+	        this.imageSizePreset = source["imageSizePreset"];
+	        this.imageSteps = source["imageSteps"];
+	        this.videoDuration = source["videoDuration"];
+	        this.videoAspectRatio = source["videoAspectRatio"];
+	        this.videoResolution = source["videoResolution"];
+	        this.soundDuration = source["soundDuration"];
+	        this.audioExtendDuration = source["audioExtendDuration"];
+	    }
+	}
+	export class EditorSaveLifecycle {
+	    projectId?: string;
+	    workspace?: string;
+	    chatModel?: string;
+	    chatSystem?: string;
+	    modelOverrides?: ConversationModelOverrides;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditorSaveLifecycle(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.projectId = source["projectId"];
+	        this.workspace = source["workspace"];
+	        this.chatModel = source["chatModel"];
+	        this.chatSystem = source["chatSystem"];
+	        this.modelOverrides = this.convertValues(source["modelOverrides"], ConversationModelOverrides);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class AudioEditSubmitRequest {
 	    parentConversationId: string;
 	    sourceArtifactId: string;
 	    sessionConversationId?: string;
 	    inputArtifactId?: string;
 	    sourceDigest?: string;
+	    libraryId?: string;
+	    lifecycle?: EditorSaveLifecycle;
 	    trim?: AudioTrimParams;
 	
 	    static createFrom(source: any = {}) {
@@ -932,6 +1074,8 @@ export namespace main {
 	        this.sessionConversationId = source["sessionConversationId"];
 	        this.inputArtifactId = source["inputArtifactId"];
 	        this.sourceDigest = source["sourceDigest"];
+	        this.libraryId = source["libraryId"];
+	        this.lifecycle = this.convertValues(source["lifecycle"], EditorSaveLifecycle);
 	        this.trim = this.convertValues(source["trim"], AudioTrimParams);
 	    }
 	
@@ -1045,108 +1189,6 @@ export namespace main {
 		    }
 		    return a;
 		}
-	}
-	export class ConversationModelOverrides {
-	    primaryProvider?: string;
-	    primaryModel?: string;
-	    harnessProvider?: string;
-	    harnessModel?: string;
-	    imageProvider?: string;
-	    imageModel?: string;
-	    videoProvider?: string;
-	    videoModel?: string;
-	    videoImageModel?: string;
-	    imageEditModel?: string;
-	    upscaleModel?: string;
-	    inpaintProvider?: string;
-	    inpaintModel?: string;
-	    videoExtendModel?: string;
-	    videoMotionModel?: string;
-	    videoKeyframeModel?: string;
-	    videoUpscaleModel?: string;
-	    videoReframeModel?: string;
-	    videoRestyleModel?: string;
-	    characterProvider?: string;
-	    videoCharacterModel?: string;
-	    speechProvider?: string;
-	    audioModel?: string;
-	    soundEffectsModel?: string;
-	    soundEffectsVideoModel?: string;
-	    audioCloneModel?: string;
-	    audioExtendModel?: string;
-	    voiceDesignModel?: string;
-	    voiceChangerModel?: string;
-	    transcribeModel?: string;
-	    lipsyncImageModel?: string;
-	    lipsyncVideoModel?: string;
-	    lipsyncProvider?: string;
-	    audioProvider?: string;
-	    transcriptionProvider?: string;
-	    whisperModel?: string;
-	    whisperBinary?: string;
-	    whisperVADModel?: string;
-	    imageAspectRatio?: string;
-	    imageSizePreset?: string;
-	    imageSteps?: number;
-	    videoDuration?: string;
-	    videoAspectRatio?: string;
-	    videoResolution?: string;
-	    soundDuration?: string;
-	    audioExtendDuration?: string;
-	
-	    static createFrom(source: any = {}) {
-	        return new ConversationModelOverrides(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.primaryProvider = source["primaryProvider"];
-	        this.primaryModel = source["primaryModel"];
-	        this.harnessProvider = source["harnessProvider"];
-	        this.harnessModel = source["harnessModel"];
-	        this.imageProvider = source["imageProvider"];
-	        this.imageModel = source["imageModel"];
-	        this.videoProvider = source["videoProvider"];
-	        this.videoModel = source["videoModel"];
-	        this.videoImageModel = source["videoImageModel"];
-	        this.imageEditModel = source["imageEditModel"];
-	        this.upscaleModel = source["upscaleModel"];
-	        this.inpaintProvider = source["inpaintProvider"];
-	        this.inpaintModel = source["inpaintModel"];
-	        this.videoExtendModel = source["videoExtendModel"];
-	        this.videoMotionModel = source["videoMotionModel"];
-	        this.videoKeyframeModel = source["videoKeyframeModel"];
-	        this.videoUpscaleModel = source["videoUpscaleModel"];
-	        this.videoReframeModel = source["videoReframeModel"];
-	        this.videoRestyleModel = source["videoRestyleModel"];
-	        this.characterProvider = source["characterProvider"];
-	        this.videoCharacterModel = source["videoCharacterModel"];
-	        this.speechProvider = source["speechProvider"];
-	        this.audioModel = source["audioModel"];
-	        this.soundEffectsModel = source["soundEffectsModel"];
-	        this.soundEffectsVideoModel = source["soundEffectsVideoModel"];
-	        this.audioCloneModel = source["audioCloneModel"];
-	        this.audioExtendModel = source["audioExtendModel"];
-	        this.voiceDesignModel = source["voiceDesignModel"];
-	        this.voiceChangerModel = source["voiceChangerModel"];
-	        this.transcribeModel = source["transcribeModel"];
-	        this.lipsyncImageModel = source["lipsyncImageModel"];
-	        this.lipsyncVideoModel = source["lipsyncVideoModel"];
-	        this.lipsyncProvider = source["lipsyncProvider"];
-	        this.audioProvider = source["audioProvider"];
-	        this.transcriptionProvider = source["transcriptionProvider"];
-	        this.whisperModel = source["whisperModel"];
-	        this.whisperBinary = source["whisperBinary"];
-	        this.whisperVADModel = source["whisperVADModel"];
-	        this.imageAspectRatio = source["imageAspectRatio"];
-	        this.imageSizePreset = source["imageSizePreset"];
-	        this.imageSteps = source["imageSteps"];
-	        this.videoDuration = source["videoDuration"];
-	        this.videoAspectRatio = source["videoAspectRatio"];
-	        this.videoResolution = source["videoResolution"];
-	        this.soundDuration = source["soundDuration"];
-	        this.audioExtendDuration = source["audioExtendDuration"];
-	    }
 	}
 	export class ChatRequest {
 	    requestID?: string;
@@ -2743,6 +2785,9 @@ export namespace main {
 	export class EditOperationState {
 	    sessionConversationId: string;
 	    createdSession: boolean;
+	    parentConversationId?: string;
+	    parentTitle?: string;
+	    createdParent?: boolean;
 	    operation: EditOperation;
 	    sourceUrl?: string;
 	
@@ -2754,6 +2799,9 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.sessionConversationId = source["sessionConversationId"];
 	        this.createdSession = source["createdSession"];
+	        this.parentConversationId = source["parentConversationId"];
+	        this.parentTitle = source["parentTitle"];
+	        this.createdParent = source["createdParent"];
 	        this.operation = this.convertValues(source["operation"], EditOperation);
 	        this.sourceUrl = source["sourceUrl"];
 	    }
@@ -2894,44 +2942,7 @@ export namespace main {
 	        this.markdownArtifactIds = source["markdownArtifactIds"];
 	    }
 	}
-	export class EditorSaveLifecycle {
-	    projectId?: string;
-	    workspace?: string;
-	    chatModel?: string;
-	    chatSystem?: string;
-	    modelOverrides?: ConversationModelOverrides;
 	
-	    static createFrom(source: any = {}) {
-	        return new EditorSaveLifecycle(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.projectId = source["projectId"];
-	        this.workspace = source["workspace"];
-	        this.chatModel = source["chatModel"];
-	        this.chatSystem = source["chatSystem"];
-	        this.modelOverrides = this.convertValues(source["modelOverrides"], ConversationModelOverrides);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
 	export class EmptyStatePrompt {
 	    heading: string;
 	    sub: string;
@@ -3156,6 +3167,8 @@ export namespace main {
 	    model?: string;
 	    crop?: CropOperationParams;
 	    sourceDigest?: string;
+	    libraryId?: string;
+	    lifecycle?: EditorSaveLifecycle;
 	
 	    static createFrom(source: any = {}) {
 	        return new ImageEditSubmitRequest(source);
@@ -3174,6 +3187,8 @@ export namespace main {
 	        this.model = source["model"];
 	        this.crop = this.convertValues(source["crop"], CropOperationParams);
 	        this.sourceDigest = source["sourceDigest"];
+	        this.libraryId = source["libraryId"];
+	        this.lifecycle = this.convertValues(source["lifecycle"], EditorSaveLifecycle);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3781,6 +3796,7 @@ export namespace main {
 	    sourceArtifactId?: string;
 	    format?: string;
 	    text: string;
+	    lifecycle?: EditorSaveLifecycle;
 	
 	    static createFrom(source: any = {}) {
 	        return new SaveMarkdownEditRequest(source);
@@ -3792,9 +3808,29 @@ export namespace main {
 	        this.sourceArtifactId = source["sourceArtifactId"];
 	        this.format = source["format"];
 	        this.text = source["text"];
+	        this.lifecycle = this.convertValues(source["lifecycle"], EditorSaveLifecycle);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class SaveMarkdownEditResult {
+	    conversationId: string;
 	    artifactId: string;
 	    url: string;
 	    format: string;
@@ -3806,6 +3842,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.conversationId = source["conversationId"];
 	        this.artifactId = source["artifactId"];
 	        this.url = source["url"];
 	        this.format = source["format"];
@@ -3833,6 +3870,7 @@ export namespace main {
 	    sourceArtifactId?: string;
 	    format: string;
 	    cues: SubtitleCue[];
+	    lifecycle?: EditorSaveLifecycle;
 	
 	    static createFrom(source: any = {}) {
 	        return new SaveSubtitleEditRequest(source);
@@ -3844,6 +3882,7 @@ export namespace main {
 	        this.sourceArtifactId = source["sourceArtifactId"];
 	        this.format = source["format"];
 	        this.cues = this.convertValues(source["cues"], SubtitleCue);
+	        this.lifecycle = this.convertValues(source["lifecycle"], EditorSaveLifecycle);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -3865,6 +3904,7 @@ export namespace main {
 		}
 	}
 	export class SaveSubtitleEditResult {
+	    conversationId: string;
 	    artifactId: string;
 	    url: string;
 	    format: string;
@@ -3876,6 +3916,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.conversationId = source["conversationId"];
 	        this.artifactId = source["artifactId"];
 	        this.url = source["url"];
 	        this.format = source["format"];
@@ -4539,6 +4580,8 @@ export namespace main {
 	    sessionConversationId?: string;
 	    inputArtifactId?: string;
 	    sourceDigest?: string;
+	    libraryId?: string;
+	    lifecycle?: EditorSaveLifecycle;
 	    reframe?: VideoReframeParams;
 	    trim?: VideoTrimParams;
 	
@@ -4553,6 +4596,8 @@ export namespace main {
 	        this.sessionConversationId = source["sessionConversationId"];
 	        this.inputArtifactId = source["inputArtifactId"];
 	        this.sourceDigest = source["sourceDigest"];
+	        this.libraryId = source["libraryId"];
+	        this.lifecycle = this.convertValues(source["lifecycle"], EditorSaveLifecycle);
 	        this.reframe = this.convertValues(source["reframe"], VideoReframeParams);
 	        this.trim = this.convertValues(source["trim"], VideoTrimParams);
 	    }

@@ -252,7 +252,7 @@ export function RenameProject(arg1:string,arg2:string):Promise<main.ProjectSumma
 
 export function ResolveAudioEditInput(arg1:string,arg2:string):Promise<main.EditSourceInfo>;
 
-export function ResolveAudioEditSource(arg1:string,arg2:string):Promise<main.EditSourceInfo>;
+export function ResolveAudioEditSource(arg1:string,arg2:string,arg3:string):Promise<main.EditSourceInfo>;
 
 export function ResolveComicEditSource(arg1:string,arg2:string):Promise<main.ComicSourceInfo>;
 
@@ -264,17 +264,17 @@ export function ResolveCompositionMedia(arg1:string,arg2:string,arg3:string):Pro
 
 export function ResolveDocumentCompare(arg1:main.DocumentCompareRequest):Promise<main.DocumentCompareInfo>;
 
-export function ResolveEditSource(arg1:string,arg2:string):Promise<main.EditSourceInfo>;
+export function ResolveEditSource(arg1:string,arg2:string,arg3:string):Promise<main.EditSourceInfo>;
 
-export function ResolveMarkdownEditSource(arg1:string,arg2:string):Promise<main.MarkdownSourceInfo>;
+export function ResolveMarkdownEditSource(arg1:string,arg2:string,arg3:string):Promise<main.MarkdownSourceInfo>;
 
-export function ResolveSubtitleEditSource(arg1:string,arg2:string):Promise<main.SubtitleSourceInfo>;
+export function ResolveSubtitleEditSource(arg1:string,arg2:string,arg3:string):Promise<main.SubtitleSourceInfo>;
 
 export function ResolveToolPermission(arg1:string,arg2:boolean):Promise<void>;
 
 export function ResolveVideoEditInput(arg1:string,arg2:string):Promise<main.EditSourceInfo>;
 
-export function ResolveVideoEditSource(arg1:string,arg2:string):Promise<main.EditSourceInfo>;
+export function ResolveVideoEditSource(arg1:string,arg2:string,arg3:string):Promise<main.EditSourceInfo>;
 
 export function RevealFile(arg1:string):Promise<void>;
 
