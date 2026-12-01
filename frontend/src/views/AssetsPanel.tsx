@@ -331,82 +331,92 @@ export function AssetsPanel({app}: {app: AppModel}) {
                           </svg>
                         </button>
                       ) : null}
-                      {asset.kind === 'image' && asset.url && asset.conversationId ? (
-                        <button
-                          type="button"
-                          className="asset-edit-button"
-                          disabled={app.editorOpening}
-                          onClick={() => void app.openImageEditor(asset.conversationId, asset.id)}
-                          aria-label="Edit image with AI"
-                          title="Edit image with AI"
-                        >
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {/* The video editor's trim stage plays the clip, so a container
-                          WebKit cannot decode gets no Edit door here either. */}
-                      {asset.kind === 'video' && asset.url && asset.conversationId && !videoThumbnailOnlySrc(asset.url) ? (
-                        <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                          onClick={() => void app.openVideoEditor(asset.conversationId, asset.id)}
-                          aria-label="Edit video" title="Edit video">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {asset.kind === 'audio' && asset.url && asset.conversationId ? (
-                        <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                          onClick={() => void app.openAudioEditor(asset.conversationId, asset.id)}
-                          aria-label="Edit audio" title="Edit audio">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {asset.kind === 'transcript' && asset.url && asset.conversationId ? (
-                        <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                          onClick={() => void app.openSubtitleEditor(asset.conversationId, asset.id)}
-                          aria-label="Edit subtitles" title="Edit subtitles">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {asset.kind === 'markdown' && asset.url && asset.conversationId ? (
-                        <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                          onClick={() => void app.openMarkdownEditor(asset.conversationId, asset.id)}
-                          aria-label="Edit document" title="Edit document">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {asset.kind === 'comic' && asset.url && asset.conversationId ? (
-                        <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                          onClick={() => void app.openComicEditor(asset.conversationId, asset.id)}
-                          aria-label="Open comic" title="Open this comic revision in the comic editor">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                          </svg>
-                        </button>
-                      ) : null}
-                      {asset.kind === 'composition' && asset.url && asset.conversationId ? (
-                        <button type="button" className="asset-edit-button" disabled={app.editorOpening}
-                          onClick={() => void app.openCompositionEditor(asset.conversationId, asset.id)}
-                          aria-label="Open composition" title="Open this composition revision in the video composer">
-                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                          </svg>
-                        </button>
+                      {/* Uploaded library records (role "upload") carry ast_ ids
+                          with no conversation turn behind them even when
+                          provenance populates conversationId: conversation-bound
+                          editors cannot resolve them, and the delete pill owns
+                          the 110px slot alone rather than stacking on top of an
+                          unreachable Edit button. */}
+                      {asset.role !== 'upload' && asset.url && asset.conversationId ? (
+                        <>
+                          {asset.kind === 'image' ? (
+                            <button
+                              type="button"
+                              className="asset-edit-button"
+                              disabled={app.editorOpening}
+                              onClick={() => void app.openImageEditor(asset.conversationId, asset.id)}
+                              aria-label="Edit image with AI"
+                              title="Edit image with AI"
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          ) : null}
+                          {/* The video editor's trim stage plays the clip, so a container
+                              WebKit cannot decode gets no Edit door here either. */}
+                          {asset.kind === 'video' && !videoThumbnailOnlySrc(asset.url) ? (
+                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                              onClick={() => void app.openVideoEditor(asset.conversationId, asset.id)}
+                              aria-label="Edit video" title="Edit video">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          ) : null}
+                          {asset.kind === 'audio' ? (
+                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                              onClick={() => void app.openAudioEditor(asset.conversationId, asset.id)}
+                              aria-label="Edit audio" title="Edit audio">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          ) : null}
+                          {asset.kind === 'transcript' ? (
+                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                              onClick={() => void app.openSubtitleEditor(asset.conversationId, asset.id)}
+                              aria-label="Edit subtitles" title="Edit subtitles">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          ) : null}
+                          {asset.kind === 'markdown' ? (
+                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                              onClick={() => void app.openMarkdownEditor(asset.conversationId, asset.id)}
+                              aria-label="Edit document" title="Edit document">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          ) : null}
+                          {asset.kind === 'comic' ? (
+                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                              onClick={() => void app.openComicEditor(asset.conversationId, asset.id)}
+                              aria-label="Open comic" title="Open this comic revision in the comic editor">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          ) : null}
+                          {asset.kind === 'composition' ? (
+                            <button type="button" className="asset-edit-button" disabled={app.editorOpening}
+                              onClick={() => void app.openCompositionEditor(asset.conversationId, asset.id)}
+                              aria-label="Open composition" title="Open this composition revision in the video composer">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                              </svg>
+                            </button>
+                          ) : null}
+                        </>
                       ) : null}
                       {/* Navigation needs no artifact on disk — unlike download,
                           a missing file still has a conversation to jump to. */}
