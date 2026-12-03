@@ -66,6 +66,7 @@ import {
   renameComic,
   reorderPage,
   sameComicDoc,
+  setAllPagesAspect,
   setPageAlt,
   setPageAspect,
   setPageRole,
@@ -215,6 +216,17 @@ function ChevronIcon({back}: {back?: boolean}) {
   );
 }
 
+// ApplyToAllIcon is a stack of pages — one shape for the whole book.
+function ApplyToAllIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="10" y="10" width="11" height="11" rx="2" />
+      <path d="M6 17V8.5A2.5 2.5 0 0 1 8.5 6H17" />
+      <path d="M2 13V4.5A2.5 2.5 0 0 1 4.5 2H13" />
+    </svg>
+  );
+}
+
 // clampRing bounds a polygon into the page — the live form of
 // validPanelGeometry's clamp, applied before the gate so a drag at the page
 // edge sticks to it instead of vibrating.
@@ -296,6 +308,8 @@ export function ComicEditor(props: {
   const page = doc.pages.find((candidate) => candidate.id === activePageID) ?? doc.pages[0];
   const pageAspect = useMemo(() => (page ? comicPageAspect(page) : {ratio: 1, name: comicDefaultAspect}), [page]);
   const pageSize = useMemo(() => comicPageSize(pageAspect.ratio, pageViewWidth), [pageAspect]);
+  // Apply-to-all has nothing to do once every page carries this page's shape.
+  const aspectIsBookWide = useMemo(() => !page || doc.pages.every((candidate) => candidate.aspect === page.aspect && candidate.customAspect === page.customAspect), [doc, page]);
   const selectedPanel = selection.kind === 'panel' ? doc.pages.flatMap((candidate) => candidate.panels).find((panel) => panel.id === selection.panelID) : undefined;
   const selectedText = selection.kind === 'text' ? doc.pages.flatMap((candidate) => candidate.texts).find((text) => text.id === selection.textID) : undefined;
   const refCounts = useMemo(() => {
@@ -1862,15 +1876,31 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
           ) : (
             <>
               <strong>Page</strong>
-              <label className="comic-field" title="The page's shape">
-                <span>Aspect</span>
-                <select value={page?.aspect ?? comicDefaultAspect} onChange={(event) => {if (page) commit(setPageAspect(docRef.current, page.id, event.target.value));}} disabled={!page}>
-                  {comicAspectPresets.map((preset) => (
-                    <option key={preset.name} value={preset.name}>{preset.label}</option>
-                  ))}
-                  <option value="custom">Custom…</option>
-                </select>
-              </label>
+              <div className="comic-field-row comic-field-with-action">
+                <label className="comic-field" title="The page's shape">
+                  <span>Aspect</span>
+                  <select value={page?.aspect ?? comicDefaultAspect} onChange={(event) => {if (page) commit(setPageAspect(docRef.current, page.id, event.target.value));}} disabled={!page}>
+                    {comicAspectPresets.map((preset) => (
+                      <option key={preset.name} value={preset.name}>{preset.label}</option>
+                    ))}
+                    <option value="custom">Custom…</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  className="comic-field-action"
+                  disabled={!page || doc.pages.length < 2 || aspectIsBookWide}
+                  title="Apply to all pages"
+                  aria-label="Apply to all pages"
+                  onClick={() => {
+                    if (!page) return;
+                    const next = setAllPagesAspect(docRef.current, page.aspect, page.customAspect);
+                    if (!sameComicDoc(next, docRef.current)) commit(next);
+                  }}
+                >
+                  <ApplyToAllIcon />
+                </button>
+              </div>
               {page?.aspect === 'custom' ? (
                 <label className="comic-field" title="Width ÷ height, clamped to 0.25–4">
                   <span>Ratio (w÷h)</span>

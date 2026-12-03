@@ -422,6 +422,25 @@
   min-width: 0;
 }
 
+/* comic-field-with-action sets a square icon button at the field's end and
+   drops it level with the control, not the caption above it. Border-box: no
+   global one exists, so the global 36px button height stands 38px tall
+   beside the border-box 36px select. */
+.comic-field-with-action {
+  align-items: flex-end;
+}
+
+.comic-field-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+
 .comic-range {
   display: grid;
   grid-template-columns: 52px 1fr 44px;

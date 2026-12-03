@@ -646,15 +646,36 @@ export function removePage(doc: ComicDoc, pageID: string): ComicDoc {
   return {...doc, pages: doc.pages.filter((page) => page.id !== pageID)};
 }
 
-export function setPageAspect(doc: ComicDoc, pageID: string, aspect: string, customAspect?: number): ComicDoc {
-  if (aspect !== 'custom' && !comicAspectPresets.some((preset) => preset.name === aspect)) {
-    return cloneComicDoc(doc);
-  }
-  return updatePage(doc, pageID, (page) => ({
+// comicAspectKnown answers whether aspect is a shape a page may carry — a
+// preset name, or "custom" for a ratio of the page's own.
+function comicAspectKnown(aspect: string): boolean {
+  return aspect === 'custom' || comicAspectPresets.some((preset) => preset.name === aspect);
+}
+
+// pageWithAspect is one page re-shaped: a preset clears its custom ratio;
+// "custom" takes the ratio given, or keeps the page's own when none is.
+function pageWithAspect(page: ComicPage, aspect: string, customAspect?: number): ComicPage {
+  return {
     ...page,
     aspect,
     customAspect: aspect === 'custom' ? comicClampRange(customAspect ?? page.customAspect, comicCustomAspectMin, comicCustomAspectMax, 1) : 0,
-  }));
+  };
+}
+
+export function setPageAspect(doc: ComicDoc, pageID: string, aspect: string, customAspect?: number): ComicDoc {
+  if (!comicAspectKnown(aspect)) {
+    return cloneComicDoc(doc);
+  }
+  return updatePage(doc, pageID, (page) => pageWithAspect(page, aspect, customAspect));
+}
+
+// setAllPagesAspect gives every page one shape — setPageAspect for the whole
+// book, which is printed at a single trim size.
+export function setAllPagesAspect(doc: ComicDoc, aspect: string, customAspect?: number): ComicDoc {
+  if (!comicAspectKnown(aspect)) {
+    return cloneComicDoc(doc);
+  }
+  return {...doc, pages: doc.pages.map((page) => pageWithAspect(page, aspect, customAspect))};
 }
 
 export function setComicStyle(doc: ComicDoc, patch: Partial<ComicStyle>): ComicDoc {
