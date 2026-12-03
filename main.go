@@ -2,6 +2,8 @@ package main
 
 import (
 	"embed"
+	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -41,7 +43,35 @@ func artifactHandler(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if strings.HasPrefix(mime.TypeByExtension(filepath.Ext(filePath)), "image/") {
+		w = wholeBodyWriter{w}
+	}
 	http.ServeFile(w, r, filePath)
+}
+
+// wholeBodyWriter delivers a served file's body in ONE write. http.ServeFile
+// otherwise copies in 32KB pieces, each its own delivery to WKWebView, and
+// WebKit can decode an image between two of them, fail on the truncated data,
+// and keep the transparent result in its memory cache: every later use of that
+// URL then draws nothing, though the file is intact and fully loaded (a comic
+// page whose art the assets panel had already loaded opened empty —
+// conv_f93b7d3a6968948c441aa875). Images only: audio and video must stream.
+type wholeBodyWriter struct {
+	http.ResponseWriter
+}
+
+// ReadFrom is what io.Copy — and so http.ServeFile — prefers over its own
+// piecewise loop.
+func (w wholeBodyWriter) ReadFrom(src io.Reader) (int64, error) {
+	body, readErr := io.ReadAll(src)
+	if len(body) == 0 {
+		return 0, readErr
+	}
+	n, err := w.Write(body)
+	if err == nil {
+		err = readErr
+	}
+	return int64(n), err
 }
 
 // guiPathPrefixes are the directories a GUI-launched app's PATH usually lacks.
