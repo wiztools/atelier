@@ -164,6 +164,8 @@ book = setPageAspect(book, book.pages[1].id, 'graphic-novel');
 assert(book.pages[1].aspect === 'graphic-novel' && comicPageAspect(book.pages[1]).ratio === 6 / 9, 'the graphic novel preset resolves');
 book = setPageAspect(book, book.pages[1].id, 'large-graphic-novel');
 assert(book.pages[1].aspect === 'large-graphic-novel' && comicPageAspect(book.pages[1]).ratio === 7 / 10, 'the large graphic novel preset resolves');
+book = setPageAspect(book, book.pages[1].id, 'a5-comic');
+assert(book.pages[1].aspect === 'a5-comic' && comicPageAspect(book.pages[1]).ratio === 148 / 210, 'the A5 comic preset resolves');
 book = setAllPagesAspect(book, 'custom', 0.56);
 assert(book.pages.length === 2 && book.pages.every((candidate) => candidate.aspect === 'custom' && candidate.customAspect === 0.56), 'setAllPagesAspect gives every page one shape');
 book = setAllPagesAspect(book, 'manga');

@@ -327,6 +327,9 @@ func TestComicPageAspect(t *testing.T) {
 	if ratio, name := comicPageAspect(ComicPage{Aspect: "large-graphic-novel"}); ratio != 7.0/10.0 || name != "large-graphic-novel" {
 		t.Fatalf("large graphic novel = %g/%q", ratio, name)
 	}
+	if ratio, name := comicPageAspect(ComicPage{Aspect: "a5-comic"}); ratio != 148.0/210.0 || name != "a5-comic" {
+		t.Fatalf("A5 comic = %g/%q", ratio, name)
+	}
 	if ratio, _ := comicPageAspect(ComicPage{Aspect: "custom", CustomAspect: 0.1}); ratio != comicCustomAspectMin {
 		t.Fatalf("extreme custom = %g, want clamped to %g", ratio, comicCustomAspectMin)
 	}

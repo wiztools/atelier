@@ -96,15 +96,16 @@ const (
 )
 
 // comicAspectPresets names the page shapes the editor offers. "comic" is the
-// standard US comic page (6.625″ × 10.25″); the rest cover manga, the
-// two graphic-novel trims (6″ × 9″ and 7″ × 10″), the Instagram carousel
-// portrait, the webtoon-style tall strip, and the common
-// screens. Values are width ÷ height.
+// standard US comic page (6.625″ × 10.25″); the rest cover manga, the two
+// graphic-novel trims (6″ × 9″ and 7″ × 10″), the A5 comic (148 × 210 mm),
+// the Instagram carousel portrait, the webtoon-style tall strip, and the
+// common screens. Values are width ÷ height.
 var comicAspectPresets = map[string]float64{
 	"comic":               6.625 / 10.25,
 	"manga":               5.0 / 7.5,
 	"graphic-novel":       6.0 / 9.0,
 	"large-graphic-novel": 7.0 / 10.0,
+	"a5-comic":            148.0 / 210.0,
 	"portrait":            3.0 / 4.0,
 	"instagram":           4.0 / 5.0,
 	"square":              1.0,
@@ -115,7 +116,7 @@ var comicAspectPresets = map[string]float64{
 
 // comicAspectPresetNames orders the presets for pickers and error text — a
 // map alone would randomize both.
-var comicAspectPresetNames = []string{"comic", "manga", "graphic-novel", "large-graphic-novel", "portrait", "instagram", "square", "landscape", "widescreen", "tall"}
+var comicAspectPresetNames = []string{"comic", "manga", "graphic-novel", "large-graphic-novel", "a5-comic", "portrait", "instagram", "square", "landscape", "widescreen", "tall"}
 
 // ComicMediaRef pins one image artifact the comic uses — CompositionMediaRef
 // scaled to stills: an absolute Path plus the owning conversation (the

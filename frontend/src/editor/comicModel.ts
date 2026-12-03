@@ -141,12 +141,15 @@ export const comicTextDefaults: Record<ComicTextKind, {w: number; h: number; siz
 };
 
 // comicAspectPresets names the page shapes, width ÷ height — Go's map with a
-// stable order for pickers.
+// stable order for pickers. A label shows its format in the unit that
+// defines it — US formats in inches, ISO paper in mm — so no label carries a
+// rounded conversion.
 export const comicAspectPresets: Array<{name: string; ratio: number; label: string}> = [
   {name: 'comic', ratio: 6.625 / 10.25, label: 'Comic (6.625″ × 10.25″)'},
   {name: 'manga', ratio: 5.0 / 7.5, label: 'Manga (5″ × 7.5″)'},
   {name: 'graphic-novel', ratio: 6.0 / 9.0, label: 'Graphic novel (6″ × 9″)'},
   {name: 'large-graphic-novel', ratio: 7.0 / 10.0, label: 'Large graphic novel (7″ × 10″)'},
+  {name: 'a5-comic', ratio: 148.0 / 210.0, label: 'A5 comic (148 × 210 mm)'},
   {name: 'portrait', ratio: 3.0 / 4.0, label: 'Portrait (3:4)'},
   {name: 'instagram', ratio: 4.0 / 5.0, label: 'Instagram (4:5)'},
   {name: 'square', ratio: 1.0, label: 'Square (1:1)'},
