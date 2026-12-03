@@ -352,11 +352,12 @@ type ConfigOpenAICompatible struct {
 // here, a spec in knownLocalBinaries, and a config override case in
 // configuredLocalBinaryOverride is the whole wiring for detection + Settings.
 type ConfigLocalProviders struct {
-	Whisper ConfigLocalWhisper     `json:"whisper"`
-	FFmpeg  ConfigLocalFFmpeg      `json:"ffmpeg"`
-	FFprobe ConfigLocalFFprobe     `json:"ffprobe"`
-	Sips    ConfigLocalSips        `json:"sips"`
-	Magick  ConfigLocalImageMagick `json:"magick"`
+	Whisper   ConfigLocalWhisper     `json:"whisper"`
+	FFmpeg    ConfigLocalFFmpeg      `json:"ffmpeg"`
+	FFprobe   ConfigLocalFFprobe     `json:"ffprobe"`
+	Sips      ConfigLocalSips        `json:"sips"`
+	Magick    ConfigLocalImageMagick `json:"magick"`
+	EPUBCheck ConfigLocalEPUBCheck   `json:"epubcheck"`
 }
 
 // ConfigLocalWhisper configures the local whisper CLI. Binary overrides
@@ -419,6 +420,13 @@ type ConfigLocalSips struct {
 // auto-detects "magick" (ImageMagick 7) then "convert" (legacy ImageMagick 6)
 // on PATH.
 type ConfigLocalImageMagick struct {
+	Binary string `json:"binary,omitempty"`
+}
+
+// ConfigLocalEPUBCheck configures the optional W3C EPUBCheck CLI used to
+// validate exported comic EPUB 3 files against full store conformance rules.
+// Empty auto-detects "epubcheck" on PATH.
+type ConfigLocalEPUBCheck struct {
 	Binary string `json:"binary,omitempty"`
 }
 
@@ -894,6 +902,7 @@ func mergeAppConfig(config AppConfig) AppConfig {
 	}
 	config.Providers.Local.FFmpeg.Binary = strings.TrimSpace(config.Providers.Local.FFmpeg.Binary)
 	config.Providers.Local.FFprobe.Binary = strings.TrimSpace(config.Providers.Local.FFprobe.Binary)
+	config.Providers.Local.EPUBCheck.Binary = strings.TrimSpace(config.Providers.Local.EPUBCheck.Binary)
 	if config.Models.ImageProvider == "fal" && strings.TrimSpace(config.Providers.Fal.Model) == "" {
 		config.Providers.Fal.Model = defaultFalImageModel
 	}

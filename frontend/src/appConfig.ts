@@ -160,6 +160,7 @@ function configValues(config: main.AppConfig) {
   const nextFfprobeBinary = config.providers?.local?.ffprobe?.binary ?? '';
   const nextSipsBinary = config.providers?.local?.sips?.binary ?? '';
   const nextMagickBinary = config.providers?.local?.magick?.binary ?? '';
+  const nextEpubcheckBinary = config.providers?.local?.epubcheck?.binary ?? '';
   const nextFalLipsyncImageModel = config.providers?.fal?.lipsyncImageModel || defaultFalLipsyncImageModel;
   const nextFalLipsyncVideoModel = config.providers?.fal?.lipsyncVideoModel || defaultFalLipsyncVideoModel;
   const nextCharacterProvider: 'fal' | 'runware' = config.models?.characterProvider === 'runware' ? 'runware' : 'fal';
@@ -267,6 +268,7 @@ function configValues(config: main.AppConfig) {
     ffprobeBinary: nextFfprobeBinary,
     sipsBinary: nextSipsBinary,
     magickBinary: nextMagickBinary,
+    epubcheckBinary: nextEpubcheckBinary,
     lipsyncProvider: nextLipsyncProvider,
     characterProvider: nextCharacterProvider,
     speechProvider: nextSpeechProvider,
@@ -403,6 +405,9 @@ function appConfigPayload(s: AppConfigValues & ConfigKeyFlags) {
         },
         magick: {
           binary: s.magickBinary,
+        },
+        epubcheck: {
+          binary: s.epubcheckBinary,
         },
       },
     },

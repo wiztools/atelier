@@ -1,0 +1,427 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"atelier/internal/cbz"
+	"atelier/internal/epubfxl"
+)
+
+func comicSizedPNG(t *testing.T, width, height int, fill color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			img.SetRGBA(x, y, fill)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png.Encode: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func comicPublishReadyDoc(t *testing.T, artPath string) ComicDoc {
+	t.Helper()
+	ref := ComicMediaRef{
+		ArtifactID: "img_art",
+		Kind:       "image",
+		Path:       artPath,
+		MimeType:   "image/png",
+		Width:      1600,
+		Height:     2400,
+	}
+	fullPanel := func(id string) ComicPanel {
+		return ComicPanel{
+			ID: id,
+			Points: []ComicPoint{
+				{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1},
+			},
+			Image: &ComicPanelImage{Ref: ref, Fit: comicFitCover, FocusX: 0.5, FocusY: 0.5, Zoom: 1},
+		}
+	}
+	return ComicDoc{
+		SchemaVersion: comicSchemaVersion,
+		Name:          "Starlight Runner",
+		Publication: &ComicPublication{
+			Subtitle:         "Issue One",
+			Author:           "Ada Lovelace",
+			Illustrator:      "Grace Hopper",
+			Publisher:        "Analytical Press",
+			Description:      "A courier races a solar flare across the belt.",
+			Series:           "Starlight",
+			SeriesNumber:     "1",
+			Language:         "en",
+			PublicationDate:  "2026-12-03",
+			Copyright:        "© 2026 Ada Lovelace",
+			ISBN:             "9780306406157",
+			Keywords:         "sci-fi, space, adventure",
+			AgeRange:         "Teen",
+			ReadingDirection: comicReadingLTR,
+			AIContent:        "No AI-generated artwork",
+		},
+		Pages: []ComicPage{
+			{
+				ID:     "pg_cover",
+				Aspect: "comic",
+				Role:   comicRoleFrontCover,
+				Alt:    "Cover showing the courier ship diving through orange light.",
+				Panels: []ComicPanel{fullPanel("pan_cover")},
+				Texts:  []ComicText{{ID: "txt_cover", Kind: comicTextKindCaption, Text: "STARLIGHT", X: 0.1, Y: 0.05, Width: 0.8, Height: 0.12, Size: 1.8}},
+			},
+			{
+				ID:     "pg_1",
+				Aspect: "comic",
+				Alt:    "The launch bay doors open.",
+				Panels: []ComicPanel{fullPanel("pan_1")},
+				Texts:  []ComicText{{ID: "txt_1", Kind: comicTextKindBalloon, Text: "Punch it!", X: 0.15, Y: 0.2, Width: 0.4, Height: 0.14, Size: 1.2}},
+			},
+			{
+				ID:     "pg_back",
+				Aspect: "comic",
+				Role:   comicRoleBackCover,
+				Alt:    "Back cover starfield.",
+				Panels: []ComicPanel{fullPanel("pan_back")},
+			},
+		},
+	}
+}
+
+func savePublishFixture(t *testing.T, storage ConfigStorage, doc ComicDoc) string {
+	t.Helper()
+	artifacts := filepath.Join(storage.History, "conversations", "2026/12/conv_pub", "artifacts")
+	if err := os.MkdirAll(artifacts, 0755); err != nil {
+		t.Fatalf("MkdirAll artifacts: %v", err)
+	}
+	artPath := filepath.Join(artifacts, "img_art.png")
+	if err := os.WriteFile(artPath, comicSizedPNG(t, 40, 60, color.RGBA{R: 30, G: 60, B: 120, A: 255}), 0644); err != nil {
+		t.Fatalf("write art: %v", err)
+	}
+	for pIdx := range doc.Pages {
+		for panIdx := range doc.Pages[pIdx].Panels {
+			if doc.Pages[pIdx].Panels[panIdx].Image != nil {
+				doc.Pages[pIdx].Panels[panIdx].Image.Ref.Path = artPath
+			}
+		}
+	}
+	content, err := writeComicArtifact(artifacts, doc)
+	if err != nil {
+		t.Fatalf("writeComicArtifact: %v", err)
+	}
+	writeSearchConversation(t, storage, "2026/12/conv_pub",
+		searchConversationFixture("conv_pub", "Starlight", "2026-12-03T10:00:00Z"),
+		searchTurnFixture("turn_000001", "assistant", "2026-12-03T10:05:00Z", content),
+	)
+	return content.ArtifactID
+}
+
+func waitForComicExport(t *testing.T, app *App, convID, opID string) ComicExportOperation {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, op := range app.ListComicExports(convID) {
+			if op.ID == opID && comicExportTerminal(op.Status) {
+				return op
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for export %s to finish", opID)
+	return ComicExportOperation{}
+}
+
+func TestComicExportProblems(t *testing.T) {
+	dir := t.TempDir()
+	artPath := filepath.Join(dir, "art.png")
+	if err := os.WriteFile(artPath, comicPNG(t), 0644); err != nil {
+		t.Fatalf("write art: %v", err)
+	}
+
+	valid := comicPublishReadyDoc(t, artPath)
+	problems, warnings := comicExportProblems(valid)
+	if len(problems) != 0 {
+		t.Fatalf("valid book has problems: %v", problems)
+	}
+	// Only the AI-content reminder warning is expected on this clean doc.
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "AI-generated") {
+		t.Fatalf("valid book warnings = %v", warnings)
+	}
+
+	broken := valid
+	broken.Name = ""
+	pub := *valid.Publication
+	pub.Author = ""
+	pub.ISBN = "9780306406150" // bad check digit
+	pub.PublicationDate = "2026-13-40"
+	pub.Language = "not_a_tag!"
+	broken.Publication = &pub
+	problems, _ = comicExportProblems(broken)
+	joined := strings.Join(problems, "\n")
+	for _, want := range []string{"no title", "author is required", "ISBN", "publication date", "language"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("problems missing %q:\n%s", want, joined)
+		}
+	}
+}
+
+func TestComicPublishFullHandshake(t *testing.T) {
+	config := editTestHome(t)
+	doc := comicPublishReadyDoc(t, "")
+	artifactID := savePublishFixture(t, config.Storage, doc)
+	outDir := t.TempDir()
+	app := NewApp()
+
+	op, err := app.SubmitComicExport(ComicExportRequest{
+		ConversationID: "conv_pub",
+		ArtifactID:     artifactID,
+		Formats:        []string{comicFormatEPUB, comicFormatPDF, comicFormatCBZ, comicFormatPages, comicFormatCover},
+		OutputDir:      outDir,
+		BaseName:       "starlight-1",
+		LongEdge:       600,
+		JPEGQuality:    85,
+		CoverPreset:    "kobo",
+		CoverFormat:    "jpeg",
+		AllowUpscale:   true,
+		PageFormat:     "jpeg",
+		IncludeCover:   false,
+	})
+	if err != nil {
+		t.Fatalf("SubmitComicExport failed: %v", err)
+	}
+	if op.Status != comicExportAwaitingPages {
+		t.Fatalf("status = %q, want awaiting-pages", op.Status)
+	}
+	// 3 pages + 1 cover render.
+	if op.Expected != 4 || len(op.Renders) != 4 {
+		t.Fatalf("expected 4 renders, got expected=%d len=%d", op.Expected, len(op.Renders))
+	}
+
+	// Wrong-size image must be refused cleanly without ending the job.
+	wrongPNG := base64.StdEncoding.EncodeToString(comicSizedPNG(t, 10, 10, color.RGBA{R: 255, A: 255}))
+	if _, err := app.SubmitComicExportPage(op.ID, op.Renders[0].ID, 10, 10, wrongPNG); err == nil || !strings.Contains(err.Error(), "asked for") {
+		t.Fatalf("wrong-size SubmitComicExportPage error = %v, want size mismatch", err)
+	}
+
+	// Feed every requested render at its exact pixel size.
+	for _, render := range op.Renders {
+		raw := comicSizedPNG(t, render.Width, render.Height, color.RGBA{R: 40, G: 80, B: 140, A: 255})
+		if _, err := app.SubmitComicExportPage(op.ID, render.ID, render.Width, render.Height, base64.StdEncoding.EncodeToString(raw)); err != nil {
+			t.Fatalf("SubmitComicExportPage(%s): %v", render.ID, err)
+		}
+	}
+
+	done := waitForComicExport(t, app, "conv_pub", op.ID)
+	if done.Status != comicExportCompleted {
+		t.Fatalf("final status = %q (error: %q), want completed", done.Status, done.Error)
+	}
+	if len(done.Files) != 5 {
+		t.Fatalf("files = %+v, want 5 published outputs", done.Files)
+	}
+
+	// Verify EPUB passes the structural checker.
+	epubData, err := os.ReadFile(filepath.Join(outDir, "starlight-1.epub"))
+	if err != nil {
+		t.Fatalf("read epub: %v", err)
+	}
+	if report := epubfxl.Check(epubData); !report.Valid() {
+		t.Fatalf("epubfxl.Check errors: %v", report.Errors)
+	} else if report.Pages != 3 {
+		t.Fatalf("epub pages = %d, want 3", report.Pages)
+	}
+
+	// Verify CBZ passes the checker.
+	cbzData, err := os.ReadFile(filepath.Join(outDir, "starlight-1.cbz"))
+	if err != nil {
+		t.Fatalf("read cbz: %v", err)
+	}
+	if report := cbz.Check(cbzData); !report.Valid() {
+		t.Fatalf("cbz.Check errors: %v", report.Errors)
+	} else if report.Pages != 3 {
+		t.Fatalf("cbz pages = %d, want 3", report.Pages)
+	}
+
+	// Verify PDF has embedded Comic Neue and title.
+	pdfData, err := os.ReadFile(filepath.Join(outDir, "starlight-1.pdf"))
+	if err != nil {
+		t.Fatalf("read pdf: %v", err)
+	}
+	if !bytes.HasPrefix(pdfData, []byte("%PDF")) || !bytes.Contains(pdfData, []byte("/BaseFont /ComicNeue-Bold")) || !bytes.Contains(pdfData, []byte("/Title (Starlight Runner)")) {
+		t.Fatalf("PDF missing expected markers")
+	}
+
+	// Verify page images omitted the front cover (IncludeCover: false → 2 files).
+	pageEntries, err := os.ReadDir(filepath.Join(outDir, "starlight-1-pages"))
+	if err != nil {
+		t.Fatalf("read pages dir: %v", err)
+	}
+	if len(pageEntries) != 2 {
+		t.Fatalf("pages dir count = %d, want 2 (front cover excluded)", len(pageEntries))
+	}
+
+	// Verify cover image exists at the requested Kobo-fitted size (preserving comic aspect, height 2400).
+	coverFile, err := os.Open(filepath.Join(outDir, "starlight-1-cover.jpg"))
+	if err != nil {
+		t.Fatalf("open cover: %v", err)
+	}
+	cfg, format, err := image.DecodeConfig(coverFile)
+	coverFile.Close()
+	if err != nil || format != "jpeg" || cfg.Height != 2400 || cfg.Width < 1500 || cfg.Width > 1600 {
+		t.Fatalf("cover = %s %dx%d err=%v, want jpeg ~1551x2400", format, cfg.Width, cfg.Height, err)
+	}
+
+	// Re-submitting without Overwrite must be refused.
+	if _, err := app.SubmitComicExport(ComicExportRequest{
+		ConversationID: "conv_pub",
+		ArtifactID:     artifactID,
+		Formats:        []string{comicFormatPDF},
+		OutputDir:      outDir,
+		BaseName:       "starlight-1",
+	}); err == nil || !strings.Contains(err.Error(), "already exist") {
+		t.Fatalf("overwrite refusal error = %v", err)
+	}
+}
+
+func TestComicPublishPDFOnlySkipsPageWait(t *testing.T) {
+	config := editTestHome(t)
+	doc := comicPublishReadyDoc(t, "")
+	artifactID := savePublishFixture(t, config.Storage, doc)
+	outDir := t.TempDir()
+	app := NewApp()
+
+	op, err := app.SubmitComicExport(ComicExportRequest{
+		ConversationID: "conv_pub",
+		ArtifactID:     artifactID,
+		Formats:        []string{comicFormatPDF},
+		OutputDir:      outDir,
+		BaseName:       "only-pdf",
+	})
+	if err != nil {
+		t.Fatalf("SubmitComicExport failed: %v", err)
+	}
+	if op.Expected != 0 || len(op.Renders) != 0 {
+		t.Fatalf("PDF-only export should request 0 browser renders, got %d", op.Expected)
+	}
+	done := waitForComicExport(t, app, "conv_pub", op.ID)
+	if done.Status != comicExportCompleted || len(done.Files) != 1 {
+		t.Fatalf("PDF-only final = %+v", done)
+	}
+	if _, err := os.Stat(filepath.Join(outDir, "only-pdf.pdf")); err != nil {
+		t.Fatalf("expected only-pdf.pdf: %v", err)
+	}
+}
+
+func TestComicPublishCancelCleansStaging(t *testing.T) {
+	config := editTestHome(t)
+	doc := comicPublishReadyDoc(t, "")
+	artifactID := savePublishFixture(t, config.Storage, doc)
+	outDir := t.TempDir()
+	app := NewApp()
+
+	op, err := app.SubmitComicExport(ComicExportRequest{
+		ConversationID: "conv_pub",
+		ArtifactID:     artifactID,
+		Formats:        []string{comicFormatCBZ},
+		OutputDir:      outDir,
+		LongEdge:       400,
+	})
+	if err != nil {
+		t.Fatalf("SubmitComicExport: %v", err)
+	}
+	app.comicExportsMu.Lock()
+	stagingDir := app.comicExports[op.ID].staging
+	app.comicExportsMu.Unlock()
+
+	if err := app.CancelComicExport(op.ID); err != nil {
+		t.Fatalf("CancelComicExport: %v", err)
+	}
+	done := waitForComicExport(t, app, "conv_pub", op.ID)
+	if done.Status != comicExportCancelled {
+		t.Fatalf("status = %q, want cancelled", done.Status)
+	}
+	if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
+		t.Fatalf("staging dir %q still exists after cancel", stagingDir)
+	}
+	entries, _ := os.ReadDir(outDir)
+	if len(entries) != 0 {
+		t.Fatalf("cancelled export left files in output dir: %v", entries)
+	}
+}
+
+func TestCleanupComicExportStaging(t *testing.T) {
+	stale, err := os.MkdirTemp("", comicExportStagePrefix)
+	if err != nil {
+		t.Fatalf("MkdirTemp stale: %v", err)
+	}
+	fresh, err := os.MkdirTemp("", comicExportStagePrefix)
+	if err != nil {
+		t.Fatalf("MkdirTemp fresh: %v", err)
+	}
+	defer os.RemoveAll(stale)
+	defer os.RemoveAll(fresh)
+
+	oldTime := time.Now().Add(-comicExportStaleAfter - time.Hour)
+	if err := os.Chtimes(stale, oldTime, oldTime); err != nil {
+		t.Fatalf("Chtimes: %v", err)
+	}
+	cleanupComicExportStaging()
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale staging dir was not removed")
+	}
+	if _, err := os.Stat(fresh); err != nil {
+		t.Fatalf("fresh staging dir was mistakenly removed: %v", err)
+	}
+}
+
+func TestRunLocalEPUBCheckParsing(t *testing.T) {
+	dir := t.TempDir()
+	passScript := filepath.Join(dir, "epubcheck-pass.sh")
+	err := os.WriteFile(passScript, []byte(`#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--json" ]; then out="$2"; shift 2; else shift; fi
+done
+cat > "$out" <<'EOF'
+{"checker":{"checkerVersion":"5.4.0","nFatal":0,"nError":0,"nWarning":1},"messages":[{"ID":"OPF-099","severity":"WARNING","message":"sample warning","locations":[{"path":"OEBPS/package.opf","line":12}]}]}
+EOF
+exit 0
+`), 0755)
+	if err != nil {
+		t.Fatalf("write passScript: %v", err)
+	}
+	line, warns, err := runLocalEPUBCheck(context.Background(), passScript, "book.epub")
+	if err != nil {
+		t.Fatalf("passScript err: %v", err)
+	}
+	if !strings.Contains(line, "5.4.0") || len(warns) != 1 || !strings.Contains(warns[0], "OPF-099") {
+		t.Fatalf("pass result = %q warns=%v", line, warns)
+	}
+
+	failScript := filepath.Join(dir, "epubcheck-fail.sh")
+	err = os.WriteFile(failScript, []byte(`#!/bin/sh
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--json" ]; then out="$2"; shift 2; else shift; fi
+done
+cat > "$out" <<'EOF'
+{"checker":{"checkerVersion":"5.4.0","nFatal":0,"nError":1,"nWarning":0},"messages":[{"ID":"RSC-005","severity":"ERROR","message":"bad viewport","locations":[{"path":"OEBPS/page-0001.xhtml","line":4}]}]}
+EOF
+exit 1
+`), 0755)
+	if err != nil {
+		t.Fatalf("write failScript: %v", err)
+	}
+	if _, _, err := runLocalEPUBCheck(context.Background(), failScript, "book.epub"); err == nil || !strings.Contains(err.Error(), "RSC-005") {
+		t.Fatalf("failScript err = %v, want RSC-005", err)
+	}
+}

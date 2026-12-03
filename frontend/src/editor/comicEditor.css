@@ -3,6 +3,14 @@
    workbench holds the page tabs, the SVG stage (aspect-locked by the page's
    ratio), and the art tray; the inspector mirrors the composer's aside. */
 
+@font-face {
+  font-family: "Comic Neue";
+  src: url("../assets/fonts/ComicNeue-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 .comic-editor .editor-body {
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
@@ -417,7 +425,7 @@
 }
 
 .comic-text-content {
-  font-family: "Comic Sans MS", "Chalkboard SE", "Segoe Print", sans-serif;
+  font-family: "Comic Neue", "Helvetica Neue", Arial, sans-serif;
   font-weight: 700;
   fill: #111111;
   text-anchor: middle;
@@ -440,4 +448,290 @@
   align-items: center;
   justify-content: center;
   padding: 5px 7px !important;
+}
+
+/* Page cover badges & drag-reorder cues. */
+.comic-page-tab.drag-over {
+  border-color: #6ab0f3;
+  box-shadow: 0 0 0 1px #6ab0f3;
+}
+
+.comic-page-tab[draggable="true"] {
+  cursor: grab;
+}
+
+.comic-role-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: #2e3a46;
+  color: #9dc8f2;
+  vertical-align: middle;
+}
+
+/* Modals: Book Details & Publishing Export. */
+.comic-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.65);
+}
+
+.comic-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 100%);
+  max-height: min(86vh, 780px);
+  border: 1px solid #3b3f42;
+  border-radius: 10px;
+  background: #23272a;
+  color: #e6ebee;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.comic-modal-wide {
+  width: min(680px, 100%);
+}
+
+.comic-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #34383b;
+}
+
+.comic-modal-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.comic-modal-close {
+  border: none;
+  background: transparent;
+  color: #9aa1a6;
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.comic-modal-close:hover {
+  color: #ffffff;
+}
+
+.comic-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.comic-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+
+.comic-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid #34383b;
+  background: #1e2225;
+}
+
+.comic-field-note {
+  font-size: 11px;
+  color: #d9a441;
+}
+
+.comic-field-err {
+  font-size: 11px;
+  color: #e8a0a0;
+}
+
+.comic-export-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.comic-export-section > strong {
+  font-size: 12px;
+  color: #9aa1a6;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.comic-format-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.comic-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid #34383b;
+  border-radius: 6px;
+  background: #1e2225;
+  cursor: pointer;
+}
+
+.comic-check-row input[type="checkbox"] {
+  margin-top: 2px;
+}
+
+.comic-check-label {
+  display: block;
+  font-size: 13px;
+  color: #e6ebee;
+  font-weight: 500;
+}
+
+.comic-check-hint {
+  display: block;
+  font-size: 11px;
+  color: #8f969b;
+}
+
+.comic-check-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #cfd5da;
+  cursor: pointer;
+}
+
+.comic-folder-row {
+  display: flex;
+  gap: 6px;
+}
+
+.comic-folder-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.comic-export-box {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.comic-export-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.comic-export-box ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.comic-export-errors {
+  border: 1px solid #6b3b36;
+  background: rgba(140, 62, 54, 0.16);
+  color: #f0b6b0;
+}
+
+.comic-export-warnings {
+  border: 1px solid #594b2a;
+  background: rgba(180, 140, 56, 0.12);
+  color: #e2be72;
+}
+
+.comic-export-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #3b3f42;
+  border-radius: 6px;
+  background: #1b1f22;
+}
+
+.comic-export-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.comic-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: #2f3438;
+  overflow: hidden;
+}
+
+.comic-progress-fill {
+  height: 100%;
+  background: #4a90d9;
+  transition: width 150ms ease;
+}
+
+.comic-validation-list {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  font-size: 12px;
+  color: #88cf9b;
+}
+
+.comic-published-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comic-published-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.comic-published-kind {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #2e3a46;
+  color: #9dc8f2;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.comic-published-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comic-published-size {
+  color: #8f969b;
 }

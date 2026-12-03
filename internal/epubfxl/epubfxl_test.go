@@ -1,0 +1,545 @@
+package epubfxl
+
+import (
+	"archive/zip"
+	"bytes"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"atelier/internal/zipraw"
+)
+
+// testBook is a three-page right-to-right comic: a cover and two numbered
+// pages, with every optional metadata field set.
+func testBook(direction string) Book {
+	return Book{
+		Metadata: Metadata{
+			Identifier:       "urn:uuid:6f1c9a2e-3b7d-4e5f-8a9b-0c1d2e3f4a5b",
+			ISBN:             "978-0-306-40615-7",
+			Title:            "No Escaping the Banana",
+			Subtitle:         "A Slippery Tale",
+			Language:         "en",
+			Author:           "Ada Lovelace",
+			Illustrator:      "Grace Hopper",
+			Publisher:        "Analytical Press",
+			Description:      "A banana escapes the bunch.\nNothing is ever simple again.",
+			Copyright:        "Copyright © 2026 Analytical Press",
+			PublicationDate:  "2026-12-03",
+			Series:           "Fruit on the Run",
+			SeriesNumber:     "2",
+			Keywords:         []string{"comics", "fruit", "adventure"},
+			Modified:         time.Date(2026, 12, 3, 9, 30, 0, 0, time.UTC),
+			ReadingDirection: direction,
+		},
+		Cover: true,
+		Pages: []Page{
+			{Label: "Cover", Alt: "A banana in a trench coat slipping past a checkout.", Image: testImage("jpeg", 800, 1200)},
+			{Label: "Page 1", Number: "1", Alt: "The checkout aisle; the banana leans away from a bunch of its kin.", Image: testImage("jpeg", 800, 1200)},
+			{Label: "Page 2", Number: "2", Image: testImage("png", 800, 1200)},
+		},
+	}
+}
+
+// testImage encodes a small two-tone still in the requested format.
+func testImage(format string, width, height int) Image {
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			if (x/8+y/8)%2 == 0 {
+				img.Set(x, y, color.NRGBA{R: 250, G: 225, B: 60, A: 255})
+			} else {
+				img.Set(x, y, color.NRGBA{R: 40, G: 70, B: 140, A: 255})
+			}
+		}
+	}
+	var buf bytes.Buffer
+	mediaType := mediaTypeJPEG
+	if format == "png" {
+		png.Encode(&buf, img)
+		mediaType = mediaTypePNG
+	} else {
+		jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90})
+	}
+	return Image{Data: buf.Bytes(), MediaType: mediaType, Width: width, Height: height}
+}
+
+func TestWriteProducesAFixedLayoutContainer(t *testing.T) {
+	data, err := Bytes(testBook("rtl"))
+	if err != nil {
+		t.Fatalf("Bytes returned error: %v", err)
+	}
+	report := Check(data)
+	if !report.Valid() {
+		t.Fatalf("Check rejected the writer's own output: %v", report.Errors)
+	}
+	if report.Pages != 3 || len(report.Warnings) != 0 {
+		t.Fatalf("report = %+v, want 3 pages and no warnings", report)
+	}
+
+	// Entry order and storage: mimetype first and stored, the rest present.
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("the output is not a ZIP archive: %v", err)
+	}
+	var names []string
+	for _, file := range reader.File {
+		names = append(names, file.Name)
+		if file.Name == MimeTypeEntry && (file.Method != zip.Store || len(file.Extra) != 0) {
+			t.Fatalf("the mimetype entry is method %d with a %d-byte extra field", file.Method, len(file.Extra))
+		}
+		if file.Name != MimeTypeEntry && !strings.HasPrefix(file.Name, "OEBPS/images/") && file.Method != zip.Deflate {
+			t.Fatalf("text entry %s is method %d; text deflates", file.Name, file.Method)
+		}
+	}
+	want := []string{
+		"mimetype", "META-INF/container.xml", "OEBPS/package.opf", "OEBPS/nav.xhtml", "OEBPS/page.css",
+		"OEBPS/page-0001.xhtml", "OEBPS/images/page-0001.jpg",
+		"OEBPS/page-0002.xhtml", "OEBPS/images/page-0002.jpg",
+		"OEBPS/page-0003.xhtml", "OEBPS/images/page-0003.png",
+	}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("entries = %v", names)
+	}
+
+	// The first local header, read raw: stored, sized up front, no extra
+	// field, no data descriptor — the three rules a sniffing reader checks.
+	header, err := parseLocalHeader(data)
+	if err != nil {
+		t.Fatalf("parseLocalHeader: %v", err)
+	}
+	if header.name != "mimetype" || header.method != zip.Store || header.extraLen != 0 || header.flags&0x8 != 0 {
+		t.Fatalf("mimetype local header = %+v", header)
+	}
+	if header.size != 20 || header.uncompressed != 20 || header.crc != crc32.ChecksumIEEE([]byte(MimeType)) {
+		t.Fatalf("mimetype local header declares %+v, want 20/20 bytes and the real checksum", header)
+	}
+
+	// The package document carries the fixed-layout and progression
+	// declarations, the identifiers, and the cover exactly once.
+	pkg := readEntry(t, reader, PackageEntry)
+	for _, want := range []string{
+		`version="3.0"`, `unique-identifier="pub-id"`, `xml:lang="en"`,
+		`<dc:identifier id="pub-id">urn:uuid:6f1c9a2e-3b7d-4e5f-8a9b-0c1d2e3f4a5b</dc:identifier>`,
+		`<dc:identifier>urn:isbn:9780306406157</dc:identifier>`,
+		`<meta property="dcterms:modified">2026-12-03T09:30:00Z</meta>`,
+		`<meta property="rendition:layout">pre-paginated</meta>`,
+		`<spine page-progression-direction="rtl">`,
+		`<meta refines="#author" property="role" scheme="marc:relators">aut</meta>`,
+		`<meta refines="#illustrator" property="role" scheme="marc:relators">ill</meta>`,
+		`<meta property="belongs-to-collection" id="series">Fruit on the Run</meta>`,
+		`<meta refines="#series" property="group-position">2</meta>`,
+		`<meta refines="#subtitle" property="title-type">subtitle</meta>`,
+		`prefix="belongs-to-collection: http://idpf.org/epub/vocab/package/#"`,
+		`<dc:date>2026-12-03</dc:date>`,
+		`<meta property="schema:accessMode">visual</meta>`,
+	} {
+		if !strings.Contains(pkg, want) {
+			t.Fatalf("the package document misses %q\n%s", want, pkg)
+		}
+	}
+	if strings.Count(pkg, `properties="cover-image"`) != 1 || !strings.Contains(pkg, `id="img-page-0001" href="images/page-0001.jpg" media-type="image/jpeg" properties="cover-image"`) {
+		t.Fatalf("the cover image is not declared exactly once on page 1:\n%s", pkg)
+	}
+	// rendition and schema are reserved prefixes: declared nowhere.
+	if strings.Contains(pkg, `prefix="rendition:`) || strings.Contains(pkg, "xmlns:rendition") {
+		t.Fatalf("a reserved prefix was redeclared:\n%s", pkg)
+	}
+	// alternativeText is claimed only when EVERY page is described; the
+	// last page here is not.
+	if strings.Contains(pkg, "accessibilityFeature") {
+		t.Fatalf("the package claims alternativeText although page 3 has no description:\n%s", pkg)
+	}
+	described := testBook("rtl")
+	described.Pages[2].Alt = "A peel on the pavement, and nothing else."
+	describedData, err := Bytes(described)
+	if err != nil {
+		t.Fatalf("Bytes: %v", err)
+	}
+	describedReader, _ := zip.NewReader(bytes.NewReader(describedData), int64(len(describedData)))
+	if !strings.Contains(readEntry(t, describedReader, PackageEntry), `<meta property="schema:accessibilityFeature">alternativeText</meta>`) {
+		t.Fatal("a book with every page described does not claim alternativeText")
+	}
+
+	// The navigation document lists every page, numbers the story pages,
+	// and marks the cover.
+	nav := readEntry(t, reader, NavEntry)
+	for _, want := range []string{
+		`<nav epub:type="toc" id="toc">`, `<li><a href="page-0001.xhtml">Cover</a></li>`,
+		`<li><a href="page-0003.xhtml">Page 2</a></li>`,
+		`<nav epub:type="page-list" id="page-list" hidden="hidden">`, `<li><a href="page-0002.xhtml">1</a></li>`,
+		`<nav epub:type="landmarks" id="landmarks" hidden="hidden">`, `<a epub:type="cover" href="page-0001.xhtml">Cover</a>`,
+	} {
+		if !strings.Contains(nav, want) {
+			t.Fatalf("the navigation document misses %q\n%s", want, nav)
+		}
+	}
+	if strings.Contains(nav, `<li><a href="page-0001.xhtml">1</a></li>`) {
+		t.Fatalf("the cover must not carry a page number:\n%s", nav)
+	}
+
+	// Each page declares its own viewport and points at its own image; an
+	// undescribed page announces its label instead of nothing.
+	page := readEntry(t, reader, "OEBPS/page-0003.xhtml")
+	for _, want := range []string{`<meta name="viewport" content="width=800,height=1200"/>`, `<img src="images/page-0003.png" alt="Page 2"/>`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("page 3 misses %q\n%s", want, page)
+		}
+	}
+	if page := readEntry(t, reader, "OEBPS/page-0001.xhtml"); !strings.Contains(page, `alt="A banana in a trench coat slipping past a checkout."`) {
+		t.Fatalf("page 1's description did not ride the image:\n%s", page)
+	}
+}
+
+func TestWriteEscapesAndDefaults(t *testing.T) {
+	book := testBook("")
+	book.Metadata.Title = `Fish & Chips <the "Best"> 'n' Chips`
+	book.Metadata.Series = ""
+	book.Metadata.SeriesNumber = "not a number"
+	book.Metadata.ISBN = ""
+	book.Metadata.Description = "line one\x02line two" // a stray control character
+	data, err := Bytes(book)
+	if err != nil {
+		t.Fatalf("Bytes returned error: %v", err)
+	}
+	if report := Check(data); !report.Valid() {
+		t.Fatalf("Check rejected the output: %v", report.Errors)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("zip: %v", err)
+	}
+	pkg := readEntry(t, reader, PackageEntry)
+	// In element content only &, <, and > need escaping; quotes ride as typed.
+	if strings.Contains(pkg, "Fish & Chips") || !strings.Contains(pkg, `Fish &amp; Chips &lt;the "Best"&gt; 'n' Chips`) {
+		t.Fatalf("the title was not escaped:\n%s", pkg)
+	}
+	if strings.Contains(pkg, "prefix=") || strings.Contains(pkg, "belongs-to-collection") || strings.Contains(pkg, "urn:isbn") {
+		t.Fatalf("empty optional metadata must be omitted:\n%s", pkg)
+	}
+	// The escaped title round-trips through a real parser, and the control
+	// character became a replacement character instead of breaking the parse.
+	root, err := parseXML([]byte(pkg))
+	if err != nil {
+		t.Fatalf("the package document is not well-formed after escaping: %v", err)
+	}
+	var title string
+	var description string
+	for _, node := range root.descendants() {
+		switch node.local {
+		case "title":
+			if title == "" {
+				title = node.text
+			}
+		case "description":
+			description = node.text
+		}
+	}
+	if title != `Fish & Chips <the "Best"> 'n' Chips` {
+		t.Fatalf("title round-tripped as %q", title)
+	}
+	if strings.ContainsRune(description, '\x02') || !strings.Contains(description, "line one\uFFFDline two") {
+		t.Fatalf("description = %q", description)
+	}
+	// An empty reading direction reads left-to-right.
+	if !strings.Contains(pkg, `page-progression-direction="ltr"`) {
+		t.Fatalf("the default direction is not ltr:\n%s", pkg)
+	}
+}
+
+func TestWriteIsDeterministic(t *testing.T) {
+	first, err := Bytes(testBook("ltr"))
+	if err != nil {
+		t.Fatalf("Bytes: %v", err)
+	}
+	second, err := Bytes(testBook("ltr"))
+	if err != nil {
+		t.Fatalf("Bytes: %v", err)
+	}
+	if !bytes.Equal(first, second) {
+		t.Fatal("two builds of the same book differ")
+	}
+	// The same book reading the other way is a different file.
+	if mirrored, _ := Bytes(testBook("rtl")); bytes.Equal(first, mirrored) {
+		t.Fatal("the reading direction did not change the package")
+	}
+}
+
+func TestWriteRefusesWhatItCannotBuild(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*Book)
+		want   string
+	}{
+		{"no identifier", func(b *Book) { b.Metadata.Identifier = "" }, "identifier"},
+		{"bare identifier", func(b *Book) { b.Metadata.Identifier = "abc123" }, "URN"},
+		{"no title", func(b *Book) { b.Metadata.Title = " " }, "title"},
+		{"no language", func(b *Book) { b.Metadata.Language = "" }, "language"},
+		{"no modified", func(b *Book) { b.Metadata.Modified = time.Time{} }, "modification time"},
+		{"no pages", func(b *Book) { b.Pages = nil }, "at least one page"},
+		{"webp page", func(b *Book) { b.Pages[0].Image.MediaType = "image/webp" }, "JPEG or PNG"},
+		{"unmeasured page", func(b *Book) { b.Pages[1].Image.Width = 0 }, "unmeasured"},
+		{"bad direction", func(b *Book) { b.Metadata.ReadingDirection = "vertical" }, "ltr or rtl"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			book := testBook("ltr")
+			tc.mutate(&book)
+			_, err := Bytes(book)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Bytes error = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckRejectsBrokenContainers(t *testing.T) {
+	valid, err := Bytes(testBook("ltr"))
+	if err != nil {
+		t.Fatalf("Bytes: %v", err)
+	}
+
+	// A container whose mimetype entry is not the clean first entry: written
+	// the streaming way, it deflates the mimetype and defers sizes.
+	var streamed bytes.Buffer
+	zw := zip.NewWriter(&streamed)
+	w, _ := zw.Create(MimeTypeEntry)
+	w.Write([]byte(MimeType))
+	zw.Close()
+	if report := Check(streamed.Bytes()); len(report.Errors) == 0 {
+		t.Fatal("Check accepted a compressed mimetype entry with a data descriptor")
+	}
+
+	// mimetype not first: rebuild with the entries in the wrong order.
+	swapped := rebuild(t, valid, passthrough, func(entries []rawEntry) []rawEntry {
+		entries[0], entries[1] = entries[1], entries[0]
+		return entries
+	})
+	if report := Check(swapped); !reports(report, "first entry") {
+		t.Fatalf("Check accepted a container whose first entry is not mimetype: %v", report.Errors)
+	}
+
+	// Package-level violations, rebuilt with one edit each.
+	cases := []struct {
+		name string
+		edit func(string) string
+		want string
+	}{
+		{"reflowable", func(s string) string { return strings.Replace(s, ">pre-paginated<", ">reflowable<", 1) }, "pre-paginated"},
+		{"layout twice", func(s string) string {
+			return strings.Replace(s, `<meta property="rendition:layout">pre-paginated</meta>`, `<meta property="rendition:layout">pre-paginated</meta><meta property="rendition:layout">pre-paginated</meta>`, 1)
+		}, "exactly one"},
+		{"no modified", func(s string) string {
+			return strings.Replace(s, `<meta property="dcterms:modified">2026-12-03T09:30:00Z</meta>`, "", 1)
+		}, "exactly one"},
+		{"bad modified", func(s string) string { return strings.Replace(s, "2026-12-03T09:30:00Z", "2026-12-03", 1) }, "timestamp"},
+		{"two covers", func(s string) string {
+			return strings.Replace(s, `id="img-page-0002" href="images/page-0002.jpg"`, `id="img-page-0002" href="images/page-0002.jpg" properties="cover-image"`, 1)
+		}, "at most one"},
+		{"dangling idref", func(s string) string {
+			return strings.Replace(s, `<itemref idref="page-0003"/>`, `<itemref idref="page-9999"/>`, 1)
+		}, "names no manifest item"},
+		{"no nav", func(s string) string { return strings.Replace(s, ` properties="nav"`, "", 1) }, "nav property"},
+		{"undeclared resource", func(s string) string {
+			return strings.Replace(s, `<item id="css" href="page.css" media-type="text/css"/>`, "", 1)
+		}, "not in the manifest"},
+		{"bad direction", func(s string) string {
+			return strings.Replace(s, `page-progression-direction="ltr"`, `page-progression-direction="up"`, 1)
+		}, "ltr, rtl, or default"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mutated := rebuild(t, valid, func(name string, data []byte) (string, []byte, bool) {
+				if name == PackageEntry {
+					return name, []byte(tc.edit(string(data))), false
+				}
+				return name, data, false
+			}, nil)
+			if report := Check(mutated); !reports(report, tc.want) {
+				t.Fatalf("Check errors = %v, want one containing %q", report.Errors, tc.want)
+			}
+		})
+	}
+
+	// A page whose viewport is missing, and an image that is not declared.
+	noViewport := rebuild(t, valid, func(name string, data []byte) (string, []byte, bool) {
+		if name == "OEBPS/page-0002.xhtml" {
+			return name, []byte(strings.Replace(string(data), `<meta name="viewport" content="width=800,height=1200"/>`, "", 1)), false
+		}
+		return name, data, false
+	}, nil)
+	if report := Check(noViewport); !reports(report, "viewport") {
+		t.Fatalf("Check accepted a page with no viewport: %v", report.Errors)
+	}
+	dangling := rebuild(t, valid, func(name string, data []byte) (string, []byte, bool) {
+		if name == "OEBPS/page-0002.xhtml" {
+			return name, []byte(strings.Replace(string(data), "images/page-0002.jpg", "images/elsewhere.jpg", 1)), false
+		}
+		return name, data, false
+	}, nil)
+	if report := Check(dangling); !reports(report, "not a manifest resource") {
+		t.Fatalf("Check accepted a page pointing at an undeclared image: %v", report.Errors)
+	}
+	// Not a ZIP at all.
+	if report := Check([]byte("PK\x03\x04 nope")); report.Valid() || len(report.Errors) == 0 {
+		t.Fatalf("Check accepted garbage: %+v", report)
+	}
+}
+
+// rawEntry is a container entry for the test zip builder.
+type rawEntry struct {
+	name string
+	data []byte
+}
+
+// rebuild rewrites a valid container entry by entry — every entry comes back
+// from mutate, which may edit or drop it — and then lets reorder permute the
+// entries, the way a broken container's order would differ.
+func rebuild(t *testing.T, data []byte, mutate func(name string, data []byte) (string, []byte, bool), reorder func([]rawEntry) []rawEntry) []byte {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("zip: %v", err)
+	}
+	entries := []rawEntry{}
+	for _, file := range reader.File {
+		name, content, drop := mutate(file.Name, []byte(readEntry(t, reader, file.Name)))
+		if !drop {
+			entries = append(entries, rawEntry{name, content})
+		}
+	}
+	if reorder != nil {
+		entries = reorder(entries)
+	}
+	files := []zipraw.Entry{}
+	for _, entry := range entries {
+		deflate := strings.HasSuffix(entry.name, ".xhtml") || strings.HasSuffix(entry.name, ".opf") || strings.HasSuffix(entry.name, ".css") || strings.HasSuffix(entry.name, ".xml")
+		files = append(files, zipraw.Entry{Name: entry.name, Data: entry.data, Deflate: deflate})
+	}
+	b, err := zipraw.Bytes(files, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	return b
+}
+
+func passthrough(name string, data []byte) (string, []byte, bool) {
+	return name, data, false
+}
+
+func readEntry(t *testing.T, reader *zip.Reader, name string) string {
+	t.Helper()
+	for _, file := range reader.File {
+		if file.Name != name {
+			continue
+		}
+		rc, err := file.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", name, err)
+		}
+		defer rc.Close()
+		var buf bytes.Buffer
+		if _, err := buf.ReadFrom(rc); err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return buf.String()
+	}
+	t.Fatalf("%s is not in the archive", name)
+	return ""
+}
+
+func reports(report Report, want string) bool {
+	for _, problem := range report.Errors {
+		if strings.Contains(problem, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestViewportSizeAndNames(t *testing.T) {
+	cases := []struct {
+		content string
+		width   int
+		height  int
+		ok      bool
+	}{
+		{"width=800, height=1200", 800, 1200, true},
+		{"height=1200,width=800", 800, 1200, true},
+		{"width=device-width, height=1200", 0, 0, false},
+		{"width=800", 0, 0, false},
+		{"width=800, width=900, height=1200", 0, 0, false},
+		{"width=0, height=1200", 0, 0, false},
+	}
+	for _, tc := range cases {
+		width, height, ok := viewportSize(tc.content)
+		if ok != tc.ok || (ok && (width != tc.width || height != tc.height)) {
+			t.Fatalf("viewportSize(%q) = %d, %d, %v", tc.content, width, height, ok)
+		}
+	}
+	for name, want := range map[string]string{
+		"OEBPS/page.xhtml":    "",
+		"/etc/passwd":         "absolute",
+		"OEBPS/../secret":     "climbs out",
+		"OEBPS/a\"b":          "must not use",
+		"OEBPS/\\page":        "backslash",
+		"OEBPS/page.":         "period",
+		"OEBPS/my page.xhtml": "",
+	} {
+		if got := entryNameProblem(name); (got == "") != (want == "") || (want != "" && !strings.Contains(got, want)) {
+			t.Fatalf("entryNameProblem(%q) = %q, want it to contain %q", name, got, want)
+		}
+	}
+}
+
+// TestWriteGoldenForEPUBCheck writes the sample books CI hands to EPUBCheck.
+// It needs a directory to write into, so it only runs when
+// ATELIER_EPUB_GOLDEN_DIR is set; otherwise there is nothing to assert
+// beyond the tests above.
+func TestWriteGoldenForEPUBCheck(t *testing.T) {
+	dir := os.Getenv("ATELIER_EPUB_GOLDEN_DIR")
+	if dir == "" {
+		t.Skip("ATELIER_EPUB_GOLDEN_DIR is not set; set it to write the sample books for EPUBCheck")
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	for _, direction := range []string{"ltr", "rtl"} {
+		data, err := Bytes(testBook(direction))
+		if err != nil {
+			t.Fatalf("Bytes(%s): %v", direction, err)
+		}
+		if report := Check(data); !report.Valid() {
+			t.Fatalf("Check rejected the golden %s book: %v", direction, report.Errors)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "golden-comic-"+direction+".epub"), data, 0644); err != nil {
+			t.Fatalf("write golden book: %v", err)
+		}
+	}
+}
+
+// The tree reader the checker uses resolves a default namespace and keeps
+// prefixed attributes addressable — the two shapes the EPUB documents have.
+func TestParseXMLNamespaces(t *testing.T) {
+	root, err := parseXML([]byte(`<?xml version="1.0"?><!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en"><body><nav epub:type="toc" hidden="hidden"><ol><li><a href="p.xhtml">P</a></li></ol></nav></body></html>`))
+	if err != nil {
+		t.Fatalf("parseXML: %v", err)
+	}
+	nav := root.child("body").child("nav")
+	if nav == nil || nav.attrs["epub:type"] != "toc" || nav.attrs["hidden"] != "hidden" || root.attrs["xml:lang"] != "en" {
+		t.Fatalf("nav = %+v, root attrs = %v", nav, root.attrs)
+	}
+	if anchor := nav.child("ol").child("li").child("a"); anchor == nil || anchor.text != "P" {
+		t.Fatalf("the tree lost the anchor: %+v", nav)
+	}
+	if _, err := parseXML([]byte("<a><b></a>")); err == nil {
+		t.Fatal("parseXML accepted a mismatched end tag")
+	}
+}

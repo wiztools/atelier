@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,5 +255,129 @@ func TestComicSeedIDs(t *testing.T) {
 	}
 	if len(ids) != 0 {
 		t.Fatalf("ids = %v, want empty on an image-less conversation", ids)
+	}
+}
+
+func TestImportComicImages(t *testing.T) {
+	config := editTestHome(t)
+	comicConversationFixture(t, config.Storage)
+	source := t.TempDir()
+	pngPath := filepath.Join(source, "page one.png")
+	if err := os.WriteFile(pngPath, comicPNG(t), 0644); err != nil {
+		t.Fatalf("write png: %v", err)
+	}
+	textPath := filepath.Join(source, "notes.txt")
+	if err := os.WriteFile(textPath, []byte("not an image"), 0644); err != nil {
+		t.Fatalf("write txt: %v", err)
+	}
+	brokenPath := filepath.Join(source, "broken.png")
+	if err := os.WriteFile(brokenPath, []byte("png? no"), 0644); err != nil {
+		t.Fatalf("write broken: %v", err)
+	}
+
+	// With a library in scope the files become uploaded library assets; a
+	// non-image and an unmeasurable one are skipped with the reason named.
+	library, err := createLibrary(config.Storage, "Comics")
+	if err != nil {
+		t.Fatalf("createLibrary: %v", err)
+	}
+	first, err := importComicImages(config, "conv_comic", library.ID, []string{pngPath, textPath, brokenPath})
+	if err != nil {
+		t.Fatalf("importComicImages returned error: %v", err)
+	}
+	if len(first.Refs) != 1 || len(first.Warnings) != 2 || first.WroteToConversation {
+		t.Fatalf("first import = %+v", first)
+	}
+	ref := first.Refs[0]
+	if !strings.HasPrefix(ref.ArtifactID, "ast_") || ref.Width != 4 || ref.Height != 3 || ref.Kind != "image" {
+		t.Fatalf("imported ref = %+v, want a measured 4×3 library upload", ref)
+	}
+	if _, err := os.Stat(ref.Path); err != nil {
+		t.Fatalf("the copied file is missing: %v", err)
+	}
+	for _, want := range []string{"notes.txt", "broken.png"} {
+		if !strings.Contains(strings.Join(first.Warnings, "\n"), want) {
+			t.Fatalf("warnings %v miss %q", first.Warnings, want)
+		}
+	}
+	// The source file is copied, never moved.
+	if _, err := os.Stat(pngPath); err != nil {
+		t.Fatalf("the source file was disturbed: %v", err)
+	}
+
+	// Importing the same file again reuses the asset — one file, one copy.
+	second, err := importComicImages(config, "conv_comic", library.ID, []string{pngPath})
+	if err != nil {
+		t.Fatalf("second import returned error: %v", err)
+	}
+	if len(second.Refs) != 1 || second.Refs[0].ArtifactID != ref.ArtifactID {
+		t.Fatalf("second import = %+v, want the same asset %s", second, ref.ArtifactID)
+	}
+	records, err := listLibraryAssetRecords(config.Storage, library.ID)
+	if err != nil || len(records) != 1 || len(records[0].Digest) != 64 {
+		t.Fatalf("library records = %+v, %v; want one with a digest", records, err)
+	}
+	// An older upload without a digest still de-duplicates: the bytes decide.
+	records[0].Digest = ""
+	if err := writeJSONFile(filepath.Join(libraryAssetsDir(config.Storage, library.ID), records[0].ID+".json"), records[0]); err != nil {
+		t.Fatalf("rewrite record: %v", err)
+	}
+	third, err := importComicImages(config, "conv_comic", library.ID, []string{pngPath})
+	if err != nil || len(third.Refs) != 1 || third.Refs[0].ArtifactID != ref.ArtifactID {
+		t.Fatalf("digest-less de-duplicate = %+v, %v", third, err)
+	}
+
+	// A hosted comic resolves the upload through its library scope even
+	// though the conversation is not a member of that library.
+	resolved, err := resolveComicMedia(config, "conv_comic", library.ID, ref.ArtifactID)
+	if err != nil || resolved.ArtifactID != ref.ArtifactID {
+		t.Fatalf("resolveComicMedia(upload) = %+v, %v", resolved, err)
+	}
+
+	// Without a library the files land on the conversation as image artifacts.
+	fourth, err := importComicImages(config, "conv_comic", "", []string{pngPath})
+	if err != nil {
+		t.Fatalf("conversation import returned error: %v", err)
+	}
+	if len(fourth.Refs) != 1 || !strings.HasPrefix(fourth.Refs[0].ArtifactID, "img_") || fourth.Refs[0].ConversationID != "conv_comic" {
+		t.Fatalf("conversation import = %+v, want a conversation image artifact", fourth)
+	}
+	if !strings.Contains(fourth.Refs[0].Path, filepath.Join("conv_comic", "artifacts")) {
+		t.Fatalf("artifact path = %q", fourth.Refs[0].Path)
+	}
+	if _, err := resolveComicMedia(config, "conv_comic", "", fourth.Refs[0].ArtifactID); err != nil {
+		t.Fatalf("the imported artifact does not resolve through its conversation: %v", err)
+	}
+
+	// Nowhere to file them is refused up front.
+	if _, err := importComicImages(config, "", "", []string{pngPath}); err == nil || !strings.Contains(err.Error(), "nowhere") && !strings.Contains(err.Error(), "needs the comic's library") {
+		t.Fatalf("import without a store = %v", err)
+	}
+}
+
+func TestSeedComicPagesLayout(t *testing.T) {
+	config := editTestHome(t)
+	comicConversationFixture(t, config.Storage)
+	app := NewApp()
+
+	seed, err := app.SeedComic(SeedComicRequest{ConversationID: "conv_comic", Name: "Imported", ArtifactIDs: []string{"img_a", "img_broken"}, Layout: "pages"})
+	if err != nil {
+		t.Fatalf("SeedComic(pages) returned error: %v", err)
+	}
+	if len(seed.Doc.Pages) != 1 || len(seed.Doc.Unplaced) != 0 {
+		t.Fatalf("pages seed = %+v, want one page and an empty tray", seed.Doc)
+	}
+	page := seed.Doc.Pages[0]
+	if page.Role != comicRoleFrontCover || len(page.Panels) != 1 || page.Panels[0].Image == nil || page.Panels[0].Image.Ref.ArtifactID != "img_a" {
+		t.Fatalf("page seed = %+v, want a front-cover page holding img_a full-bleed", page)
+	}
+	if ratio, _ := comicPageAspect(page); math.Abs(ratio-4.0/3.0) > 1e-9 {
+		t.Fatalf("page ratio = %g, want the image's own 4÷3", ratio)
+	}
+	if len(seed.Warnings) != 1 || !strings.Contains(seed.Warnings[0], "img_broken") {
+		t.Fatalf("warnings = %v, want the skipped id named", seed.Warnings)
+	}
+	if _, err := app.SeedComic(SeedComicRequest{ConversationID: "conv_comic", Layout: "spiral"}); err == nil || !strings.Contains(err.Error(), "seed layout") {
+		t.Fatalf("SeedComic(unknown layout) = %v", err)
 	}
 }

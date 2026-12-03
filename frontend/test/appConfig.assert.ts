@@ -88,6 +88,7 @@ const full = asConfig({
       ffprobe: {binary: '/opt/ffprobe'},
       sips: {binary: '/usr/local/bin/sips'},
       magick: {binary: '/opt/magick'},
+      epubcheck: {binary: '/opt/epubcheck'},
     },
   },
   models: {

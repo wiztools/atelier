@@ -1,18 +1,27 @@
 import {
   ComicMediaRef,
   ComicPoint,
+  addImagePages,
   addPage,
   addPanel,
   addUnplacedImage,
   comicClampRange,
+  comicDateValid,
   comicDocSummary,
+  comicExportProblems,
   comicGridPanels,
+  comicISBNValid,
   comicImagePlacement,
+  comicMaxPages,
+  comicPageArtPixels,
   comicPageAspect,
   comicPointInPolygon,
   comicPageSize,
   comicProblems,
   comicRectPoints,
+  comicRoleBackCover,
+  comicRoleFrontCover,
+  comicSchemaVersion,
   comicSelfIntersects,
   comicSFXPoints,
   comicBalloonTailBase,
@@ -36,13 +45,17 @@ import {
   removePage,
   removePanel,
   removeUnplacedImage,
+  reorderPage,
   sameComicDoc,
   seedComicDoc,
+  setPageAlt,
   setPageAspect,
+  setPageRole,
   setPanelFit,
   setPanelFocus,
   setPanelImage,
   setPanelPoints,
+  updatePublication,
   setPanelZoom,
   setComicStyle,
   toWireDoc,
@@ -275,3 +288,64 @@ assert(textProblems.some((p) => p.includes('box is too small')), 'a tiny text bo
 const roundTripped = normalizeComicDoc(toWireDoc(lettered));
 assert(sameComicDoc(roundTripped, lettered), 'texts round-trip through the wire');
 assert(JSON.stringify(toWireDoc(lettered)).includes('"kind":"balloon"'), 'wire carries the lettering kind');
+
+// Schema v2: publication metadata, cover roles, reordering, alt text, image pages, export pre-flight.
+assert(comicMaxPages === 200 && comicSchemaVersion === 2, 'schema v2 constants match Go');
+assert(comicISBNValid('978-0-306-40615-7') && comicISBNValid('0-306-40615-2'), 'valid ISBN-13 and ISBN-10 pass');
+assert(!comicISBNValid('978-0-306-40615-0') && !comicISBNValid('12345'), 'invalid ISBNs fail');
+assert(comicDateValid('2026') && comicDateValid('2026-12') && comicDateValid('2026-12-03'), 'ISO dates pass');
+assert(!comicDateValid('2026-13') && !comicDateValid('12/03/2026'), 'bad dates fail');
+
+let pubBook = seedComicDoc('Starlight Runner', []);
+pubBook = updatePublication(pubBook, {
+  author: 'Ada Lovelace',
+  description: 'Courier in space.',
+  isbn: '978-0-306-40615-7',
+  readingDirection: 'rtl',
+  publicationDate: '2026-12-03',
+});
+pubBook = addImagePages(pubBook, [
+  {artifactId: 'img_1', path: '/tmp/1.png', kind: 'image', width: 1200, height: 1800},
+  {artifactId: 'img_2', path: '/tmp/2.png', kind: 'image', width: 1200, height: 1800},
+  {artifactId: 'img_3', path: '/tmp/3.png', kind: 'image', width: 1200, height: 1800},
+], 'comic', 'cover');
+assert(pubBook.pages.length === 4, 'addImagePages appended three image pages');
+assert(comicPageArtPixels(pubBook.pages[1]) >= 1200, 'comicPageArtPixels reads panel image size');
+
+// Setting front cover moves that page to index 0; back cover moves to last.
+const p2Id = pubBook.pages[2].id;
+const p1Id = pubBook.pages[1].id;
+pubBook = setPageRole(pubBook, p2Id, comicRoleFrontCover);
+assert(pubBook.pages[0].id === p2Id && pubBook.pages[0].role === comicRoleFrontCover, 'front cover moved to page 1');
+pubBook = setPageRole(pubBook, p1Id, comicRoleBackCover);
+assert(pubBook.pages[pubBook.pages.length - 1].id === p1Id && pubBook.pages[pubBook.pages.length - 1].role === comicRoleBackCover, 'back cover moved to last');
+
+// Covers stay pinned under reorderPage, while interior pages move freely.
+const pinned = reorderPage(pubBook, 0, 2);
+assert(pinned.pages[0].id === p2Id, 'front cover cannot be dragged out of slot 0');
+const pinnedBack = reorderPage(pubBook, pubBook.pages.length - 1, 1);
+assert(pinnedBack.pages[pinnedBack.pages.length - 1].id === p1Id, 'back cover cannot be dragged out of last slot');
+const interiorA = pubBook.pages[1].id;
+const interiorB = pubBook.pages[2].id;
+const reorderedPages = reorderPage(pubBook, 1, 2);
+assert(reorderedPages.pages[1].id === interiorB && reorderedPages.pages[2].id === interiorA, 'interior pages swap order');
+
+// Duplicating a back cover clears its role and inserts before the back cover.
+const dupBack = duplicatePage(pubBook, p1Id);
+assert(dupBack.pages[dupBack.pages.length - 1].id === p1Id, 'back cover stays last after duplicating it');
+assert(dupBack.pages[dupBack.pages.length - 2].role === '', 'duplicated back cover has no role');
+
+// Alt text + publication round-trip through wire.
+const withAlt = setPageAlt(pubBook, p2Id, 'Hero flying across Jupiter.');
+const wireRT = normalizeComicDoc(toWireDoc(withAlt));
+assert(sameComicDoc(wireRT, withAlt), 'v2 publication, roles, and alt round-trip');
+assert(wireRT.pages[0].alt === 'Hero flying across Jupiter.', 'alt text preserved');
+assert(wireRT.publication.readingDirection === 'rtl', 'reading direction preserved');
+
+// Export pre-flight catches missing author/title and warns on empty pages.
+const pre = comicExportProblems(withAlt);
+assert(pre.problems.length === 0, `expected no blocking export problems, got ${JSON.stringify(pre.problems)}`);
+assert(pre.warnings.some((w) => w.includes('is empty')), 'empty page produces warning');
+const noAuthor = updatePublication(withAlt, {author: ''});
+assert(comicExportProblems(noAuthor).problems.some((p) => p.includes('author is required')), 'missing author blocks export');
+

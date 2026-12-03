@@ -13,6 +13,9 @@ package main
 // conversation.
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -252,12 +255,21 @@ func probeComicMediaRef(config AppConfig, ref ComicMediaRef) (ComicMediaRef, err
 // resolveComicMedia resolves an artifact id against the draft's scope — a
 // conversation (widened to its library) or, when the conversation is empty, a
 // bare library (the detached draft). The shared resolve-and-measure the
-// picker's add and the seed path both run.
+// picker's add and the seed path both run. A conversation-scoped lookup that
+// misses everywhere else has one more tier: the library the editor was
+// opened with. That is where an imported file landed (ImportComicImages
+// files uploads into the comic's library), and it also covers a hosted
+// comic outside any project, whose conversation has no library of its own.
 func resolveComicMedia(config AppConfig, conversationID, libraryID, artifactID string) (ComicMediaRef, error) {
 	var ref ComicMediaRef
 	var err error
 	if strings.TrimSpace(conversationID) != "" {
 		ref, err = comicMediaRefFor(config.Storage, conversationID, artifactID)
+		if err != nil && strings.TrimSpace(libraryID) != "" {
+			if widened, libraryErr := comicLibraryMediaRefFor(config.Storage, libraryID, artifactID); libraryErr == nil {
+				ref, err = widened, nil
+			}
+		}
 	} else {
 		ref, err = comicLibraryMediaRefFor(config.Storage, libraryID, artifactID)
 	}
@@ -265,6 +277,204 @@ func resolveComicMedia(config AppConfig, conversationID, libraryID, artifactID s
 		return ComicMediaRef{}, err
 	}
 	return probeComicMediaRef(config, ref)
+}
+
+// ImportedComicImages is what an import hands the editor: measured refs in
+// pick order, plus the files that were skipped and why — an import that
+// brings nothing back still opens, with its reasons.
+type ImportedComicImages struct {
+	Refs     []ComicMediaRef `json:"refs"`
+	Warnings []string        `json:"warnings"`
+	// WroteToConversation is true when the files landed on the conversation
+	// (no library was in scope), so the parent knows to refresh its lists.
+	WroteToConversation bool `json:"wroteToConversation,omitempty"`
+}
+
+// comicImportExtensions names the still-image files the importer takes —
+// the containers mediasniff can measure and the editors can draw.
+var comicImportExtensions = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true}
+
+// importComicImagesFiles files picked image files into Atelier's storage —
+// never referenced where they sit, since a book that points at a desktop
+// folder breaks the moment the folder moves — and measures each into a ref.
+// The comic's library is the store when the editor has one: each file
+// becomes an uploaded library asset, de-duplicated against earlier uploads
+// by content hash so importing the same file twice files one asset. Without
+// a library the files land on the conversation as image artifacts (an
+// assistant turn records the import, the AdoptComicPagePNG shape), which
+// needs a conversation — a library-less draft that was never saved has
+// nowhere to put them. The source files themselves are only read.
+func importComicImages(config AppConfig, conversationID, libraryID string, paths []string) (ImportedComicImages, error) {
+	result := ImportedComicImages{Refs: []ComicMediaRef{}, Warnings: []string{}}
+	conversationID = strings.TrimSpace(conversationID)
+	libraryID = strings.TrimSpace(libraryID)
+	if libraryID == "" && conversationID == "" {
+		return ImportedComicImages{}, errors.New("importing images needs the comic's library, or a comic that has been saved to a conversation")
+	}
+	for _, path := range paths {
+		ext := strings.ToLower(filepath.Ext(path))
+		if !comicImportExtensions[ext] {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("Skipped %s: not a PNG, JPEG, WebP, or GIF image", filepath.Base(path)))
+			continue
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("Skipped %s: %v", filepath.Base(path), err))
+			continue
+		}
+		width, height, ok := mediasniff.ImagePixelDimensions(data)
+		if !ok || width <= 0 || height <= 0 {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("Skipped %s: its pixel size could not be read", filepath.Base(path)))
+			continue
+		}
+		name := filepath.Base(path)
+		var ref ComicMediaRef
+		if libraryID != "" {
+			ref, err = importComicImageToLibrary(config, libraryID, conversationID, name, data, ext)
+		} else {
+			ref, err = importComicImageToConversation(config, conversationID, name, data, ext)
+		}
+		if err != nil {
+			return ImportedComicImages{}, fmt.Errorf("importing %s failed: %w", name, err)
+		}
+		ref.Width, ref.Height = int(width), int(height)
+		ref, err = finishComicMediaRef(ref)
+		if err != nil {
+			return ImportedComicImages{}, err
+		}
+		result.Refs = append(result.Refs, ref)
+	}
+	return result, nil
+}
+
+// comicImageDataURL packs image bytes as the data URL the upload and
+// artifact writers take.
+func comicImageDataURL(data []byte, ext string) string {
+	return "data:" + mediaTypeForExtension(ext) + ";base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+// importComicImageToLibrary files one image into the library as an uploaded
+// asset, reusing an earlier upload of the same bytes when there is one.
+func importComicImageToLibrary(config AppConfig, libraryID, conversationID, name string, data []byte, ext string) (ComicMediaRef, error) {
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	if _, err := findLibrary(config.Storage, libraryID); err != nil {
+		return ComicMediaRef{}, err
+	}
+	records, err := listLibraryAssetRecords(config.Storage, libraryID)
+	if err != nil {
+		return ComicMediaRef{}, err
+	}
+	for _, record := range records {
+		if record.Kind != "image" || record.Size != int64(len(data)) {
+			continue
+		}
+		existing := record.Digest
+		if existing == "" {
+			if bytes, err := os.ReadFile(filepath.Join(libraryAssetsDir(config.Storage, record.LibraryID), record.FileName)); err == nil {
+				existingSum := sha256.Sum256(bytes)
+				existing = hex.EncodeToString(existingSum[:])
+			}
+		}
+		if existing != digest {
+			continue
+		}
+		return comicRefFromLibraryAsset(libraryAssetFromRecord(config.Storage, record, nil))
+	}
+	asset, err := uploadLibraryAsset(config, libraryID, conversationID, name, "image", comicImageDataURL(data, ext))
+	if err != nil {
+		return ComicMediaRef{}, err
+	}
+	return comicRefFromLibraryAsset(asset)
+}
+
+// importComicImageToConversation files one image onto the conversation as an
+// image artifact — the library-less store. One assistant turn per file keeps
+// the write simple; the turn's text says where the image came from.
+func importComicImageToConversation(config AppConfig, conversationID, name string, data []byte, ext string) (ComicMediaRef, error) {
+	store := newHistoryStore(config.Storage)
+	loaded, err := store.loadForAppend(conversationID, "chat", "a chat", config.Tools.Filesystem.Root)
+	if err != nil {
+		return ComicMediaRef{}, err
+	}
+	contents, err := writeChatImageArtifacts(loaded.ArtifactsDir, ImageGenerateRequest{}, []string{comicImageDataURL(data, ext)})
+	if err != nil {
+		return ComicMediaRef{}, err
+	}
+	if len(contents) == 0 {
+		return ComicMediaRef{}, fmt.Errorf("%s could not be copied into the conversation", name)
+	}
+	width, height, _ := mediasniff.ImagePixelDimensions(data)
+	contents[0].Width, contents[0].Height = int(width), int(height)
+	nowText := time.Now().Format(time.RFC3339)
+	turn := HistoryTurn{
+		SchemaVersion:  1,
+		ID:             fmt.Sprintf("turn_%06d", loaded.NextTurnNumber),
+		ConversationID: conversationID,
+		CreatedAt:      nowText,
+		Kind:           "chat",
+		Role:           "assistant",
+		Content:        append([]HistoryContent{{Type: "text", Text: fmt.Sprintf("Imported image %s for the comic", name)}}, contents...),
+		ProviderResponse: map[string]any{
+			"comicImport": map[string]any{"artifactId": contents[0].ArtifactID, "name": name},
+		},
+	}
+	loaded.Conversation.UpdatedAt = nowText
+	loaded.Conversation.Stats.TurnCount++
+	loaded.Conversation.Stats.ArtifactCount += len(contents)
+	if err := store.writeConversation(loaded.Path, loaded.Conversation); err != nil {
+		return ComicMediaRef{}, err
+	}
+	if err := store.writeTurn(loaded.TurnsDir, turn); err != nil {
+		return ComicMediaRef{}, err
+	}
+	path, err := contentArtifactPath(config.Storage, conversationID, contents[0])
+	if err != nil {
+		return ComicMediaRef{}, err
+	}
+	return ComicMediaRef{
+		ArtifactID:     contents[0].ArtifactID,
+		ConversationID: conversationID,
+		Path:           path,
+		MimeType:       contents[0].MimeType,
+		Kind:           "image",
+		Width:          int(width),
+		Height:         int(height),
+	}, nil
+}
+
+// ImportComicImages asks for image files and files them in for the comic,
+// returning one measured ref per file in pick order — the editor's "Import
+// images" action. The files are copied into Atelier's storage; the pickers'
+// originals are only read. A cancelled dialog returns no refs and no error.
+// Refused while the conversation streams when the files would land on it.
+func (a *App) ImportComicImages(req SeedComicRequest) (ImportedComicImages, error) {
+	config, err := loadReadyConfig()
+	if err != nil {
+		return ImportedComicImages{}, err
+	}
+	conversationID := strings.TrimSpace(req.ConversationID)
+	if strings.TrimSpace(req.LibraryID) == "" && a.conversationStreaming(conversationID) {
+		return ImportedComicImages{}, errors.New("the conversation is still streaming — wait for the turn to finish before importing images into it")
+	}
+	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Import images",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Images", Pattern: "*.png;*.jpg;*.jpeg;*.webp;*.gif"},
+			{DisplayName: "All Files", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return ImportedComicImages{}, err
+	}
+	result, err := importComicImages(config, conversationID, strings.TrimSpace(req.LibraryID), paths)
+	if err != nil {
+		return ImportedComicImages{}, err
+	}
+	// The editor tells its parent to refresh the sidebar and assets panel
+	// only when the import wrote onto the conversation.
+	result.WroteToConversation = len(result.Refs) > 0 && strings.TrimSpace(req.LibraryID) == ""
+	return result, nil
 }
 
 // ResolveComicMedia resolves and measures one image artifact into a ref the
@@ -289,12 +499,20 @@ func (a *App) ResolveComicMedia(conversationID, artifactID, libraryID string) (C
 // the editor-launch intent's payload and the "New comic" action's (with no
 // ids). ArtifactIDs are in reference order, which IS the seeded order. A
 // DETACHED draft passes no conversation and carries LibraryID as its picker
-// scope; it starts empty.
+// scope; it starts empty. Layout picks the seeding: "tray" (the default)
+// queues the images unplaced for the human to arrange; "pages" builds one
+// full-bleed page per image — the imported-comic shape, where the art is
+// already the page. PageAspect (a preset name, or "original" for each
+// image's own ratio) and Fit ("contain" the default, or "cover") shape those
+// pages.
 type SeedComicRequest struct {
 	ConversationID string   `json:"conversationId"`
 	LibraryID      string   `json:"libraryId,omitempty"`
 	Name           string   `json:"name,omitempty"`
 	ArtifactIDs    []string `json:"artifactIds"`
+	Layout         string   `json:"layout,omitempty"`
+	PageAspect     string   `json:"pageAspect,omitempty"`
+	Fit            string   `json:"fit,omitempty"`
 }
 
 // SeedComic builds an unsaved draft from referenced images, in order — the
@@ -348,6 +566,15 @@ func (a *App) SeedComic(req SeedComicRequest) (ComicSourceInfo, error) {
 		refs = append(refs, ref)
 	}
 	doc := seedComicDoc(req.Name, refs)
+	layout := strings.TrimSpace(req.Layout)
+	if layout == "pages" {
+		doc = seedComicPages(req.Name, refs, strings.TrimSpace(req.PageAspect), req.Fit)
+		if len(refs) > comicMaxPages {
+			warnings = append(warnings, fmt.Sprintf("A comic holds at most %d pages — the last %d images were left out", comicMaxPages, len(refs)-comicMaxPages))
+		}
+	} else if layout != "" && layout != "tray" {
+		return ComicSourceInfo{}, fmt.Errorf(`seed layout must be "tray" or "pages", got %q`, layout)
+	}
 	if err := validateComicDoc(&doc); err != nil {
 		return ComicSourceInfo{}, err
 	}

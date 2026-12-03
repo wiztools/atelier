@@ -18,6 +18,7 @@ package main
 // leaves room for a future element array without a schema bump.
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,13 +26,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
-	comicSchemaVersion = 1
+	// Schema 2 added the publication block, per-page cover roles and alt
+	// text. Every schema-2 field is optional, so a schema-1 document parses,
+	// validates, and re-saves unchanged (parseComicDoc lifts its version).
+	comicSchemaVersion = 2
 	// Soft limits the editor enforces client-side; validation refuses beyond
 	// them so a runaway paste can't build an unrenderable book.
-	comicMaxPages          = 64
+	comicMaxPages          = 200
 	comicMaxPanelsPerPage  = 24
 	comicMaxPanelVertices  = 16
 	comicMaxUnplacedImages = 50
@@ -70,6 +75,24 @@ const (
 
 	comicDefaultAspect = "comic"
 	comicDefaultName   = "Untitled comic"
+
+	// Page roles name the covers. A cover is an ordinary page — composed like
+	// any other — that an export treats specially: the front cover becomes the
+	// publication's cover image and first page, the back cover its last.
+	comicRoleFrontCover = "front-cover"
+	comicRoleBackCover  = "back-cover"
+
+	// Reading direction is the book's page progression: left-to-right or
+	// right-to-left (manga).
+	comicReadingLTR = "ltr"
+	comicReadingRTL = "rtl"
+
+	// comicDefaultLanguage is the publication language when none is set.
+	comicDefaultLanguage = "en"
+
+	// comicOriginalAspect seeds image-per-page imports with each image's own
+	// aspect ratio — no letterboxing, nothing cropped.
+	comicOriginalAspect = "original"
 )
 
 // comicAspectPresets names the page shapes the editor offers. "comic" is the
@@ -185,11 +208,16 @@ type ComicText struct {
 
 // ComicPage is one page of the book: its own aspect ratio and its panels in
 // paint order. Aspect names a comicAspectPresets entry, or "custom" to take
-// CustomAspect (width ÷ height) directly.
+// CustomAspect (width ÷ height) directly. Role is "" or a cover role
+// (comicRoleFrontCover / comicRoleBackCover); a front cover must be the first
+// page and a back cover the last. Alt is the page's accessibility description —
+// what the page shows, for readers who can't see it.
 type ComicPage struct {
 	ID           string       `json:"id"`
 	Aspect       string       `json:"aspect,omitempty"`
 	CustomAspect float64      `json:"customAspect,omitempty"`
+	Role         string       `json:"role,omitempty"`
+	Alt          string       `json:"alt,omitempty"`
 	Panels       []ComicPanel `json:"panels"`
 	Texts        []ComicText  `json:"texts"`
 }
@@ -202,18 +230,49 @@ type ComicStyle struct {
 	Border float64 `json:"border,omitempty"`
 }
 
+// ComicPublication is the book's publishing metadata — what an export writes
+// into the EPUB package document, the PDF info dictionary, and the publishing
+// notes. The book's title is ComicDoc.Name. Saving never refuses on these
+// fields (a half-typed ISBN must not block a layout save): validateComicDoc
+// trims them and normalizes the two that have defaults, and
+// comicPublicationProblems names what an export needs before it will run.
+// Identifier is the book's stable UUID, minted once on the first save that
+// carries a publication block and never regenerated — it is the EPUB's
+// dc:identifier, so a re-export must keep it or reading systems treat the
+// book as a new publication. Keywords are comma-separated.
+type ComicPublication struct {
+	Subtitle         string `json:"subtitle,omitempty"`
+	Author           string `json:"author,omitempty"`
+	Illustrator      string `json:"illustrator,omitempty"`
+	Publisher        string `json:"publisher,omitempty"`
+	Description      string `json:"description,omitempty"`
+	Series           string `json:"series,omitempty"`
+	SeriesNumber     string `json:"seriesNumber,omitempty"`
+	Language         string `json:"language,omitempty"`
+	PublicationDate  string `json:"publicationDate,omitempty"`
+	Copyright        string `json:"copyright,omitempty"`
+	ISBN             string `json:"isbn,omitempty"`
+	Keywords         string `json:"keywords,omitempty"`
+	AgeRange         string `json:"ageRange,omitempty"`
+	ReadingDirection string `json:"readingDirection,omitempty"`
+	AIContent        string `json:"aiContent,omitempty"`
+	Identifier       string `json:"identifier,omitempty"`
+}
+
 // ComicDoc is the whole editable book — what a cbc_ artifact stores and what
 // the editor edits. Revisions are immutable snapshots: every save writes a
 // fresh artifact (the composition rule). Unplaced holds images picked into
 // the document but not yet assigned a panel — the seeded draft's holding
 // area ("nothing is arranged"): they persist with the book, so a reopen
-// never loses an image the user picked but hadn't placed.
+// never loses an image the user picked but hadn't placed. Publication is nil
+// until the book's details are filled in.
 type ComicDoc struct {
-	SchemaVersion int             `json:"schemaVersion"`
-	Name          string          `json:"name,omitempty"`
-	Pages         []ComicPage     `json:"pages"`
-	Unplaced      []ComicMediaRef `json:"unplaced"`
-	Style         ComicStyle      `json:"style"`
+	SchemaVersion int               `json:"schemaVersion"`
+	Name          string            `json:"name,omitempty"`
+	Pages         []ComicPage       `json:"pages"`
+	Unplaced      []ComicMediaRef   `json:"unplaced"`
+	Style         ComicStyle        `json:"style"`
+	Publication   *ComicPublication `json:"publication,omitempty"`
 }
 
 // comicArtifactExtension reports ".json" when a history content entry is a
@@ -379,6 +438,11 @@ func validateComicDoc(doc *ComicDoc) error {
 	if doc.Unplaced == nil {
 		doc.Unplaced = []ComicMediaRef{}
 	}
+	if doc.Publication != nil {
+		if err := normalizeComicPublication(doc.Publication); err != nil {
+			return err
+		}
+	}
 
 	seenIDs := map[string]bool{}
 	claimID := func(id, label string) error {
@@ -392,11 +456,39 @@ func validateComicDoc(doc *ComicDoc) error {
 		return nil
 	}
 
+	// The covers are pinned: one of each, the front cover first and the back
+	// cover last. An export reads them off the spine's ends, so a cover
+	// stranded in the middle would be both wrong and unnoticeable.
+	frontCover, backCover := "", ""
 	for pi := range doc.Pages {
 		page := &doc.Pages[pi]
 		label := fmt.Sprintf("page %d", pi+1)
 		if err := claimID(page.ID, label); err != nil {
 			return err
+		}
+		switch page.Role {
+		case "", comicRoleFrontCover, comicRoleBackCover:
+		default:
+			return fmt.Errorf("%s has unknown role %q — a page is a story page, the front cover, or the back cover", label, page.Role)
+		}
+		page.Alt = strings.TrimSpace(page.Alt)
+		switch page.Role {
+		case comicRoleFrontCover:
+			if frontCover != "" {
+				return fmt.Errorf("%s is a second front cover — %s is already the front cover", label, frontCover)
+			}
+			if pi != 0 {
+				return fmt.Errorf("the front cover must be the first page, but %s is page %d", label, pi+1)
+			}
+			frontCover = label
+		case comicRoleBackCover:
+			if backCover != "" {
+				return fmt.Errorf("%s is a second back cover — %s is already the back cover", label, backCover)
+			}
+			if pi != len(doc.Pages)-1 {
+				return fmt.Errorf("the back cover must be the last page, but %s is page %d of %d", label, pi+1, len(doc.Pages))
+			}
+			backCover = label
 		}
 		switch page.Aspect {
 		case "", "custom":
@@ -573,6 +665,165 @@ func comicPlural(count int, noun string) string {
 	return fmt.Sprintf("%d %ss", count, noun)
 }
 
+// comicCoverPage finds the page carrying a role (its index and the page), or
+// -1 when the book has none.
+func comicCoverPage(doc ComicDoc, role string) int {
+	for pi := range doc.Pages {
+		if doc.Pages[pi].Role == role {
+			return pi
+		}
+	}
+	return -1
+}
+
+// normalizeComicPublication trims the publication block and fills its two
+// defaults — language and reading direction — so a saved book always tells
+// an export both. The identifier is minted here too: the first save of a
+// book with publication details gives it the UUID every later export reuses.
+// Only the enum can fail: the direction comes from a picker, so a value
+// outside it is a hand edit. The free-text fields are trimmed and stored as
+// typed — comicPublicationProblems judges them when an export needs them.
+func normalizeComicPublication(publication *ComicPublication) error {
+	publication.Subtitle = strings.TrimSpace(publication.Subtitle)
+	publication.Author = strings.TrimSpace(publication.Author)
+	publication.Illustrator = strings.TrimSpace(publication.Illustrator)
+	publication.Publisher = strings.TrimSpace(publication.Publisher)
+	publication.Description = strings.TrimSpace(publication.Description)
+	publication.Series = strings.TrimSpace(publication.Series)
+	publication.SeriesNumber = strings.TrimSpace(publication.SeriesNumber)
+	publication.Language = strings.ToLower(strings.TrimSpace(publication.Language))
+	if publication.Language == "" {
+		publication.Language = comicDefaultLanguage
+	}
+	publication.PublicationDate = strings.TrimSpace(publication.PublicationDate)
+	publication.Copyright = strings.TrimSpace(publication.Copyright)
+	publication.ISBN = strings.TrimSpace(publication.ISBN)
+	publication.Keywords = strings.TrimSpace(publication.Keywords)
+	publication.AgeRange = strings.TrimSpace(publication.AgeRange)
+	publication.ReadingDirection = strings.ToLower(strings.TrimSpace(publication.ReadingDirection))
+	switch publication.ReadingDirection {
+	case "":
+		publication.ReadingDirection = comicReadingLTR
+	case comicReadingLTR, comicReadingRTL:
+	default:
+		return fmt.Errorf("the reading direction must be %q or %q, got %q", comicReadingLTR, comicReadingRTL, publication.ReadingDirection)
+	}
+	publication.AIContent = strings.TrimSpace(publication.AIContent)
+	if strings.TrimSpace(publication.Identifier) == "" {
+		publication.Identifier = comicNewUUID()
+	}
+	return nil
+}
+
+// comicNewUUID mints a version-4 (random) UUID — the book identifier an EPUB
+// carries as urn:uuid. crypto/rand, like every other id the app mints; if the
+// system RNG ever refused, the clock still yields a UUID-shaped identifier
+// rather than failing a save over it.
+func comicNewUUID() string {
+	var bytes [16]byte
+	if _, err := rand.Read(bytes[:]); err != nil {
+		seed := time.Now().UnixNano() ^ int64(os.Getpid())<<32
+		for i := range bytes {
+			seed ^= seed << 13
+			seed ^= seed >> 7
+			seed ^= seed << 17
+			bytes[i] = byte(seed)
+		}
+	}
+	bytes[6] = (bytes[6] & 0x0f) | 0x40 // version 4
+	bytes[8] = (bytes[8] & 0x3f) | 0x80 // RFC 4122 variant
+	hex := fmt.Sprintf("%x", bytes)
+	return hex[0:8] + "-" + hex[8:12] + "-" + hex[12:16] + "-" + hex[16:20] + "-" + hex[20:32]
+}
+
+// comicPublicationFor resolves the publication details an export reads: the
+// book's own block when it has one, otherwise the defaults a schema-1
+// document implies (no author, English, left-to-right).
+func comicPublicationFor(doc ComicDoc) ComicPublication {
+	if doc.Publication != nil {
+		return *doc.Publication
+	}
+	return ComicPublication{Language: comicDefaultLanguage, ReadingDirection: comicReadingLTR}
+}
+
+// comicKeywords splits the comma-separated keywords, trimmed and empty-free.
+func comicKeywords(keywords string) []string {
+	result := []string{}
+	for _, keyword := range strings.Split(keywords, ",") {
+		if keyword = strings.TrimSpace(keyword); keyword != "" {
+			result = append(result, keyword)
+		}
+	}
+	return result
+}
+
+// comicISBNValidation reports whether an ISBN-10 or ISBN-13 checks out, and
+// returns its ISBN-13 spelling when the check passes.
+func comicISBNValidation(isbn string) (string, bool) {
+	digits := strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(isbn, "-", ""), " ", ""))
+	check10 := func(s string) bool {
+		if len(s) != 10 {
+			return false
+		}
+		sum := 0
+		for i := 0; i < 9; i++ {
+			if s[i] < '0' || s[i] > '9' {
+				return false
+			}
+			sum += int(s[i]-'0') * (10 - i)
+		}
+		if s[9] != 'X' && (s[9] < '0' || s[9] > '9') {
+			return false
+		}
+		if s[9] == 'X' {
+			sum += 10
+		} else {
+			sum += int(s[9] - '0')
+		}
+		return sum%11 == 0
+	}
+	check13 := func(s string) bool {
+		if len(s) != 13 {
+			return false
+		}
+		sum := 0
+		for i := 0; i < 13; i++ {
+			if s[i] < '0' || s[i] > '9' {
+				return false
+			}
+			if i == 12 {
+				if (10-sum%10)%10 != int(s[i]-'0') {
+					return false
+				}
+				break
+			}
+			if i%2 == 1 {
+				sum += 3 * int(s[i]-'0')
+			} else {
+				sum += int(s[i] - '0')
+			}
+		}
+		return true
+	}
+	switch {
+	case check13(digits):
+		return digits, true
+	case check10(digits):
+		// ISBN-10 converts to 978 + the first nine digits + a fresh check.
+		base := "978" + digits[:9]
+		sum := 0
+		for i := 0; i < 12; i++ {
+			value := int(base[i] - '0')
+			if i%2 == 1 {
+				value *= 3
+			}
+			sum += value
+		}
+		return base + fmt.Sprint((10-sum%10)%10), true
+	}
+	return "", false
+}
+
 // seedComicDoc builds a starting book from resolved image refs — the
 // seeded-only contract: images land in the unplaced tray exactly as if the
 // user had picked them from the picker in that order, and nothing is
@@ -595,6 +846,71 @@ func seedComicDoc(name string, refs []ComicMediaRef) ComicDoc {
 		doc.Name = comicDefaultName
 	}
 	doc.Unplaced = append(doc.Unplaced, refs...)
+	return doc
+}
+
+// comicSeedFit contains the placement an image-per-page seed writes. "contain"
+// is the default: the whole image rests inside the page on the empty colour,
+// and nothing is ever cropped without the user asking.
+var comicSeedFit = map[string]bool{comicFitContain: true, comicFitCover: true}
+
+// seedComicPages builds a book with ONE image per page — the imported-comic
+// path, where the art already IS the page: each ref becomes a page carrying
+// a single full-bleed panel. The page takes its shape from pageAspect (a
+// preset name) or, when pageAspect is comicOriginalAspect, from the image's
+// own ratio, so nothing is letterboxed or cropped. fit names the panel
+// placement (contain unless the caller asks for cover). The first image is
+// the front cover. Refs past the page cap are dropped — the caller reports
+// the count.
+func seedComicPages(name string, refs []ComicMediaRef, pageAspect, fit string) ComicDoc {
+	if !comicSeedFit[fit] {
+		fit = comicFitContain
+	}
+	pages := make([]ComicPage, 0, min(len(refs), comicMaxPages))
+	for index, ref := range refs {
+		if index >= comicMaxPages {
+			break
+		}
+		aspect, custom := pageAspect, 0.0
+		if aspect == "" || aspect == comicOriginalAspect {
+			ratio := 1.0
+			if ref.Width > 0 && ref.Height > 0 {
+				ratio = comicClampRange(float64(ref.Width)/float64(ref.Height), comicCustomAspectMin, comicCustomAspectMax, 1)
+			}
+			aspect, custom = "custom", ratio
+		} else if _, ok := comicAspectPresets[aspect]; !ok {
+			aspect = comicDefaultAspect
+		}
+		role := ""
+		if index == 0 {
+			role = comicRoleFrontCover
+		}
+		pages = append(pages, ComicPage{
+			ID:     randomID("cpg"),
+			Aspect: aspect, CustomAspect: custom,
+			Role: role,
+			Panels: []ComicPanel{{
+				ID:     randomID("pnl"),
+				Points: []ComicPoint{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1}},
+				Image:  &ComicPanelImage{Ref: ref, Fit: fit, FocusX: comicFocusDefault, FocusY: comicFocusDefault, Zoom: 1},
+			}},
+			Texts: []ComicText{},
+		})
+	}
+	doc := ComicDoc{
+		SchemaVersion: comicSchemaVersion,
+		Name:          strings.TrimSpace(name),
+		Pages:         pages,
+		Unplaced:      []ComicMediaRef{},
+		Style:         ComicStyle{Gutter: comicGutterDefault, Border: comicBorderDefault},
+	}
+	if doc.Name == "" {
+		doc.Name = comicDefaultName
+	}
+	if len(doc.Pages) == 0 {
+		// An import that brought nothing still opens on a blank page.
+		doc.Pages = seedComicDoc(name, nil).Pages
+	}
 	return doc
 }
 

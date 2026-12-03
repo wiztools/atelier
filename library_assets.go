@@ -17,6 +17,8 @@ package main
 // birth to the host chat via editor_save.go.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -31,7 +33,7 @@ import (
 
 // currentLibraryAssetSchemaVersion bumps when the record gains fields. Import
 // and the fold read the fields they know; older records keep loading.
-const currentLibraryAssetSchemaVersion = 1
+const currentLibraryAssetSchemaVersion = 2
 
 // LibraryAsset is one uploaded library asset's persisted record. Kind uses the
 // HistoryContent vocabulary ("image", "audio", "video", "transcript",
@@ -56,6 +58,10 @@ type LibraryAsset struct {
 	Width  int   `json:"width,omitempty"`
 	Height int   `json:"height,omitempty"`
 	Size   int64 `json:"size"`
+	// Digest is the SHA-256 of the media bytes (hex), for images — the key the
+	// comic importer de-duplicates against, so importing the same file twice
+	// files one asset. Empty on records written before it and on staged media.
+	Digest string `json:"digest,omitempty"`
 	// Source provenance: the conversation the upload happened from, when it
 	// resolved and belonged to this library. Display-only — the fold drops the
 	// link once the conversation is no longer a library member (deleted, or
@@ -285,6 +291,8 @@ func uploadLibraryAsset(config AppConfig, libraryID, conversationID, name, kind,
 			record.Width = int(width)
 			record.Height = int(height)
 		}
+		sum := sha256.Sum256(data)
+		record.Digest = hex.EncodeToString(sum[:])
 	}
 	if sourceID, sourceTitle, ok := libraryAssetSource(config.Storage, libraryID, conversationID); ok {
 		record.SourceConversationID = sourceID

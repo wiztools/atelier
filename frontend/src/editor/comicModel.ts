@@ -34,10 +34,35 @@ export type ComicPanel = {
   image: ComicPanelImage | null;
 };
 
+export type ComicPageRole = '' | 'front-cover' | 'back-cover';
+
+export type ComicReadingDirection = 'ltr' | 'rtl';
+
+export type ComicPublication = {
+  subtitle: string;
+  author: string;
+  illustrator: string;
+  publisher: string;
+  description: string;
+  series: string;
+  seriesNumber: string;
+  language: string;
+  publicationDate: string;
+  copyright: string;
+  isbn: string;
+  keywords: string;
+  ageRange: string;
+  readingDirection: ComicReadingDirection;
+  aiContent: string;
+  identifier: string;
+};
+
 export type ComicPage = {
   id: string;
   aspect: string;
   customAspect: number;
+  role: ComicPageRole;
+  alt: string;
   panels: ComicPanel[];
   texts: ComicText[];
 };
@@ -68,13 +93,20 @@ export type ComicStyle = {
 export type ComicDoc = {
   schemaVersion: number;
   name: string;
+  publication: ComicPublication;
   pages: ComicPage[];
   unplaced: ComicMediaRef[];
   style: ComicStyle;
 };
 
 // Mirrors comic.go's constants; keep both sides in step.
-export const comicMaxPages = 64;
+export const comicSchemaVersion = 2;
+export const comicMaxPages = 200;
+export const comicRoleFrontCover: ComicPageRole = 'front-cover';
+export const comicRoleBackCover: ComicPageRole = 'back-cover';
+export const comicReadingLTR: ComicReadingDirection = 'ltr';
+export const comicReadingRTL: ComicReadingDirection = 'rtl';
+export const comicDefaultLanguage = 'en';
 export const comicMaxPanelsPerPage = 24;
 export const comicMaxPanelVertices = 16;
 export const comicMaxUnplacedImages = 50;
@@ -279,17 +311,95 @@ function normalizeComicText(wire: any): ComicText {
   };
 }
 
+export function emptyComicPublication(): ComicPublication {
+  return {
+    subtitle: '',
+    author: '',
+    illustrator: '',
+    publisher: '',
+    description: '',
+    series: '',
+    seriesNumber: '',
+    language: comicDefaultLanguage,
+    publicationDate: '',
+    copyright: '',
+    isbn: '',
+    keywords: '',
+    ageRange: '',
+    readingDirection: comicReadingLTR,
+    aiContent: '',
+    identifier: '',
+  };
+}
+
+function normalizePublication(wire: any): ComicPublication {
+  const base = emptyComicPublication();
+  if (!wire || typeof wire !== 'object') return base;
+  const str = (v: any) => (typeof v === 'string' ? v.trim() : '');
+  const rawDir = str(wire.readingDirection).toLowerCase();
+  const dir = (rawDir || comicReadingLTR) as ComicReadingDirection;
+  const lang = str(wire.language).toLowerCase() || comicDefaultLanguage;
+  return {
+    subtitle: str(wire.subtitle),
+    author: str(wire.author),
+    illustrator: str(wire.illustrator),
+    publisher: str(wire.publisher),
+    description: str(wire.description),
+    series: str(wire.series),
+    seriesNumber: str(wire.seriesNumber),
+    language: lang,
+    publicationDate: str(wire.publicationDate),
+    copyright: str(wire.copyright),
+    isbn: str(wire.isbn),
+    keywords: str(wire.keywords),
+    ageRange: str(wire.ageRange),
+    readingDirection: dir,
+    aiContent: str(wire.aiContent),
+    identifier: str(wire.identifier),
+  };
+}
+
+function wirePublication(pub: ComicPublication): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  const entries: Array<[keyof ComicPublication, string]> = [
+    ['subtitle', pub.subtitle],
+    ['author', pub.author],
+    ['illustrator', pub.illustrator],
+    ['publisher', pub.publisher],
+    ['description', pub.description],
+    ['series', pub.series],
+    ['seriesNumber', pub.seriesNumber],
+    ['language', pub.language],
+    ['publicationDate', pub.publicationDate],
+    ['copyright', pub.copyright],
+    ['isbn', pub.isbn],
+    ['keywords', pub.keywords],
+    ['ageRange', pub.ageRange],
+    ['readingDirection', pub.readingDirection],
+    ['aiContent', pub.aiContent],
+    ['identifier', pub.identifier],
+  ];
+  for (const [k, v] of entries) {
+    const trimmed = typeof v === 'string' ? v.trim() : '';
+    if (trimmed) out[k] = trimmed;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 // normalizeComicDoc adapts the Go wire shape (omitempty means absent) into
 // the model's always-present form. Accepts the generated main.ComicDoc
 // instance or a plain object.
 export function normalizeComicDoc(wire: any): ComicDoc {
   const doc: ComicDoc = {
-    schemaVersion: typeof wire?.schemaVersion === 'number' ? wire.schemaVersion : 1,
+    schemaVersion: typeof wire?.schemaVersion === 'number' && wire.schemaVersion > 0 ? wire.schemaVersion : comicSchemaVersion,
     name: typeof wire?.name === 'string' && wire.name.trim() ? wire.name : comicDefaultName,
+    publication: normalizePublication(wire?.publication),
     pages: (Array.isArray(wire?.pages) ? wire.pages : []).map((page: any) => ({
       id: page?.id ?? '',
       aspect: typeof page?.aspect === 'string' && page.aspect ? page.aspect : comicDefaultAspect,
       customAspect: finite(page?.customAspect) ? page.customAspect : 0,
+      role: (typeof page?.role === 'string' ? page.role.trim() : '') as ComicPageRole,
+      alt: typeof page?.alt === 'string' ? page.alt : '',
       panels: (Array.isArray(page?.panels) ? page.panels : []).map((panel: any) => ({
         id: panel?.id ?? '',
         points: (Array.isArray(panel?.points) ? panel.points : []).map((point: any) => ({
@@ -311,13 +421,17 @@ export function normalizeComicDoc(wire: any): ComicDoc {
 
 // toWireDoc is the plain-object shape SaveComicEdit takes.
 export function toWireDoc(doc: ComicDoc): any {
+  const pub = wirePublication(doc.publication);
   return {
-    schemaVersion: doc.schemaVersion,
+    schemaVersion: Math.max(doc.schemaVersion || 0, comicSchemaVersion),
     name: doc.name,
+    ...(pub ? {publication: pub} : {}),
     pages: doc.pages.map((page) => ({
       id: page.id,
       ...(page.aspect === comicDefaultAspect ? {} : {aspect: page.aspect}),
       ...(page.aspect === 'custom' ? {customAspect: page.customAspect} : {}),
+      ...(page.role ? {role: page.role} : {}),
+      ...(page.alt.trim() ? {alt: page.alt} : {}),
       panels: page.panels.map((panel) => ({
         id: panel.id,
         points: panel.points.map((point) => ({x: point.x, y: point.y})),
@@ -355,7 +469,7 @@ export function toWireDoc(doc: ComicDoc): any {
 // reference order, house style.
 export function seedComicDoc(name: string, refs: ComicMediaRef[]): ComicDoc {
   return normalizeComicDoc({
-    schemaVersion: 1,
+    schemaVersion: comicSchemaVersion,
     name: name.trim() || comicDefaultName,
     pages: [{id: newComicID('cpg'), aspect: comicDefaultAspect, panels: [], texts: []}],
     unplaced: refs,
@@ -394,10 +508,64 @@ export function renameComic(doc: ComicDoc, name: string): ComicDoc {
   return {...doc, name: trimmed || comicDefaultName};
 }
 
+export function updatePublication(doc: ComicDoc, patch: Partial<ComicPublication>): ComicDoc {
+  return {
+    ...doc,
+    publication: {
+      ...doc.publication,
+      ...patch,
+    },
+  };
+}
+
+export function comicCoverIndex(doc: ComicDoc, role: ComicPageRole): number {
+  return doc.pages.findIndex((page) => page.role === role);
+}
+
 export function addPage(doc: ComicDoc, aspect = comicDefaultAspect): ComicDoc {
   if (doc.pages.length >= comicMaxPages) return cloneComicDoc(doc);
-  const page: ComicPage = {id: newComicID('cpg'), aspect, customAspect: 0, panels: [], texts: []};
+  const page: ComicPage = {id: newComicID('cpg'), aspect, customAspect: 0, role: '', alt: '', panels: [], texts: []};
+  const backIndex = comicCoverIndex(doc, comicRoleBackCover);
+  if (backIndex >= 0) {
+    return {...doc, pages: [...doc.pages.slice(0, backIndex), page, ...doc.pages.slice(backIndex)]};
+  }
   return {...doc, pages: [...doc.pages, page]};
+}
+
+// addImagePages appends one full-bleed page per image (capped at comicMaxPages),
+// inserting before the back cover if one is marked.
+export function addImagePages(doc: ComicDoc, refs: ComicMediaRef[], pageAspect = 'original', fit: ComicFit = 'contain'): ComicDoc {
+  if (refs.length === 0 || doc.pages.length >= comicMaxPages) return cloneComicDoc(doc);
+  const remaining = comicMaxPages - doc.pages.length;
+  const created: ComicPage[] = refs.slice(0, remaining).map((ref) => {
+    let aspect = pageAspect;
+    let customAspect = 0;
+    if (!aspect || aspect === 'original') {
+      aspect = 'custom';
+      const raw = ref.width > 0 && ref.height > 0 ? ref.width / ref.height : 6.625 / 10.25;
+      customAspect = comicClampRange(raw, comicCustomAspectMin, comicCustomAspectMax, 6.625 / 10.25);
+    }
+    return {
+      id: newComicID('cpg'),
+      aspect,
+      customAspect,
+      role: '',
+      alt: '',
+      panels: [
+        {
+          id: newComicID('pnl'),
+          points: comicRectPoints(0, 0, 1, 1),
+          image: {ref: {...ref}, fit, focusX: comicFocusDefault, focusY: comicFocusDefault, zoom: 1},
+        },
+      ],
+      texts: [],
+    };
+  });
+  const backIndex = comicCoverIndex(doc, comicRoleBackCover);
+  if (backIndex >= 0) {
+    return {...doc, pages: [...doc.pages.slice(0, backIndex), ...created, ...doc.pages.slice(backIndex)]};
+  }
+  return {...doc, pages: [...doc.pages, ...created]};
 }
 
 export function duplicatePage(doc: ComicDoc, pageID: string): ComicDoc {
@@ -408,6 +576,8 @@ export function duplicatePage(doc: ComicDoc, pageID: string): ComicDoc {
     id: newComicID('cpg'),
     aspect: source.aspect,
     customAspect: source.customAspect,
+    role: '',
+    alt: source.alt,
     panels: source.panels.map((panel) => ({
       id: newComicID('pnl'),
       points: panel.points.map((point) => ({...point})),
@@ -417,8 +587,55 @@ export function duplicatePage(doc: ComicDoc, pageID: string): ComicDoc {
     })),
     texts: source.texts.map((text) => ({...text, tail: text.tail ? {...text.tail} : null})),
   };
-  const pages = [...doc.pages.slice(0, index + 1), copy, ...doc.pages.slice(index + 1)];
+  // Never insert after the back cover.
+  const insertAt = source.role === comicRoleBackCover ? index : index + 1;
+  const pages = [...doc.pages.slice(0, insertAt), copy, ...doc.pages.slice(insertAt)];
   return {...doc, pages};
+}
+
+// reorderPage moves an interior page to a new index. Covers stay pinned at the
+// front/back: moving a cover is a no-op, and dropping onto a cover slot clamps
+// inside the interior range.
+export function reorderPage(doc: ComicDoc, fromIndex: number, toIndex: number): ComicDoc {
+  const n = doc.pages.length;
+  if (fromIndex < 0 || fromIndex >= n || toIndex < 0 || toIndex >= n) return cloneComicDoc(doc);
+  const moving = doc.pages[fromIndex];
+  if (moving.role === comicRoleFrontCover || moving.role === comicRoleBackCover) {
+    return cloneComicDoc(doc);
+  }
+  const minTarget = doc.pages[0]?.role === comicRoleFrontCover ? 1 : 0;
+  const maxTarget = doc.pages[n - 1]?.role === comicRoleBackCover ? n - 2 : n - 1;
+  const clamped = Math.min(maxTarget, Math.max(minTarget, toIndex));
+  if (clamped === fromIndex || minTarget > maxTarget) return cloneComicDoc(doc);
+  const pages = [...doc.pages];
+  const [picked] = pages.splice(fromIndex, 1);
+  pages.splice(clamped, 0, picked);
+  return {...doc, pages};
+}
+
+// setPageRole sets or clears a page's cover role and keeps cover invariants
+// intact: a front cover moves to page 1 and clears any previous front cover; a
+// back cover moves to the last page and clears any previous back cover.
+export function setPageRole(doc: ComicDoc, pageID: string, role: ComicPageRole): ComicDoc {
+  const index = doc.pages.findIndex((page) => page.id === pageID);
+  if (index < 0) return cloneComicDoc(doc);
+  const pages = doc.pages.map((page) => {
+    if (page.id === pageID) return {...page, role};
+    if (role !== '' && page.role === role) return {...page, role: '' as ComicPageRole};
+    return page;
+  });
+  if (role === comicRoleFrontCover && index !== 0) {
+    const [picked] = pages.splice(index, 1);
+    pages.unshift(picked);
+  } else if (role === comicRoleBackCover && index !== pages.length - 1) {
+    const [picked] = pages.splice(index, 1);
+    pages.push(picked);
+  }
+  return {...doc, pages};
+}
+
+export function setPageAlt(doc: ComicDoc, pageID: string, alt: string): ComicDoc {
+  return updatePage(doc, pageID, (page) => ({...page, alt}));
 }
 
 // removePage refuses (no-ops) on the last page — a comic always has one.
@@ -707,9 +924,29 @@ export function comicProblems(doc: ComicDoc): string[] {
     }
     ids.add(id);
   };
+  if (doc.publication.readingDirection !== comicReadingLTR && doc.publication.readingDirection !== comicReadingRTL) {
+    problems.push(`reading direction must be "ltr" or "rtl"`);
+  }
+  let frontCount = 0;
+  let backCount = 0;
   doc.pages.forEach((page, pageIndex) => {
     const label = `page ${pageIndex + 1}`;
     claim(page.id, label);
+    if (page.role !== '' && page.role !== comicRoleFrontCover && page.role !== comicRoleBackCover) {
+      problems.push(`${label} has unknown role ${page.role}`);
+    }
+    if (page.role === comicRoleFrontCover) {
+      frontCount++;
+      if (pageIndex !== 0) {
+        problems.push(`${label} is marked as the front cover; the front cover must be page 1`);
+      }
+    }
+    if (page.role === comicRoleBackCover) {
+      backCount++;
+      if (pageIndex !== doc.pages.length - 1) {
+        problems.push(`${label} is marked as the back cover; the back cover must be the last page`);
+      }
+    }
     if (page.aspect !== 'custom' && !comicAspectPresets.some((preset) => preset.name === page.aspect)) {
       problems.push(`${label} has unknown aspect ${page.aspect}`);
     }
@@ -760,7 +997,121 @@ export function comicProblems(doc: ComicDoc): string[] {
       problems.push(`unplaced image ${index + 1} was never measured`);
     }
   });
+  if (frontCount > 1) {
+    problems.push('only one page may be marked as the front cover');
+  }
+  if (backCount > 1) {
+    problems.push('only one page may be marked as the back cover');
+  }
   return problems;
+}
+
+const comicDatePattern = /^\d{4}(-\d{2}(-\d{2})?)?$/;
+const comicLanguagePattern = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/;
+
+export function comicDateValid(value: string): boolean {
+  const trimmed = value.trim();
+  if (!comicDatePattern.test(trimmed)) return false;
+  const parts = trimmed.split('-');
+  if (parts.length >= 2 && (parts[1] < '01' || parts[1] > '12')) return false;
+  if (parts.length === 3 && (parts[2] < '01' || parts[2] > '31')) return false;
+  return true;
+}
+
+export function comicISBNValid(isbn: string): boolean {
+  const clean = isbn.replace(/[-\s]/g, '').toUpperCase();
+  if (clean.length === 13 && /^\d{13}$/.test(clean)) {
+    let sum = 0;
+    for (let i = 0; i < 12; i++) {
+      sum += Number(clean[i]) * (i % 2 === 0 ? 1 : 3);
+    }
+    return (10 - (sum % 10)) % 10 === Number(clean[12]);
+  }
+  if (clean.length === 10 && /^\d{9}[\dX]$/.test(clean)) {
+    let sum = 0;
+    for (let i = 0; i < 9; i++) {
+      sum += Number(clean[i]) * (10 - i);
+    }
+    const check = clean[9] === 'X' ? 10 : Number(clean[9]);
+    return (sum + check) % 11 === 0;
+  }
+  return false;
+}
+
+// comicPageArtPixels mirrors comic_publish.go's comicPageArtPixels.
+export function comicPageArtPixels(page: ComicPage): number {
+  let best = 0;
+  for (const panel of page.panels) {
+    if (!panel.image || panel.image.ref.width <= 0 || panel.image.ref.height <= 0) continue;
+    const box = panelBoundingBox(panel.points);
+    if (box.w <= 0 || box.h <= 0) continue;
+    const scale =
+      panel.image.fit === 'contain'
+        ? Math.min(box.w / panel.image.ref.width, box.h / panel.image.ref.height)
+        : Math.max(box.w / panel.image.ref.width, box.h / panel.image.ref.height) *
+          comicClampRange(panel.image.zoom, comicZoomMin, comicZoomMax, 1);
+    if (scale > 0) {
+      best = Math.max(best, Math.round(1 / scale));
+    }
+  }
+  return best;
+}
+
+// comicExportProblems mirrors comic_publish.go's pre-flight checks so the
+// export dialog can flag blocking problems and warnings before submitting.
+export function comicExportProblems(doc: ComicDoc): {problems: string[]; warnings: string[]} {
+  const structural = comicProblems(doc);
+  if (structural.length > 0) {
+    return {problems: structural, warnings: []};
+  }
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  const pub = doc.publication;
+  if (!doc.name.trim() || doc.name.trim() === comicDefaultName) {
+    problems.push('the book has no title');
+  }
+  if (!pub.author.trim()) {
+    problems.push('the author is required — every bookstore asks for one');
+  }
+  if (pub.isbn.trim() && !comicISBNValid(pub.isbn)) {
+    problems.push(`the ISBN "${pub.isbn.trim()}" does not check out — an ISBN-10 or ISBN-13 ends in a check digit`);
+  }
+  if (pub.publicationDate.trim() && !comicDateValid(pub.publicationDate)) {
+    problems.push(`the publication date "${pub.publicationDate.trim()}" must be YYYY, YYYY-MM, or YYYY-MM-DD`);
+  }
+  const lang = (pub.language.trim() || comicDefaultLanguage).toLowerCase();
+  if (!comicLanguagePattern.test(lang)) {
+    problems.push(`the language "${lang}" must be a language tag such as "en" or "pt-BR"`);
+  }
+  const blank: number[] = [];
+  doc.pages.forEach((page, index) => {
+    const hasArt = page.panels.some((panel) => panel.image !== null);
+    if (!hasArt && page.texts.length === 0) blank.push(index + 1);
+  });
+  if (blank.length === doc.pages.length) {
+    problems.push('every page is empty — there is nothing to export');
+  } else if (blank.length === 1) {
+    warnings.push(`page ${blank[0]} is empty`);
+  } else if (blank.length > 1) {
+    warnings.push(`pages ${blank.join(', ')} are empty`);
+  }
+  if (comicCoverIndex(doc, comicRoleFrontCover) < 0) {
+    warnings.push('no page is marked as the front cover — page 1 will be the cover image');
+  }
+  const shapes = new Set(doc.pages.map((page) => comicPageAspect(page).ratio.toFixed(4)));
+  if (shapes.size > 1) {
+    warnings.push(`the pages have ${shapes.size} different shapes — reading systems will letterbox the ones that do not fit the screen`);
+  }
+  if (!pub.description.trim()) {
+    warnings.push('no description — every bookstore asks for one');
+  }
+  if (pub.seriesNumber.trim() && !pub.series.trim()) {
+    warnings.push('a series number is set without a series name');
+  }
+  if (pub.aiContent.trim()) {
+    warnings.push('the AI-generated content declaration travels in the EPUB rights statement; stores also ask for it on their upload forms');
+  }
+  return {problems, warnings};
 }
 
 // ——— crop math (the SVG renderer's inputs; pure and table-tested) ———

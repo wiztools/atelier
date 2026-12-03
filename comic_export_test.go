@@ -5,6 +5,7 @@ import (
 	"compress/zlib"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -18,6 +19,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/font/sfnt"
+
+	"atelier/internal/mediasniff"
 )
 
 // comicExportImageFixture writes a 4×2 solid-color still in the requested
@@ -171,10 +176,35 @@ func TestRenderComicPDF(t *testing.T) {
 	if !strings.Contains(string(rendered), "/MediaBox [0 0 477.00 477.00]") {
 		t.Fatal("the square page's MediaBox is wrong")
 	}
-	// Panels clip, images draw, lettering shows.
-	for _, marker := range []string{" W n", "/Im0 Do", "/Im1 Do", "(Meanwhile...)", "(Look out!)", "(POW!)", "Helvetica-Bold"} {
+	// Panels clip, images draw, and the lettering rides the embedded font.
+	for _, marker := range []string{" W n", "/Im0 Do", "/Im1 Do", "/Subtype /Type0", "/Encoding /Identity-H", "/Subtype /CIDFontType2", "/FontFile2", "/BaseFont /ComicNeue-Bold", "beginbfchar"} {
 		if !strings.Contains(string(rendered), marker) {
 			t.Fatalf("the render misses %q", marker)
+		}
+	}
+	loadedFont, err := comicLetteringFontOnce()
+	if err != nil {
+		t.Fatalf("the bundled lettering font did not load: %v", err)
+	}
+	if strings.Contains(string(rendered), "Helvetica") {
+		t.Fatal("the lettering still names a standard-14 font")
+	}
+	// The descriptor carries the font's real metrics, the descent negated.
+	if !strings.Contains(string(rendered), fmt.Sprintf("/Ascent %d /Descent -%d /CapHeight", loadedFont.ascender, loadedFont.descent)) {
+		t.Fatal("the font descriptor does not carry the font's real metrics")
+	}
+	// The lettering decodes back to its words through the ToUnicode CMap —
+	// text that a reader can select and search.
+	lettered := strings.Join(comicPDFShownText(t, rendered), "\n")
+	for _, want := range []string{"Meanwhile…", "Look out!", "POW!"} {
+		if !strings.Contains(lettered, want) {
+			t.Fatalf("the shown text %q misses %q", lettered, want)
+		}
+	}
+	// The document information dictionary names the book.
+	for _, want := range []string{"/Title (Export Issue)", "/Producer (Atelier ", "/CreationDate (D:", "/Info 3 0 R"} {
+		if !strings.Contains(string(rendered), want) {
+			t.Fatalf("the render misses %q", want)
 		}
 	}
 
@@ -373,5 +403,182 @@ func TestComicDecodedImageRowOrder(t *testing.T) {
 	last := rows[len(rows)-3:]
 	if last[0] != 255 || last[1] != 255 || last[2] != 255 {
 		t.Fatalf("last output row = %v, want white (transparent black over paper)", last)
+	}
+}
+
+// comicPDFShownText extracts the lettering a rendered PDF shows — every
+// Tj's glyph ids decoded through the document's ToUnicode CMap — the way a
+// reader's copy and search sees it.
+func comicPDFShownText(t *testing.T, rendered []byte) []string {
+	t.Helper()
+	data := string(rendered)
+	cmap := map[uint16]rune{}
+	bfchar := regexp.MustCompile(`(?m)^<([0-9A-F]{4})> <([0-9A-F]+)>\r?$`)
+	for _, line := range strings.Split(data, "\n") {
+		match := bfchar.FindStringSubmatch(line)
+		if match == nil || len(match[2]) != 4 {
+			continue
+		}
+		source, _ := strconv.ParseUint(match[1], 16, 16)
+		target, _ := strconv.ParseUint(match[2], 16, 16)
+		cmap[uint16(source)] = rune(target)
+	}
+	shown := []string{}
+	for _, match := range regexp.MustCompile(`<([0-9A-F]+)> Tj`).FindAllStringSubmatch(data, -1) {
+		var text strings.Builder
+		hex := match[1]
+		for index := 0; index+4 <= len(hex); index += 4 {
+			code, _ := strconv.ParseUint(hex[index:index+4], 16, 16)
+			if r, ok := cmap[uint16(code)]; ok {
+				text.WriteRune(r)
+			}
+		}
+		shown = append(shown, text.String())
+	}
+	return shown
+}
+
+func TestComicLetteringFont(t *testing.T) {
+	loaded, err := comicLetteringFontOnce()
+	if err != nil {
+		t.Fatalf("the bundled lettering font did not load: %v", err)
+	}
+	if name, _ := loaded.font.Name(&loaded.buf, sfnt.NameIDFamily); name != "Comic Neue" {
+		t.Fatalf("the bundled font's family is %q", name)
+	}
+	if _, ok := loaded.glyph('A'); !ok {
+		t.Fatal("the bundled font cannot draw a capital A")
+	}
+	if _, ok := loaded.glyph('…'); !ok {
+		t.Fatal("the bundled font cannot draw an ellipsis")
+	}
+	if _, ok := loaded.glyph('あ'); ok {
+		t.Fatal("the bundled font claims a hiragana glyph")
+	}
+	line := loaded.layout("Look out!")
+	if len(line.glyphs) != 9 || line.advance <= 0 || len(line.missing) != 0 {
+		t.Fatalf("layout = %+v", line)
+	}
+	if gaps := line.missing; len(gaps) != 0 {
+		t.Fatalf("gaps = %v", gaps)
+	}
+	mixed := loaded.layout("Hi あ!")
+	if len(mixed.glyphs) != 4 || mixed.missing['あ'] != 1 { // H, i, space, !
+		t.Fatalf("a character the font lacks must be reported, not dropped: %+v", mixed)
+	}
+	// The font has real vertical metrics: an ascent above the baseline, a
+	// descent below it (a positive distance), a cap height under the ascent.
+	if loaded.ascender <= 0 || loaded.descent <= 0 || loaded.capHeight <= 0 || loaded.capHeight > loaded.ascender {
+		t.Fatalf("metrics: ascent %d, descent %d, cap %d", loaded.ascender, loaded.descent, loaded.capHeight)
+	}
+	// The gap report walks a book's lettering.
+	doc := comicExportDoc()
+	doc.Pages[0].Texts[0].Text = "Meanあwhile… あ"
+	if gaps := comicLetteringGaps(doc); len(gaps) != 1 || gaps['あ'] != 2 {
+		t.Fatalf("gaps = %v, want the hiragana counted twice", gaps)
+	}
+	if gaps := comicLetteringGaps(comicExportDoc()); gaps != nil {
+		t.Fatalf("a book the font fully covers has gaps: %v", gaps)
+	}
+	warning := comicLetteringGapWarning(comicLetteringGaps(doc))
+	if !strings.Contains(warning, "2 characters") || !strings.Contains(warning, `"あ"`) {
+		t.Fatalf("warning = %q", warning)
+	}
+}
+
+func TestComicPDFInfoStringsAndProgress(t *testing.T) {
+	config := editTestHome(t)
+	doc := comicExportDoc()
+	doc.Name = "Café & Crème — タイトル"
+	doc.Publication = &ComicPublication{Author: "Zoë", Subtitle: "Une aventure", Keywords: "bande, dessinée"}
+	var buf bytes.Buffer
+	stages := map[string][]int{}
+	err := writeComicPDF(context.Background(), config, doc, &buf, ComicPDFRenderOptions{Progress: func(stage string, done, total int) {
+		if stages[stage] == nil {
+			stages[stage] = []int{0, total}
+		}
+		stages[stage][0] = done
+	}})
+	if err != nil {
+		t.Fatalf("writeComicPDF returned error: %v", err)
+	}
+	rendered := buf.Bytes()
+	if !bytes.HasPrefix(rendered, []byte("%PDF-1.4")) || !bytes.HasSuffix(buf.Bytes(), []byte("%%EOF\n")) {
+		t.Fatal("the streamed render is not a whole PDF")
+	}
+	// One progress tick per image (the fixture has none placed twice) and
+	// one per page, each ending at its total.
+	if tick := stages["pages"]; tick == nil || tick[0] != 2 || tick[1] != 2 {
+		t.Fatalf("page progress = %v", stages)
+	}
+	comicAssertPDFStructure(t, rendered, 2)
+	// Non-ASCII metadata travels as UTF-16; plain ASCII stays literal; the
+	// keywords ride as one comma-separated list.
+	text := string(rendered)
+	for _, want := range []string{"/Author <FEFF", "/Title <FEFF", "/Subject (Une aventure)", "/Keywords <FEFF", "/Info 3 0 R"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the info dictionary misses %q", want)
+		}
+	}
+	if got := comicPDFTextString("Plain (parenthesized) \\ text"); got != `(Plain \(parenthesized\) \\ text)` {
+		t.Fatalf("plain string = %s", got)
+	}
+	if got := comicPDFTextString("é"); got != "<FEFF00E9>" {
+		t.Fatalf("UTF-16 string = %s", got)
+	}
+}
+
+func TestWriteComicPDFHonoursCancellation(t *testing.T) {
+	config := editTestHome(t)
+	dir := t.TempDir()
+	ref := comicExportImageFixture(t, dir, "img_png", "png")
+	doc := comicExportDoc(ref)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := writeComicPDF(ctx, config, doc, io.Discard, ComicPDFRenderOptions{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled context returned %v", err)
+	}
+	// Cancelling mid-render stops at the next checkpoint.
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	err := writeComicPDF(ctx, config, doc, io.Discard, ComicPDFRenderOptions{Progress: func(stage string, done, total int) {
+		if stage == "images" && done == 1 {
+			cancel()
+		}
+	}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelling after the first image returned %v", err)
+	}
+	// A WebP panel embeds without a CLI — the x/image decoder's rung.
+	webp := ComicMediaRef{ArtifactID: "img_webp", Path: filepath.Join(dir, "img_webp.webp"), MimeType: "image/webp", Kind: "image", Width: 1, Height: 1}
+	raw, _ := base64.StdEncoding.DecodeString("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+	if err := os.WriteFile(webp.Path, raw, 0644); err != nil {
+		t.Fatalf("write webp: %v", err)
+	}
+	if _, _, ok := mediasniff.ImagePixelDimensions(raw); !ok {
+		t.Skip("the hand-built WebP fixture is not one the sniffer reads")
+	}
+	webpDoc := comicExportDoc(webp)
+	webpDoc.Pages[0].Panels[0].Image.Fit = "contain"
+	webpBytes, err := renderComicPDF(context.Background(), config, webpDoc)
+	if err != nil {
+		t.Fatalf("a WebP panel did not embed in pure Go: %v", err)
+	}
+	if !strings.Contains(string(webpBytes), "/Filter /FlateDecode") {
+		t.Fatal("the WebP panel did not embed as decoded RGB rows")
+	}
+}
+
+func TestComicJPEGImageRefusesCMYK(t *testing.T) {
+	// A minimal JPEG header: SOI, then a baseline frame with FOUR
+	// components — the shape a CMYK scan has.
+	sof := []byte{0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0x01, 0x00, 0x01, 0x04,
+		0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00, 0x04, 0x11, 0x00}
+	data := append([]byte{0xFF, 0xD8}, sof...)
+	if components := jpegColorComponents(data); components != 4 {
+		t.Fatalf("jpegColorComponents = %d, want 4", components)
+	}
+	if _, err := comicJPEGImage(data); err == nil || !strings.Contains(err.Error(), "4-component JPEG") {
+		t.Fatalf("a CMYK JPEG must refuse by name, got %v", err)
 	}
 }

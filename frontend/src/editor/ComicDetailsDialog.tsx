@@ -1,0 +1,181 @@
+import {useEffect, useMemo, useState} from 'react';
+import {
+  ComicDoc,
+  ComicPublication,
+  ComicReadingDirection,
+  comicDateValid,
+  comicDefaultLanguage,
+  comicDefaultName,
+  comicISBNValid,
+  comicReadingLTR,
+  comicReadingRTL,
+} from './comicModel';
+
+type Props = {
+  doc: ComicDoc;
+  onSave: (name: string, publication: ComicPublication) => void;
+  onClose: () => void;
+};
+
+const languagePattern = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/;
+
+export function ComicDetailsDialog({doc, onSave, onClose}: Props) {
+  const [title, setTitle] = useState(doc.name === comicDefaultName ? '' : doc.name);
+  const [pub, setPub] = useState<ComicPublication>({...doc.publication});
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const setField = <K extends keyof ComicPublication>(key: K, value: ComicPublication[K]) => {
+    setPub((prev) => ({...prev, [key]: value}));
+  };
+
+  const errors = useMemo(() => {
+    const errs: Partial<Record<'title' | 'author' | 'isbn' | 'publicationDate' | 'language', string>> = {};
+    if (!title.trim()) {
+      errs.title = 'Required for bookstore exports';
+    }
+    if (!pub.author.trim()) {
+      errs.author = 'Required for bookstore exports';
+    }
+    if (pub.isbn.trim() && !comicISBNValid(pub.isbn)) {
+      errs.isbn = 'Check digit does not match an ISBN-10 or ISBN-13';
+    }
+    if (pub.publicationDate.trim() && !comicDateValid(pub.publicationDate)) {
+      errs.publicationDate = 'Use YYYY, YYYY-MM, or YYYY-MM-DD';
+    }
+    const lang = (pub.language.trim() || comicDefaultLanguage).toLowerCase();
+    if (!languagePattern.test(lang)) {
+      errs.language = 'Use a BCP 47 tag such as "en" or "ja" or "pt-BR"';
+    }
+    return errs;
+  }, [title, pub]);
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    onSave(title.trim() || comicDefaultName, {
+      ...pub,
+      language: (pub.language.trim() || comicDefaultLanguage).toLowerCase(),
+      readingDirection: pub.readingDirection === comicReadingRTL ? comicReadingRTL : comicReadingLTR,
+    });
+    onClose();
+  };
+
+  return (
+    <div className="comic-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="comic-details-title" onClick={onClose}>
+      <form className="comic-modal" onSubmit={handleSubmit} onClick={(event) => event.stopPropagation()}>
+        <div className="comic-modal-head">
+          <h3 id="comic-details-title">Book Details</h3>
+          <button type="button" className="comic-modal-close" onClick={onClose} aria-label="Close">×</button>
+        </div>
+        <div className="comic-modal-body">
+          <p className="hint">
+            Metadata is saved with the comic and embedded into EPUB 3, PDF, and CBZ (ComicInfo.xml) exports. You can always save a draft without filling every field; bookstore exports check required fields before packaging.
+          </p>
+
+          <div className="comic-modal-grid">
+            <label className="comic-field">
+              <span>Title *</span>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Starlight Runner" />
+              {errors.title ? <span className="comic-field-note">{errors.title}</span> : null}
+            </label>
+            <label className="comic-field">
+              <span>Subtitle</span>
+              <input value={pub.subtitle} onChange={(e) => setField('subtitle', e.target.value)} placeholder="e.g. Issue One" />
+            </label>
+
+            <label className="comic-field">
+              <span>Author / Writer *</span>
+              <input value={pub.author} onChange={(e) => setField('author', e.target.value)} placeholder="Creator name" />
+              {errors.author ? <span className="comic-field-note">{errors.author}</span> : null}
+            </label>
+            <label className="comic-field">
+              <span>Illustrator / Artist</span>
+              <input value={pub.illustrator} onChange={(e) => setField('illustrator', e.target.value)} placeholder="Optional" />
+            </label>
+
+            <label className="comic-field">
+              <span>Publisher</span>
+              <input value={pub.publisher} onChange={(e) => setField('publisher', e.target.value)} placeholder="Imprint or self-published" />
+            </label>
+            <label className="comic-field">
+              <span>Reading Direction</span>
+              <select
+                value={pub.readingDirection}
+                onChange={(e) => setField('readingDirection', e.target.value as ComicReadingDirection)}
+              >
+                <option value="ltr">Left to Right (Western comics)</option>
+                <option value="rtl">Right to Left (Manga)</option>
+              </select>
+            </label>
+
+            <label className="comic-field">
+              <span>Series</span>
+              <input value={pub.series} onChange={(e) => setField('series', e.target.value)} placeholder="Optional series name" />
+            </label>
+            <label className="comic-field">
+              <span>Series Number</span>
+              <input value={pub.seriesNumber} onChange={(e) => setField('seriesNumber', e.target.value)} placeholder="e.g. 1" />
+            </label>
+
+            <label className="comic-field">
+              <span>Language (BCP 47)</span>
+              <input value={pub.language} onChange={(e) => setField('language', e.target.value)} placeholder="en" />
+              {errors.language ? <span className="comic-field-err">{errors.language}</span> : null}
+            </label>
+            <label className="comic-field">
+              <span>Publication Date</span>
+              <input value={pub.publicationDate} onChange={(e) => setField('publicationDate', e.target.value)} placeholder="YYYY-MM-DD" />
+              {errors.publicationDate ? <span className="comic-field-err">{errors.publicationDate}</span> : null}
+            </label>
+
+            <label className="comic-field">
+              <span>ISBN (10 or 13)</span>
+              <input value={pub.isbn} onChange={(e) => setField('isbn', e.target.value)} placeholder="Optional, e.g. 978-0-306-40615-7" />
+              {errors.isbn ? <span className="comic-field-err">{errors.isbn}</span> : null}
+            </label>
+            <label className="comic-field">
+              <span>Age Rating</span>
+              <input value={pub.ageRange} onChange={(e) => setField('ageRange', e.target.value)} placeholder="Everyone, Teen, Mature, Adult" />
+            </label>
+
+            <label className="comic-field">
+              <span>Copyright</span>
+              <input value={pub.copyright} onChange={(e) => setField('copyright', e.target.value)} placeholder="© 2026 Author Name" />
+            </label>
+            <label className="comic-field">
+              <span>Keywords (comma-separated)</span>
+              <input value={pub.keywords} onChange={(e) => setField('keywords', e.target.value)} placeholder="sci-fi, adventure, graphic novel" />
+            </label>
+          </div>
+
+          <label className="comic-field">
+            <span>Description / Blurb</span>
+            <textarea rows={3} value={pub.description} onChange={(e) => setField('description', e.target.value)} placeholder="Short bookstore synopsis" />
+          </label>
+
+          <label className="comic-field">
+            <span>AI Content Declaration</span>
+            <input
+              value={pub.aiContent}
+              onChange={(e) => setField('aiContent', e.target.value)}
+              placeholder="Optional disclosure (written to EPUB rights & CBZ notes)"
+            />
+          </label>
+        </div>
+        <div className="comic-modal-foot">
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="submit" className="editor-generate">Apply details</button>
+        </div>
+      </form>
+    </div>
+  );
+}

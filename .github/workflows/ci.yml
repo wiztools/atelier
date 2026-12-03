@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  go-and-frontend:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Check Go formatting
+        run: |
+          unformatted=$(gofmt -l *.go internal)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Go vet & test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Frontend install, model tests, and build
+        run: |
+          npm ci --prefix frontend
+          npm run test:comic-model --prefix frontend
+          npm run build --prefix frontend
+
+  epubcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Generate golden fixed-layout EPUBs
+        run: |
+          mkdir -p "$RUNNER_TEMP/golden-epubs"
+          ATELIER_EPUB_GOLDEN_DIR="$RUNNER_TEMP/golden-epubs" go test -v -run TestWriteGoldenForEPUBCheck ./internal/epubfxl
+
+      - name: Download EPUBCheck 5.4.0 and validate golden EPUBs
+        run: |
+          mkdir -p "$RUNNER_TEMP/epubcheck"
+          curl -fsSL -o "$RUNNER_TEMP/epubcheck/epubcheck.zip" \
+            "https://github.com/w3c/epubcheck/releases/download/v5.4.0/epubcheck-5.4.0.zip"
+          unzip -q "$RUNNER_TEMP/epubcheck/epubcheck.zip" -d "$RUNNER_TEMP/epubcheck"
+          for epub in "$RUNNER_TEMP"/golden-epubs/*.epub; do
+            echo "Validating $epub"
+            java -jar "$RUNNER_TEMP/epubcheck/epubcheck-5.4.0/epubcheck.jar" "$epub"
+          done

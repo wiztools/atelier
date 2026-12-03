@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	github.com/wailsapp/wails/v2 v2.15.0
 	github.com/zalando/go-keyring v0.2.8
+	golang.org/x/image v0.43.0
 )
 
 require (

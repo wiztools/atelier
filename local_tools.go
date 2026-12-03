@@ -131,13 +131,23 @@ var imagemagickBinarySpec = localBinarySpec{
 	},
 }
 
+// epubcheckBinarySpec describes the optional W3C EPUBCheck CLI — full EPUB 3.3
+// conformance validation during comic publishing exports (comic_publish_pack.go).
+var epubcheckBinarySpec = localBinarySpec{
+	key:   "epubcheck",
+	label: "EPUBCheck",
+	candidates: []localBinaryCandidate{
+		{name: "epubcheck", flavor: "epubcheck"},
+	},
+}
+
 // knownLocalBinaries is the registry of local CLI media tools. whisper powers
 // local transcription; ffmpeg/ffprobe power the local media transforms; sips
-// and ImageMagick power the local image tools — add a spec here and
-// detection, the Settings status report, and the per-binary config override
-// plumbing all pick it up without further changes. Only the tool-specific
-// executor is new code.
-var knownLocalBinaries = []localBinarySpec{whisperBinarySpec, ffmpegBinarySpec, ffprobeBinarySpec, sipsBinarySpec, imagemagickBinarySpec}
+// and ImageMagick power the local image tools; epubcheck validates exported
+// comic EPUBs — add a spec here and detection, the Settings status report, and
+// the per-binary config override plumbing all pick it up without further
+// changes. Only the tool-specific executor is new code.
+var knownLocalBinaries = []localBinarySpec{whisperBinarySpec, ffmpegBinarySpec, ffprobeBinarySpec, sipsBinarySpec, imagemagickBinarySpec, epubcheckBinarySpec}
 
 // localBinaryLookPath is the seam tests stub to keep binary detection
 // hermetic: without it, every test that builds a tool registry would register
@@ -242,6 +252,12 @@ func resolveLocalImageMagickBinary(config AppConfig) (resolvedLocalBinary, bool)
 	return resolveLocalBinary(imagemagickBinarySpec, config.Providers.Local.Magick.Binary)
 }
 
+// resolveLocalEPUBCheckBinary detects the optional EPUBCheck CLI: the
+// configured override if set, else "epubcheck" on PATH.
+func resolveLocalEPUBCheckBinary(config AppConfig) (resolvedLocalBinary, bool) {
+	return resolveLocalBinary(epubcheckBinarySpec, config.Providers.Local.EPUBCheck.Binary)
+}
+
 // LocalToolOverrides lets the Settings UI reflect unsaved edits: binary
 // overrides keyed by tool id ("whisper"), each replacing the saved config
 // value for detection only.
@@ -324,6 +340,8 @@ func configuredLocalBinaryOverride(config AppConfig, key string) string {
 		return config.Providers.Local.Sips.Binary
 	case imagemagickBinarySpec.key:
 		return config.Providers.Local.Magick.Binary
+	case epubcheckBinarySpec.key:
+		return config.Providers.Local.EPUBCheck.Binary
 	default:
 		return ""
 	}
@@ -346,6 +364,8 @@ func localBinaryFoundDetail(resolved resolvedLocalBinary) string {
 		dialect = "ImageMagick 7 `magick` CLI"
 	case localMagickFlavorIM6:
 		dialect = "ImageMagick 6 `convert` CLI"
+	case "epubcheck":
+		dialect = "W3C EPUBCheck CLI"
 	}
 	source := "detected on PATH"
 	if resolved.source == localBinarySourceConfig {
@@ -381,6 +401,8 @@ func localBinaryMissingDetail(spec localBinarySpec) string {
 			detail = "Install one to enable local image editing — every image tool rides ImageMagick on this platform"
 		}
 		return "No ImageMagick CLI found on the PATH. " + detail + ": " + packageInstallHint("imagemagick", "ImageMagick") + "."
+	case epubcheckBinarySpec.key:
+		return "No epubcheck CLI found on the PATH. Optional — comic EPUB exports always run Atelier's built-in structural check; install EPUBCheck (" + packageInstallHint("epubcheck", "epubcheck") + ") for full bookstore conformance validation."
 	default:
 		return fmt.Sprintf("%s was not found on the PATH.", spec.label)
 	}

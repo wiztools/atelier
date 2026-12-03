@@ -407,6 +407,18 @@ export namespace main {
 	        this.audioProvider = source["audioProvider"];
 	    }
 	}
+	export class ConfigLocalEPUBCheck {
+	    binary?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfigLocalEPUBCheck(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.binary = source["binary"];
+	    }
+	}
 	export class ConfigLocalImageMagick {
 	    binary?: string;
 	
@@ -479,6 +491,7 @@ export namespace main {
 	    ffprobe: ConfigLocalFFprobe;
 	    sips: ConfigLocalSips;
 	    magick: ConfigLocalImageMagick;
+	    epubcheck: ConfigLocalEPUBCheck;
 	
 	    static createFrom(source: any = {}) {
 	        return new ConfigLocalProviders(source);
@@ -491,6 +504,7 @@ export namespace main {
 	        this.ffprobe = this.convertValues(source["ffprobe"], ConfigLocalFFprobe);
 	        this.sips = this.convertValues(source["sips"], ConfigLocalSips);
 	        this.magick = this.convertValues(source["magick"], ConfigLocalImageMagick);
+	        this.epubcheck = this.convertValues(source["epubcheck"], ConfigLocalEPUBCheck);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1270,6 +1284,68 @@ export namespace main {
 	        this.userMarkdowns = source["userMarkdowns"];
 	    }
 	}
+	export class ComicCoverPreset {
+	    name: string;
+	    label: string;
+	    width: number;
+	    height: number;
+	    note: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicCoverPreset(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.label = source["label"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	        this.note = source["note"];
+	    }
+	}
+	export class ComicPublication {
+	    subtitle?: string;
+	    author?: string;
+	    illustrator?: string;
+	    publisher?: string;
+	    description?: string;
+	    series?: string;
+	    seriesNumber?: string;
+	    language?: string;
+	    publicationDate?: string;
+	    copyright?: string;
+	    isbn?: string;
+	    keywords?: string;
+	    ageRange?: string;
+	    readingDirection?: string;
+	    aiContent?: string;
+	    identifier?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicPublication(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.subtitle = source["subtitle"];
+	        this.author = source["author"];
+	        this.illustrator = source["illustrator"];
+	        this.publisher = source["publisher"];
+	        this.description = source["description"];
+	        this.series = source["series"];
+	        this.seriesNumber = source["seriesNumber"];
+	        this.language = source["language"];
+	        this.publicationDate = source["publicationDate"];
+	        this.copyright = source["copyright"];
+	        this.isbn = source["isbn"];
+	        this.keywords = source["keywords"];
+	        this.ageRange = source["ageRange"];
+	        this.readingDirection = source["readingDirection"];
+	        this.aiContent = source["aiContent"];
+	        this.identifier = source["identifier"];
+	    }
+	}
 	export class ComicStyle {
 	    gutter?: number;
 	    border?: number;
@@ -1458,6 +1534,8 @@ export namespace main {
 	    id: string;
 	    aspect?: string;
 	    customAspect?: number;
+	    role?: string;
+	    alt?: string;
 	    panels: ComicPanel[];
 	    texts: ComicText[];
 	
@@ -1470,6 +1548,8 @@ export namespace main {
 	        this.id = source["id"];
 	        this.aspect = source["aspect"];
 	        this.customAspect = source["customAspect"];
+	        this.role = source["role"];
+	        this.alt = source["alt"];
 	        this.panels = this.convertValues(source["panels"], ComicPanel);
 	        this.texts = this.convertValues(source["texts"], ComicText);
 	    }
@@ -1498,6 +1578,7 @@ export namespace main {
 	    pages: ComicPage[];
 	    unplaced: ComicMediaRef[];
 	    style: ComicStyle;
+	    publication?: ComicPublication;
 	
 	    static createFrom(source: any = {}) {
 	        return new ComicDoc(source);
@@ -1510,6 +1591,7 @@ export namespace main {
 	        this.pages = this.convertValues(source["pages"], ComicPage);
 	        this.unplaced = this.convertValues(source["unplaced"], ComicMediaRef);
 	        this.style = this.convertValues(source["style"], ComicStyle);
+	        this.publication = this.convertValues(source["publication"], ComicPublication);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1530,6 +1612,146 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ComicExportFile {
+	    path: string;
+	    kind: string;
+	    bytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicExportFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.kind = source["kind"];
+	        this.bytes = source["bytes"];
+	    }
+	}
+	export class ComicExportRender {
+	    id: string;
+	    pageId: string;
+	    label: string;
+	    width: number;
+	    height: number;
+	    cover?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicExportRender(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.pageId = source["pageId"];
+	        this.label = source["label"];
+	        this.width = source["width"];
+	        this.height = source["height"];
+	        this.cover = source["cover"];
+	    }
+	}
+	export class ComicExportOperation {
+	    id: string;
+	    conversationId: string;
+	    artifactId: string;
+	    status: string;
+	    stage: string;
+	    done: number;
+	    total: number;
+	    expected: number;
+	    received: number;
+	    renders: ComicExportRender[];
+	    warnings: string[];
+	    validation: string[];
+	    files: ComicExportFile[];
+	    outputDir: string;
+	    error?: string;
+	    startedAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicExportOperation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.conversationId = source["conversationId"];
+	        this.artifactId = source["artifactId"];
+	        this.status = source["status"];
+	        this.stage = source["stage"];
+	        this.done = source["done"];
+	        this.total = source["total"];
+	        this.expected = source["expected"];
+	        this.received = source["received"];
+	        this.renders = this.convertValues(source["renders"], ComicExportRender);
+	        this.warnings = source["warnings"];
+	        this.validation = source["validation"];
+	        this.files = this.convertValues(source["files"], ComicExportFile);
+	        this.outputDir = source["outputDir"];
+	        this.error = source["error"];
+	        this.startedAt = source["startedAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class ComicExportRequest {
+	    conversationId: string;
+	    artifactId: string;
+	    formats: string[];
+	    outputDir: string;
+	    baseName?: string;
+	    overwrite?: boolean;
+	    longEdge?: number;
+	    jpegQuality?: number;
+	    coverPreset?: string;
+	    coverFormat?: string;
+	    allowUpscale?: boolean;
+	    pageFormat?: string;
+	    pagePrefix?: string;
+	    includeCover: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicExportRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.conversationId = source["conversationId"];
+	        this.artifactId = source["artifactId"];
+	        this.formats = source["formats"];
+	        this.outputDir = source["outputDir"];
+	        this.baseName = source["baseName"];
+	        this.overwrite = source["overwrite"];
+	        this.longEdge = source["longEdge"];
+	        this.jpegQuality = source["jpegQuality"];
+	        this.coverPreset = source["coverPreset"];
+	        this.coverFormat = source["coverFormat"];
+	        this.allowUpscale = source["allowUpscale"];
+	        this.pageFormat = source["pageFormat"];
+	        this.pagePrefix = source["pagePrefix"];
+	        this.includeCover = source["includeCover"];
+	    }
+	}
+	
 	
 	
 	
@@ -2008,6 +2230,7 @@ export namespace main {
 		    return a;
 		}
 	}
+	
 	
 	
 	
@@ -3010,6 +3233,7 @@ export namespace main {
 	    voice?: string;
 	    style?: string;
 	    emotion?: string;
+	    filter?: string;
 	    direction?: string;
 	    lyrics?: string;
 	    cloneVoice?: boolean;
@@ -3084,6 +3308,7 @@ export namespace main {
 	        this.voice = source["voice"];
 	        this.style = source["style"];
 	        this.emotion = source["emotion"];
+	        this.filter = source["filter"];
 	        this.direction = source["direction"];
 	        this.lyrics = source["lyrics"];
 	        this.cloneVoice = source["cloneVoice"];
@@ -3189,6 +3414,40 @@ export namespace main {
 	        this.sourceDigest = source["sourceDigest"];
 	        this.libraryId = source["libraryId"];
 	        this.lifecycle = this.convertValues(source["lifecycle"], EditorSaveLifecycle);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ImportedComicImages {
+	    refs: ComicMediaRef[];
+	    warnings: string[];
+	    wroteToConversation?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportedComicImages(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.refs = this.convertValues(source["refs"], ComicMediaRef);
+	        this.warnings = source["warnings"];
+	        this.wroteToConversation = source["wroteToConversation"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -4022,6 +4281,9 @@ export namespace main {
 	    libraryId?: string;
 	    name?: string;
 	    artifactIds: string[];
+	    layout?: string;
+	    pageAspect?: string;
+	    fit?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new SeedComicRequest(source);
@@ -4033,6 +4295,9 @@ export namespace main {
 	        this.libraryId = source["libraryId"];
 	        this.name = source["name"];
 	        this.artifactIds = source["artifactIds"];
+	        this.layout = source["layout"];
+	        this.pageAspect = source["pageAspect"];
+	        this.fit = source["fit"];
 	    }
 	}
 	export class SeedCompositionRequest {

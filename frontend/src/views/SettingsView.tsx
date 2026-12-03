@@ -590,6 +590,35 @@ export function SettingsView({app}: {app: AppModel}) {
                     ) : null}
                   </div>
                 </section>
+
+                <section className="settings-section">
+                  <h3>
+                    Publishing Tools (EPUBCheck){' '}
+                    <InfoHint
+                      label="EPUBCheck"
+                      text="Optional W3C EPUBCheck validator for comic book EPUB 3 exports. Atelier always runs its built-in structural check; installing EPUBCheck (`brew install epubcheck`) adds full bookstore conformance checks on every EPUB export."
+                    />
+                  </h3>
+                  <div className="settings-rows">
+                    <div className="field">
+                      <div className="field-label-row">
+                        <label htmlFor="epubcheck-binary">EPUBCheck Binary</label>
+                        {app.epubcheckStatus?.detail ? (
+                          <InfoHint label="EPUBCheck binary detection" text={app.epubcheckStatus.detail} />
+                        ) : null}
+                      </div>
+                      <input
+                        id="epubcheck-binary"
+                        value={app.epubcheckBinary}
+                        onChange={(event) => app.setEpubcheckBinary(event.target.value)}
+                        placeholder={app.epubcheckStatus?.path || 'auto-detect on PATH: epubcheck'}
+                      />
+                    </div>
+                    {!app.epubcheckStatus?.available ? (
+                      <span className="hint">{app.epubcheckStatus?.detail ?? 'Detecting local tools…'}</span>
+                    ) : null}
+                  </div>
+                </section>
                 </>
                 ) : null}
 

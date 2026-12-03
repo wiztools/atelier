@@ -141,7 +141,7 @@ export function useAppModel() {
     falVideoExtendModel, falVideoImageModel, falVideoKeyframeModel, falVideoModel, falVideoMotionModel, falVideoCharacterModel,
     falVideoReframeModel, falVideoRestyleModel, falVideoUpscaleModel, falVoiceDesignModel, falVoiceChangerModel, ffmpegBinary,
     ffprobeBinary, globalModelSelection, harnessModel, harnessModels, harnessProvider, imageAspectRatio,
-    imageModel, imageProvider, imageSizePreset, imageSteps, inpaintProvider, lipsyncProvider, characterProvider, magickBinary,
+    imageModel, imageProvider, imageSizePreset, imageSteps, inpaintProvider, lipsyncProvider, characterProvider, magickBinary, epubcheckBinary,
     mediaTimeoutMinutes, model, ollamaNumCtx, ollamaSpeechModel, openaiCompatibleBaseURL,
     openaiCompatibleModel, patchSettingsModelSelection, primaryModels, primaryProvider,
     replicateAudioExtendModel, replicateImageEditModel, replicateInpaintModel, replicateLipsyncImageModel,
@@ -153,7 +153,7 @@ export function useAppModel() {
     replicateVideoImageModel, replicateVideoModel, replicateVideoReframeModel, replicateVideoRestyleModel,
     replicateVideoUpscaleModel, setAirplaneMode, setBaseURL, setConfigLoaded, setFfmpegBinary,
     setFfprobeBinary, setHarnessModels, setHarnessProvider, setImageProvider, setLipsyncProvider,
-    setMagickBinary, setMediaTimeoutMinutes, setModel, setOllamaNumCtx, setOpenaiCompatibleBaseURL,
+    setMagickBinary, setEpubcheckBinary, setMediaTimeoutMinutes, setModel, setOllamaNumCtx, setOpenaiCompatibleBaseURL,
     setPrimaryModels, setPrimaryProvider, setSipsBinary, setSoundDuration, setSystem,
     setTranscriptionProvider, setVideoDuration, setVideoProvider, setWhisperBinary, setWhisperChunkMinutes,
     setWhisperModel, setWhisperVADModel, sipsBinary, soundDuration, speechProvider, storageConfig, system,
@@ -233,11 +233,12 @@ export function useAppModel() {
     ffprobeStatus,
     localToolsDetecting,
     magickStatus,
+    epubcheckStatus,
     redetectLocalTools,
     setLocalToolsReport,
     sipsStatus,
     whisperStatus,
-  } = useLocalTools({configLoaded, whisperBinary, ffmpegBinary, ffprobeBinary, sipsBinary, magickBinary});
+  } = useLocalTools({configLoaded, whisperBinary, ffmpegBinary, ffprobeBinary, sipsBinary, magickBinary, epubcheckBinary});
   const [assetsRefreshTick, setAssetsRefreshTick] = useState(0);
   const [libraryUploadsBusy, setLibraryUploadsBusy] = useState(false);
   const [activeConversationID, setActiveConversationID] = useState('');
@@ -2746,6 +2747,7 @@ export function useAppModel() {
     openaiCompatibleHasKey,
     airplaneMode,
     setMagickBinary,
+    setEpubcheckBinary,
     setWhisperBinary,
     setAirplaneMode,
     setOpenaiCompatibleBaseURL,
@@ -2762,6 +2764,7 @@ export function useAppModel() {
     toolConfig,
     inpaintProvider,
     magickBinary,
+    epubcheckBinary,
     videoDuration,
     storageConfig,
     setOllamaNumCtx,
@@ -2794,6 +2797,7 @@ export function useAppModel() {
     ffprobeStatus,
     ffmpegStatus,
     magickStatus,
+    epubcheckStatus,
     sipsStatus,
     whisperStatus,
     activeConversationID,

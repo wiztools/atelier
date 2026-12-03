@@ -71,9 +71,15 @@ type App struct {
 	compositionRenders       map[string]*compositionRenderRun
 	compositionRenderHistory map[string]CompositionRenderOperation
 	compositionRendersMu     sync.Mutex
-	videoPreviewMu           sync.Mutex
-	videoPreviewJobs         map[string]*videoPreviewJob
-	videoSourcePreviews      map[string]EditSourceInfo
+	// comicExports tracks the comic editor's in-flight publishing exports keyed
+	// by operation ID (comic_publish.go): the one-export-per-conversation guard
+	// and CancelComicExport's handle. comicExportsMu guards both maps.
+	comicExports        map[string]*comicExportRun
+	comicExportHistory  map[string]ComicExportOperation
+	comicExportsMu      sync.Mutex
+	videoPreviewMu      sync.Mutex
+	videoPreviewJobs    map[string]*videoPreviewJob
+	videoSourcePreviews map[string]EditSourceInfo
 	// editSubmitMu serializes submit-time validation, persistence, and
 	// in-flight registration. Without it, two quick submits into the same
 	// session could both pass the running check before either registered.
@@ -111,6 +117,8 @@ func NewApp() *App {
 		editOps:                  map[string]*editOpRun{},
 		compositionRenders:       map[string]*compositionRenderRun{},
 		compositionRenderHistory: map[string]CompositionRenderOperation{},
+		comicExports:             map[string]*comicExportRun{},
+		comicExportHistory:       map[string]ComicExportOperation{},
 		videoPreviewJobs:         map[string]*videoPreviewJob{},
 		videoSourcePreviews:      map[string]EditSourceInfo{},
 		falPricing:               newFalPricingCache(),
@@ -137,6 +145,7 @@ func (a *App) startup(ctx context.Context) {
 	cleanupVideoEditStaging()
 	cleanupAudioEditStaging()
 	cleanupCompositionPreviews()
+	cleanupComicExportStaging()
 	a.startUpdateScheduler(ctx)
 }
 
@@ -187,6 +196,7 @@ func (a *App) shutdown(_ context.Context) {
 		render.cancel()
 	}
 	a.compositionRendersMu.Unlock()
+	a.cancelComicExports()
 	deadline := time.Now().Add(2 * time.Second)
 	for a.anyEditOperationActive() && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

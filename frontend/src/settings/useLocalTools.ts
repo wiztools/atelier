@@ -7,13 +7,14 @@ import {main} from '../../wailsjs/go/models';
 // flag, and each binary's status for the Settings rows. A changed override
 // re-probes after a short debounce, so the statuses track an unsaved edit; the
 // startup probe rides loadConfig, which writes the report through its setter.
-function useLocalTools({configLoaded, whisperBinary, ffmpegBinary, ffprobeBinary, sipsBinary, magickBinary}: {
+function useLocalTools({configLoaded, whisperBinary, ffmpegBinary, ffprobeBinary, sipsBinary, magickBinary, epubcheckBinary}: {
   configLoaded: boolean;
   whisperBinary: string;
   ffmpegBinary: string;
   ffprobeBinary: string;
   sipsBinary: string;
   magickBinary: string;
+  epubcheckBinary: string;
 }) {
   const [localToolsReport, setLocalToolsReport] = useState<main.LocalToolsReport | null>(null);
   // The Local Tools tab's Re-detect button bumps the nonce so detection
@@ -32,13 +33,13 @@ function useLocalTools({configLoaded, whisperBinary, ffmpegBinary, ffprobeBinary
       return;
     }
     const timer = window.setTimeout(() => {
-      DetectLocalTools(new main.LocalToolOverrides({binaries: {whisper: whisperBinary, ffmpeg: ffmpegBinary, ffprobe: ffprobeBinary, sips: sipsBinary, imagemagick: magickBinary}}))
+      DetectLocalTools(new main.LocalToolOverrides({binaries: {whisper: whisperBinary, ffmpeg: ffmpegBinary, ffprobe: ffprobeBinary, sips: sipsBinary, imagemagick: magickBinary, epubcheck: epubcheckBinary}}))
         .then((report) => setLocalToolsReport(report))
         .catch(() => setLocalToolsReport(null))
         .finally(() => setLocalToolsDetecting(false));
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [configLoaded, whisperBinary, ffmpegBinary, ffprobeBinary, sipsBinary, magickBinary, localToolsDetectNonce]);
+  }, [configLoaded, whisperBinary, ffmpegBinary, ffprobeBinary, sipsBinary, magickBinary, epubcheckBinary, localToolsDetectNonce]);
 
   const redetectLocalTools = () => {
     setLocalToolsDetecting(true);
@@ -67,7 +68,13 @@ function useLocalTools({configLoaded, whisperBinary, ffmpegBinary, ffprobeBinary
     [localToolsReport],
   );
 
+  const epubcheckStatus = useMemo(
+    () => localToolsReport?.binaries?.find((entry) => entry.key === 'epubcheck') ?? null,
+    [localToolsReport],
+  );
+
   return {
+    epubcheckStatus,
     ffmpegStatus,
     ffprobeStatus,
     localToolsDetecting,

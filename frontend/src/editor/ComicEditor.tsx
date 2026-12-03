@@ -1,17 +1,35 @@
 import {useEffect, useMemo, useRef, useState} from 'react';
 import * as AppBindings from '../../wailsjs/go/main/App';
-import {AdoptComicPagePNG, ExportComicPDF, SaveComic, SaveComicEdit, SaveComicPDF, SaveImage} from '../../wailsjs/go/main/App';
+import {
+  AdoptComicPagePNG,
+  ExportComicPDF,
+  ImportComicImages,
+  ListComicExports,
+  SaveComic,
+  SaveComicEdit,
+  SaveComicPDF,
+  SaveImage,
+  SubmitComicExport,
+  SubmitComicExportPage,
+} from '../../wailsjs/go/main/App';
 import {main} from '../../wailsjs/go/models';
+import {EventsOn} from '../../wailsjs/runtime/runtime';
+import comicFontURL from '../assets/fonts/ComicNeue-Bold.ttf?url';
 import {notifyError, notifySuccess, trackSave} from '../notifications';
+import {ComicDetailsDialog} from './ComicDetailsDialog';
+import {ComicExportDialog, ComicPublishOptions} from './ComicExportDialog';
 import {EditsPanel} from './EditsPanel';
 import {EditorHeader} from './EditorHeader';
 import {MediaPicker} from './MediaPicker';
 import {
   ComicDoc,
   ComicMediaRef,
+  ComicPageRole,
   ComicPoint,
+  ComicPublication,
   ComicText,
   ComicTextKind,
+  addImagePages,
   addPage,
   addText,
   addPanel,
@@ -23,6 +41,7 @@ import {
   comicGridPanels,
   comicGutterMax,
   comicImagePlacement,
+  comicMaxPages,
   comicMaxPanelVertices,
   comicPageAspect,
   comicPageSize,
@@ -31,6 +50,8 @@ import {
   comicBalloonTailBase,
   comicProblems,
   comicRectPoints,
+  comicRoleBackCover,
+  comicRoleFrontCover,
   comicSFXPoints,
   comicTextDefaults,
   comicTextKinds,
@@ -43,8 +64,11 @@ import {
   removeText,
   removeUnplacedImage,
   renameComic,
+  reorderPage,
   sameComicDoc,
+  setPageAlt,
   setPageAspect,
+  setPageRole,
   setPanelFit,
   setPanelFocus,
   setPanelImage,
@@ -57,6 +81,7 @@ import {
   setTextTail,
   setComicStyle,
   toWireDoc,
+  updatePublication,
   validPanelGeometry,
 } from './comicModel';
 import './comicEditor.css';
@@ -328,10 +353,7 @@ export function ComicEditor(props: {
         if (props.libraryID) {
           const libraryAssets = asArray(await AppBindings.ListLibraryAssets(props.libraryID));
           const seen = new Set(combined.map((asset) => asset.id));
-          // Uploaded library records (role "upload") stay out: their ast_ ids
-          // resolve through the library store, not a conversation artifact,
-          // which ResolveComicMedia cannot measure yet.
-          combined = [...combined, ...libraryAssets.filter((asset) => !seen.has(asset.id) && asset.role !== 'upload')];
+          combined = [...combined, ...libraryAssets.filter((asset) => !seen.has(asset.id))];
         }
         if (!cancelled) {
           setMediaAssets(combined.filter((asset) => asset.kind === 'image'));
@@ -724,7 +746,27 @@ export function ComicEditor(props: {
         }
         return;
       }
-      if (typing) {
+      if (typing || detailsOpen || publishOpen) {
+        return;
+      }
+      if (event.key === '[' || ((event.metaKey || event.ctrlKey) && event.key === 'ArrowLeft')) {
+        const idx = docRef.current.pages.findIndex((p) => p.id === activePageID);
+        if (idx > 0) {
+          event.preventDefault();
+          setActivePageID(docRef.current.pages[idx - 1].id);
+          setSelection({kind: 'doc'});
+          setDraftPoints([]);
+        }
+        return;
+      }
+      if (event.key === ']' || ((event.metaKey || event.ctrlKey) && event.key === 'ArrowRight')) {
+        const idx = docRef.current.pages.findIndex((p) => p.id === activePageID);
+        if (idx >= 0 && idx < docRef.current.pages.length - 1) {
+          event.preventDefault();
+          setActivePageID(docRef.current.pages[idx + 1].id);
+          setSelection({kind: 'doc'});
+          setDraftPoints([]);
+        }
         return;
       }
       if (event.key === 'Escape') {
@@ -859,64 +901,114 @@ export function ComicEditor(props: {
     })));
   };
 
-  // COMIC_EXPORT_SVG_STYLE is the style block injected into the serialized
-  // page: a standalone SVG image carries no stylesheet, so the classes the
-  // editor draws with are restated here (the border widths already ride the
-  // elements as inline styles).
-  const COMIC_EXPORT_SVG_STYLE = `
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [importingImages, setImportingImages] = useState(false);
+  const [dragPageIndex, setDragPageIndex] = useState<number | null>(null);
+  const [dragOverPageIndex, setDragOverPageIndex] = useState<number | null>(null);
+  const [publishOp, setPublishOp] = useState<main.ComicExportOperation | null>(null);
+  const [publishBusy, setPublishBusy] = useState(false);
+  const [publishError, setPublishError] = useState('');
+  const publishOpStatusRef = useRef<string>('');
+  const comicFontDataURLRef = useRef<string>('');
+
+  useEffect(() => {
+    const onUpdate = (op: main.ComicExportOperation) => {
+      if (!op || op.conversationId !== conversationIDRef.current) {
+        return;
+      }
+      publishOpStatusRef.current = op.status;
+      setPublishOp(op);
+    };
+    const off = EventsOn('atelier:comic-export', onUpdate);
+    if (conversationID) {
+      ListComicExports(conversationID)
+        .then((ops) => {
+          if (Array.isArray(ops) && ops.length > 0) {
+            publishOpStatusRef.current = ops[0].status;
+            setPublishOp(ops[0]);
+          }
+        })
+        .catch(() => {});
+    }
+    return off;
+  }, [conversationID]);
+
+  const loadComicFontDataURL = async (): Promise<string> => {
+    if (comicFontDataURLRef.current) {
+      return comicFontDataURLRef.current;
+    }
+    const response = await fetch(comicFontURL);
+    if (!response.ok) {
+      return '';
+    }
+    const blob = await response.blob();
+    const dataURL = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('could not read bundled font'));
+      reader.readAsDataURL(blob);
+    });
+    comicFontDataURLRef.current = dataURL;
+    return dataURL;
+  };
+
+  const buildComicExportSVGStyle = (fontDataURL: string) => `
+${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") format("truetype");font-weight:700;font-style:normal}` : ''}
 .comic-page-bg{fill:#ffffff}
 .comic-panel-bg{fill:#f4f4f0}
 .comic-panel-bg.selected{fill:#f4f4f0}
 .comic-panel-border{fill:none;stroke:#111111;stroke-linejoin:miter}
 .comic-text-shape{fill:#ffffff;stroke:#111111;stroke-width:3;stroke-linejoin:round}
-.comic-text-content{font-family:"Comic Sans MS","Chalkboard SE","Segoe Print",sans-serif;font-weight:700;fill:#111111;text-anchor:middle;dominant-baseline:central}
+.comic-text-content{font-family:"Comic Neue","Helvetica Neue",Arial,sans-serif;font-weight:700;fill:#111111;text-anchor:middle;dominant-baseline:central}
 `;
 
   // rasterizePagePNG serializes the live page SVG (editing chrome stripped,
-  // panel art inlined as data URLs) and rasterizes it through a canvas at
-  // 2× page width. The inlining is the load-bearing step: a data:-URI SVG
-  // renders in a restricted context that loads NO external references, so
-  // the editor's relative /atelier-artifact hrefs would silently drop every
-  // panel image out of the export.
+  // panel art and the bundled lettering font inlined as data URLs) and
+  // rasterizes it through a canvas at the requested pixel dimensions (or 2×
+  // page width by default).
   const panelArtDataURLCache = useRef(new Map<string, string>());
-  const rasterizePagePNG = async (): Promise<string> => {
+  const rasterizePagePNG = async (targetWidth?: number, targetHeight?: number): Promise<string> => {
     const svg = svgRef.current;
-    if (!svg || !page) {
+    if (!svg) {
       throw new Error('no page is on the stage');
     }
     const clone = svg.cloneNode(true) as SVGSVGElement;
     clone.querySelectorAll('.comic-vertex, .comic-edge-midpoint, .comic-tail-handle, .comic-rect-preview, .comic-polygon-preview').forEach((node) => node.remove());
     const imageNodes = Array.from(clone.querySelectorAll('image'));
-    await Promise.all(imageNodes.map(async (node) => {
-      const href = node.getAttribute('href') || node.getAttribute('xlink:href') || '';
-      if (!href || href.startsWith('data:')) {
-        return;
-      }
-      let dataURL = panelArtDataURLCache.current.get(href);
-      if (!dataURL) {
-        const response = await fetch(href);
-        if (!response.ok) {
-          return; // a missing file leaves the panel empty, the editor's own missing state
+    const [fontDataURL] = await Promise.all([
+      loadComicFontDataURL().catch(() => ''),
+      ...imageNodes.map(async (node) => {
+        const href = node.getAttribute('href') || node.getAttribute('xlink:href') || '';
+        if (!href || href.startsWith('data:')) {
+          return;
         }
-        const blob = await response.blob();
-        dataURL = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(new Error('the panel art could not be read'));
-          reader.readAsDataURL(blob);
-        });
-        panelArtDataURLCache.current.set(href, dataURL);
-      }
-      node.setAttribute('href', dataURL);
-      node.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', dataURL);
-    }));
+        let dataURL = panelArtDataURLCache.current.get(href);
+        if (!dataURL) {
+          const response = await fetch(href);
+          if (!response.ok) {
+            return; // a missing file leaves the panel empty, the editor's own missing state
+          }
+          const blob = await response.blob();
+          dataURL = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error('the panel art could not be read'));
+            reader.readAsDataURL(blob);
+          });
+          panelArtDataURLCache.current.set(href, dataURL);
+        }
+        node.setAttribute('href', dataURL);
+        node.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', dataURL);
+      }),
+    ]);
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    const width = pageSize.width * 2;
-    const height = pageSize.height * 2;
+    const width = targetWidth && targetWidth > 0 ? targetWidth : pageSize.width * 2;
+    const height = targetHeight && targetHeight > 0 ? targetHeight : pageSize.height * 2;
     clone.setAttribute('width', String(width));
     clone.setAttribute('height', String(height));
     const style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-    style.textContent = COMIC_EXPORT_SVG_STYLE;
+    style.textContent = buildComicExportSVGStyle(fontDataURL);
     clone.insertBefore(style, clone.firstChild);
     const xml = new XMLSerializer().serializeToString(clone);
     const image = new Image();
@@ -937,6 +1029,115 @@ export function ComicEditor(props: {
     ctx.drawImage(image, 0, 0, width, height);
     const dataURL = canvas.toDataURL('image/png');
     return dataURL.substring(dataURL.indexOf(',') + 1);
+  };
+
+  // waitForStagePage waits until React commits the requested page onto svgRef
+  // plus two paint frames so the viewBox and panel geometry match it.
+  const waitForStagePage = async (pageID: string): Promise<void> => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if (svgRef.current?.dataset.pageId === pageID) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        return;
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+    throw new Error(`stage did not switch to page ${pageID}`);
+  };
+
+  const importDiskImages = async (asPages: boolean) => {
+    if (importingImages) return;
+    setImportingImages(true);
+    try {
+      const result = await ImportComicImages(main.SeedComicRequest.createFrom({
+        conversationId: conversationIDRef.current,
+        libraryId: props.libraryID ?? '',
+      }));
+      const refs = asArray(result?.refs).map(normalizeComicRef);
+      if (refs.length > 0) {
+        if (asPages) {
+          const prevCount = docRef.current.pages.length;
+          const next = addImagePages(docRef.current, refs, 'original', 'contain');
+          commit(next);
+          if (next.pages.length > prevCount) {
+            const firstNew = next.pages.find((p) => !docRef.current.pages.some((old) => old.id === p.id));
+            if (firstNew) setActivePageID(firstNew.id);
+          }
+          notifySuccess('Imported pages', {message: `Added ${refs.length} image ${refs.length === 1 ? 'page' : 'pages'}.`});
+        } else {
+          let next = docRef.current;
+          for (const ref of refs) {
+            next = addUnplacedImage(next, ref);
+          }
+          commit(next);
+          notifySuccess('Imported art', {message: `Added ${refs.length} ${refs.length === 1 ? 'image' : 'images'} to the art tray.`});
+        }
+        if (result?.wroteToConversation) {
+          props.onSavedToConversation?.(conversationIDRef.current);
+        }
+      }
+      const warnings = asArray(result?.warnings);
+      if (warnings.length > 0) {
+        notifyError('Some images were skipped', warnings.join('\n'));
+      }
+    } catch (error) {
+      notifyError("Couldn't import images", error);
+    } finally {
+      setImportingImages(false);
+    }
+  };
+
+  const startPublishingExport = async (options: ComicPublishOptions) => {
+    setPublishBusy(true);
+    setPublishError('');
+    const originalPageID = activePageID;
+    try {
+      let revisionID = activeArtifactID;
+      if (dirty || !revisionID) {
+        revisionID = await persistRevision();
+      }
+      const op = await SubmitComicExport(main.ComicExportRequest.createFrom({
+        conversationId: conversationIDRef.current,
+        artifactId: revisionID,
+        formats: options.formats,
+        outputDir: options.outputDir,
+        baseName: options.baseName,
+        overwrite: options.overwrite,
+        longEdge: options.longEdge,
+        jpegQuality: options.jpegQuality,
+        coverPreset: options.coverPreset,
+        coverFormat: options.coverFormat,
+        allowUpscale: options.allowUpscale,
+        pageFormat: options.pageFormat,
+        includeCover: options.includeCover,
+      }));
+      publishOpStatusRef.current = op.status;
+      setPublishOp(op);
+
+      const owed = asArray(op.renders);
+      for (const render of owed) {
+        if (
+          publishOpStatusRef.current === 'cancelled' ||
+          publishOpStatusRef.current === 'failed' ||
+          publishOpStatusRef.current === 'completed'
+        ) {
+          break;
+        }
+        setActivePageID(render.pageId);
+        await waitForStagePage(render.pageId);
+        const pngBase64 = await rasterizePagePNG(render.width, render.height);
+        const updated = await SubmitComicExportPage(op.id, render.id, render.width, render.height, pngBase64);
+        publishOpStatusRef.current = updated.status;
+        setPublishOp(updated);
+      }
+    } catch (error) {
+      setPublishError(formatEditorError(error));
+    } finally {
+      if (originalPageID) {
+        setActivePageID(originalPageID);
+      }
+      setPublishBusy(false);
+    }
   };
 
   // exportPDF pins a revision first (the composer's EX-04 rule — saving the
@@ -1274,6 +1475,8 @@ export function ComicEditor(props: {
         <div className="comic-toolbar-spacer" />
         <button type="button" onClick={undo} disabled={!undoStack.length} title="Undo (⌘Z)">↺</button>
         <button type="button" onClick={redo} disabled={!redoStack.length} title="Redo (⇧⌘Z)">↻</button>
+        <button type="button" title="Edit title, author, reading direction, ISBN, and bookstore metadata" onClick={() => setDetailsOpen(true)}>Details…</button>
+        <button type="button" title="Export bookstore-ready EPUB 3, PDF, CBZ, page images, or cover" onClick={() => {setPublishError(''); setPublishOpen(true);}}>Publish…</button>
         <button type="button" className="editor-generate" disabled={saving || problems.length > 0} title={problems.length > 0 ? problems[0] : 'Save the working book as a new revision on the conversation'} onClick={() => void saveDoc()}>
           {saving ? 'Saving…' : activeArtifactID ? 'Save revision' : 'Save to conversation'}
         </button>
@@ -1303,23 +1506,57 @@ export function ComicEditor(props: {
         <div className="comic-workbench">
           <div className="comic-pages" role="tablist" aria-label="Pages">
             {doc.pages.map((candidate, index) => (
-              <div key={candidate.id} className={`comic-page-tab${candidate.id === page?.id ? ' active' : ''}`}>
-                <button type="button" role="tab" aria-selected={candidate.id === page?.id} onClick={() => {setActivePageID(candidate.id); setSelection({kind: 'doc'}); setDraftPoints([]);}}>
+              <div
+                key={candidate.id}
+                draggable={candidate.role === ''}
+                onDragStart={() => {
+                  if (candidate.role === '') setDragPageIndex(index);
+                }}
+                onDragOver={(event) => {
+                  if (dragPageIndex !== null && dragPageIndex !== index) {
+                    event.preventDefault();
+                    setDragOverPageIndex(index);
+                  }
+                }}
+                onDragLeave={() => {
+                  if (dragOverPageIndex === index) setDragOverPageIndex(null);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  if (dragPageIndex !== null && dragPageIndex !== index) {
+                    commit(reorderPage(docRef.current, dragPageIndex, index));
+                  }
+                  setDragPageIndex(null);
+                  setDragOverPageIndex(null);
+                }}
+                onDragEnd={() => {
+                  setDragPageIndex(null);
+                  setDragOverPageIndex(null);
+                }}
+                className={`comic-page-tab${candidate.id === page?.id ? ' active' : ''}${dragOverPageIndex === index ? ' drag-over' : ''}`}
+              >
+                <button type="button" role="tab" aria-selected={candidate.id === page?.id} title={candidate.role ? `Pinned ${candidate.role.replace('-', ' ')}` : 'Click to view, or drag to reorder (shortcut: [ and ])'} onClick={() => {setActivePageID(candidate.id); setSelection({kind: 'doc'}); setDraftPoints([]);}}>
                   {index + 1} · {comicPageAspect(candidate).name === 'custom' ? `${comicPageAspect(candidate).ratio.toFixed(2)}` : comicPageAspect(candidate).name}
+                  {candidate.role === comicRoleFrontCover ? <span className="comic-role-badge">Front</span> : null}
+                  {candidate.role === comicRoleBackCover ? <span className="comic-role-badge">Back</span> : null}
                 </button>
                 {doc.pages.length > 1 ? (
                   <button type="button" className="comic-page-tab-remove" title={`Delete page ${index + 1}`} onClick={() => {commit(removePage(docRef.current, candidate.id)); if (activePageID === candidate.id) setActivePageID(docRef.current.pages[0]?.id ?? '');}}>×</button>
                 ) : null}
               </div>
             ))}
-            <button type="button" className="comic-page-add" title="Add a page" disabled={doc.pages.length >= 64} onClick={() => {const next = addPage(docRef.current); commit(next); setActivePageID(next.pages[next.pages.length - 1].id); setSelection({kind: 'doc'});}}>＋</button>
-            <button type="button" className="comic-page-add" title="Duplicate this page" disabled={!page} onClick={() => {if (page) {const next = duplicatePage(docRef.current, page.id); commit(next); setActivePageID(next.pages[doc.pages.indexOf(page) + 1]?.id ?? page.id);}}}>⧉</button>
+            <button type="button" className="comic-page-add" title="Add a page" disabled={doc.pages.length >= comicMaxPages} onClick={() => {const next = addPage(docRef.current); commit(next); const added = next.pages.find((p) => !docRef.current.pages.some((old) => old.id === p.id)); setActivePageID(added?.id ?? next.pages[next.pages.length - 1].id); setSelection({kind: 'doc'});}}>＋</button>
+            <button type="button" className="comic-page-add" title="Duplicate this page" disabled={!page || doc.pages.length >= comicMaxPages} onClick={() => {if (page) {const next = duplicatePage(docRef.current, page.id); commit(next); const added = next.pages.find((p) => !docRef.current.pages.some((old) => old.id === p.id)); setActivePageID(added?.id ?? page.id);}}}>⧉</button>
+            <button type="button" className="comic-page-add" title="Import images from disk as one page per image" disabled={importingImages || doc.pages.length >= comicMaxPages} onClick={() => void importDiskImages(true)}>
+              {importingImages ? 'Importing…' : 'Import pages…'}
+            </button>
           </div>
           <div className="comic-stage">
             {page ? (
               <div className="comic-page-frame" style={{aspectRatio: `${pageSize.width} / ${pageSize.height}`}}>
                 <svg
                   ref={svgRef}
+                  data-page-id={page.id}
                   className={`comic-page-svg tool-${tool}`}
                   viewBox={`0 0 ${pageSize.width} ${pageSize.height}`}
                   onPointerDown={(event) => {
@@ -1359,7 +1596,10 @@ export function ComicEditor(props: {
             <div className="comic-tray" aria-label="Unplaced art">
               <div className="comic-tray-head">
                 <span>Art tray</span>
-                <button type="button" onClick={() => setPickerOpen(true)} title="Add images from the conversation or its library">＋ Add art</button>
+                <div className="comic-tools">
+                  <button type="button" disabled={importingImages} onClick={() => void importDiskImages(false)} title="Import image files from disk into the art tray">Import…</button>
+                  <button type="button" onClick={() => setPickerOpen(true)} title="Add images from the conversation or its library">＋ Add art</button>
+                </div>
               </div>
               {doc.unplaced.length === 0 ? (
                 <p className="comic-tray-empty">No art yet — picked images wait here until a panel takes them.</p>
@@ -1523,6 +1763,33 @@ export function ComicEditor(props: {
                   />
                 </label>
               ) : null}
+              <label className="comic-field" title="Front cover is pinned to page 1; back cover is pinned to the last page">
+                <span>Page role</span>
+                <select
+                  value={page?.role ?? ''}
+                  disabled={!page}
+                  onChange={(event) => {
+                    if (page) commit(setPageRole(docRef.current, page.id, event.target.value as ComicPageRole));
+                  }}
+                >
+                  <option value="">Interior page</option>
+                  <option value={comicRoleFrontCover}>Front cover (page 1)</option>
+                  <option value={comicRoleBackCover}>Back cover (last page)</option>
+                </select>
+              </label>
+              <label className="comic-field" title="Screen-reader description embedded in EPUB 3 exports">
+                <span>Alt text (accessibility)</span>
+                <textarea
+                  rows={2}
+                  value={page?.alt ?? ''}
+                  disabled={!page}
+                  placeholder="Describe what happens on this page…"
+                  onChange={(event) => {
+                    if (page) applyLive(setPageAlt(docRef.current, page.id, event.target.value));
+                  }}
+                  onBlur={() => {dragChangedRef.current = false;}}
+                />
+              </label>
               <strong>Book</strong>
               <label className="comic-range" title="The whitespace the grid stamps leave between panels">
                 <span>Gutter</span>
@@ -1538,18 +1805,27 @@ export function ComicEditor(props: {
             </>
           )}
           <strong>Export</strong>
-          <p className="hint">{doc.pages.length} {doc.pages.length === 1 ? 'page' : 'pages'} → PDF renders the whole book; PNG adopts the stage's page as an image artifact in the conversation.</p>
+          <p className="hint">{doc.pages.length} {doc.pages.length === 1 ? 'page' : 'pages'} → Publish builds bookstore EPUB 3, PDF, CBZ, page images, or store cover; quick buttons below file a PDF or adopt this page into chat.</p>
           <div className="comic-field-row">
             <button
               type="button"
               className="editor-generate"
+              disabled={exporting || saving || problems.length > 0}
+              onClick={() => {setPublishError(''); setPublishOpen(true);}}
+            >
+              Publish &amp; Export…
+            </button>
+          </div>
+          <div className="comic-field-row">
+            <button
+              type="button"
               disabled={exporting || saving || problems.length > 0}
               title={dirty || !activeArtifactID
                 ? 'Save the working book as a revision, then render that revision to PDF'
                 : 'Render the pinned revision to PDF'}
               onClick={() => void exportPDF()}
             >
-              {dirty || !activeArtifactID ? 'Save & export PDF' : 'Export PDF'}
+              {dirty || !activeArtifactID ? 'Save & export PDF' : 'Quick PDF'}
             </button>
             <button type="button" disabled={exporting || saving || !page} title={dirty || !activeArtifactID ? 'Save the working book as a revision, then rasterize this page and attach it to the conversation' : 'Rasterize this page (2× page width) and attach it to the conversation'} onClick={() => void exportPagePNG()}>
               {dirty || !activeArtifactID ? 'Save & export page PNG' : 'Export page PNG'}
@@ -1619,6 +1895,31 @@ export function ComicEditor(props: {
         <div className="comic-tray-ghost" style={{left: trayDrag.client.x, top: trayDrag.client.y}}>
           <img src={artifactImageURL(trayDrag.ref)} alt="" draggable={false} />
         </div>
+      ) : null}
+      {detailsOpen ? (
+        <ComicDetailsDialog
+          doc={doc}
+          onSave={(nextName, nextPub: ComicPublication) => {
+            const renamed = renameComic(docRef.current, nextName);
+            commit(updatePublication(renamed, nextPub));
+            setNameDraft(renamed.name);
+          }}
+          onClose={() => setDetailsOpen(false)}
+        />
+      ) : null}
+      {publishOpen ? (
+        <ComicExportDialog
+          doc={doc}
+          activeOp={publishOp}
+          busy={publishBusy}
+          error={publishError}
+          onOpenDetails={() => {
+            setPublishOpen(false);
+            setDetailsOpen(true);
+          }}
+          onStart={(opts) => void startPublishingExport(opts)}
+          onClose={() => setPublishOpen(false)}
+        />
       ) : null}
     </section>
   );

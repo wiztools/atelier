@@ -10,6 +10,8 @@ export function BeginMediaUpload(arg1:string,arg2:string):Promise<string>;
 
 export function CancelAudioEdit(arg1:string,arg2:string):Promise<void>;
 
+export function CancelComicExport(arg1:string):Promise<void>;
+
 export function CancelCompositionRender(arg1:string):Promise<void>;
 
 export function CancelImageEdit(arg1:string,arg2:string):Promise<void>;
@@ -31,6 +33,8 @@ export function CheckOpenRouterConnection():Promise<void>;
 export function CheckReplicateConnection():Promise<void>;
 
 export function CheckRunwareConnection():Promise<void>;
+
+export function ChooseComicExportFolder(arg1:string):Promise<string>;
 
 export function ChooseToolWorkspace(arg1:string):Promise<string>;
 
@@ -88,11 +92,17 @@ export function HasReplicateAPIKey():Promise<boolean>;
 
 export function HasRunwareAPIKey():Promise<boolean>;
 
+export function ImportComicImages(arg1:main.SeedComicRequest):Promise<main.ImportedComicImages>;
+
 export function ImportLibrary():Promise<main.LibraryImportResult>;
 
 export function InspectLibraryExport(arg1:string):Promise<main.LibraryExportPlan>;
 
 export function InstallUpdate():Promise<void>;
+
+export function ListComicCoverPresets():Promise<Array<main.ComicCoverPreset>>;
+
+export function ListComicExports(arg1:string):Promise<Array<main.ComicExportOperation>>;
 
 export function ListCompositionRenders(arg1:string):Promise<Array<main.CompositionRenderOperation>>;
 
@@ -339,6 +349,10 @@ export function SetProjectNotes(arg1:string,arg2:string):Promise<main.ProjectSum
 export function StreamChat(arg1:main.ChatRequest):Promise<main.ChatStreamStart>;
 
 export function SubmitAudioEdit(arg1:main.AudioEditSubmitRequest):Promise<main.EditOperationState>;
+
+export function SubmitComicExport(arg1:main.ComicExportRequest):Promise<main.ComicExportOperation>;
+
+export function SubmitComicExportPage(arg1:string,arg2:string,arg3:number,arg4:number,arg5:string):Promise<main.ComicExportOperation>;
 
 export function SubmitCompositionRender(arg1:main.CompositionRenderRequest):Promise<main.CompositionRenderOperation>;
 

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -164,7 +166,7 @@ func TestValidateComicDocRefusals(t *testing.T) {
 		want string
 	}{
 		{"no pages", ComicDoc{}, "at least one page"},
-		{"too many pages", ComicDoc{Pages: tooManyPages}, "at most 64 pages"},
+		{"too many pages", ComicDoc{Pages: tooManyPages}, fmt.Sprintf("at most %d pages", comicMaxPages)},
 		{"too many panels", ComicDoc{Pages: []ComicPage{{ID: "p1", Panels: tooManyPanels}}}, "at most 24 panels"},
 		{"too many vertices", ComicDoc{Pages: []ComicPage{page("p1", panel("pnl1", tooManyVertices))}}, "at most 16 vertices"},
 		{"too few vertices", ComicDoc{Pages: []ComicPage{page("p1", panel("pnl1", comicRect(0, 0, 0.5, 0.5)[:2]))}}, "at least 3 vertices"},
@@ -184,6 +186,16 @@ func TestValidateComicDocRefusals(t *testing.T) {
 		{"video unplaced", ComicDoc{Pages: []ComicPage{page("p1")}, Unplaced: []ComicMediaRef{{ArtifactID: "aud_1", Kind: "audio", Path: "/tmp/a.wav", Width: 1, Height: 1}}}, "stills only"},
 		{"unmeasured unplaced", ComicDoc{Pages: []ComicPage{page("p1")}, Unplaced: []ComicMediaRef{{ArtifactID: "img_1", Kind: "image", Path: "/tmp/i.png"}}}, "never measured"},
 		{"too many unplaced", ComicDoc{Pages: []ComicPage{page("p1")}, Unplaced: tooManyUnplaced}, "at most 50 unplaced images"},
+		{"unknown page role", ComicDoc{Pages: []ComicPage{{ID: "p1", Role: "insert"}}}, "unknown role"},
+		{"front cover not first", ComicDoc{Pages: []ComicPage{page("p1"), {ID: "p2", Role: comicRoleFrontCover}}}, "front cover must be the first page"},
+		{"back cover not last", ComicDoc{Pages: []ComicPage{{ID: "p1", Role: comicRoleBackCover}, page("p2")}}, "back cover must be the last page"},
+		{"two front covers", ComicDoc{Pages: []ComicPage{{ID: "p1", Role: comicRoleFrontCover}, {ID: "p2", Role: comicRoleFrontCover}}}, "second front cover"},
+		{"back cover repeated before the end", ComicDoc{Pages: []ComicPage{{ID: "p1", Role: comicRoleBackCover}, {ID: "p2", Role: comicRoleBackCover}}}, "back cover must be the last page"},
+		{
+			"unknown reading direction",
+			ComicDoc{Pages: []ComicPage{page("p1")}, Publication: &ComicPublication{ReadingDirection: "vertical"}},
+			"reading direction must be",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -383,5 +395,164 @@ func TestComicMissingRefs(t *testing.T) {
 	missing := comicMissingRefs(doc)
 	if len(missing) != 1 || missing[0] != "img_gone" {
 		t.Fatalf("missing = %v, want only img_gone once", missing)
+	}
+}
+
+func TestComicPublicationNormalizes(t *testing.T) {
+	doc := validComicDoc()
+	doc.Publication = &ComicPublication{
+		Author:           "  Ada Lovelace  ",
+		Language:         " EN-GB ",
+		ReadingDirection: " RTL ",
+		Keywords:         " robots, space ,",
+	}
+	if err := validateComicDoc(&doc); err != nil {
+		t.Fatalf("validateComicDoc returned error: %v", err)
+	}
+	publication := doc.Publication
+	if publication.Author != "Ada Lovelace" || publication.Language != "en-gb" || publication.ReadingDirection != comicReadingRTL {
+		t.Fatalf("publication was not trimmed and cased: %+v", publication)
+	}
+	if !uuidPattern.MatchString(publication.Identifier) {
+		t.Fatalf("identifier = %q, want a version-4 UUID", publication.Identifier)
+	}
+	// The identifier is the book's for life: a second save keeps it.
+	first := publication.Identifier
+	if err := validateComicDoc(&doc); err != nil {
+		t.Fatalf("second validate: %v", err)
+	}
+	if doc.Publication.Identifier != first {
+		t.Fatalf("identifier changed across saves: %q then %q", first, doc.Publication.Identifier)
+	}
+	other := &ComicPublication{}
+	if err := normalizeComicPublication(other); err != nil {
+		t.Fatalf("normalize empty publication: %v", err)
+	}
+	if other.Language != comicDefaultLanguage || other.ReadingDirection != comicReadingLTR {
+		t.Fatalf("defaults = %+v, want language %q and direction %q", other, comicDefaultLanguage, comicReadingLTR)
+	}
+	if other.Identifier == first || !uuidPattern.MatchString(other.Identifier) {
+		t.Fatalf("a second book minted identifier %q", other.Identifier)
+	}
+	// A schema-1 document has no publication block and stays without one.
+	if publication := comicPublicationFor(validComicDoc()); publication.Language != comicDefaultLanguage || publication.ReadingDirection != comicReadingLTR {
+		t.Fatalf("a schema-1 book exports as %+v", publication)
+	}
+	// The document round-trips through the artifact writer with the block.
+	dir := t.TempDir()
+	content, err := writeComicArtifact(dir, doc)
+	if err != nil {
+		t.Fatalf("writeComicArtifact: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, filepath.Base(content.Path)))
+	if err != nil {
+		t.Fatalf("read artifact: %v", err)
+	}
+	reloaded, err := parseComicDoc(data)
+	if err != nil {
+		t.Fatalf("parseComicDoc: %v", err)
+	}
+	if reloaded.Publication == nil || reloaded.Publication.Identifier != first || reloaded.Publication.ReadingDirection != comicReadingRTL {
+		t.Fatalf("the publication block did not round-trip: %+v", reloaded.Publication)
+	}
+	// A schema-1 document (no block, version 1) still opens.
+	legacy, _ := json.Marshal(ComicDoc{SchemaVersion: 1, Name: "Old", Pages: []ComicPage{{ID: "p1", Aspect: "comic"}}})
+	lifted, err := parseComicDoc(legacy)
+	if err != nil || lifted.Publication != nil || lifted.SchemaVersion != comicSchemaVersion {
+		t.Fatalf("a schema-1 document failed to open: %+v, %v", lifted, err)
+	}
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func TestComicISBNValidation(t *testing.T) {
+	cases := []struct {
+		isbn string
+		want string
+	}{
+		{"978-0-306-40615-7", "9780306406157"},
+		{"9780306406157", "9780306406157"},
+		{"0-306-40615-2", "9780306406157"},
+		{"0306406152", "9780306406157"},
+		// The classic check-digit failure: the last digit is off by one.
+		{"978-0-306-40615-8", ""},
+		{"0-306-40615-7", ""},
+		{"not an isbn", ""},
+		{"978030640615", ""},
+	}
+	for _, tc := range cases {
+		got, ok := comicISBNValidation(tc.isbn)
+		if got != tc.want || ok != (tc.want != "") {
+			t.Fatalf("comicISBNValidation(%q) = %q, %v; want %q", tc.isbn, got, ok, tc.want)
+		}
+	}
+}
+
+func TestSeedComicPages(t *testing.T) {
+	wide := testImageRef("wide")
+	wide.Width, wide.Height = 1600, 1000
+	tall := testImageRef("tall")
+	tall.Width, tall.Height = 800, 1600
+	doc := seedComicPages("Imported", []ComicMediaRef{wide, tall}, comicOriginalAspect, "")
+	if err := validateComicDoc(&doc); err != nil {
+		t.Fatalf("seeded pages did not validate: %v", err)
+	}
+	if len(doc.Pages) != 2 || len(doc.Unplaced) != 0 {
+		t.Fatalf("pages = %d, unplaced = %d; want one page per image and an empty tray", len(doc.Pages), len(doc.Unplaced))
+	}
+	if doc.Pages[0].Role != comicRoleFrontCover || doc.Pages[1].Role != "" {
+		t.Fatalf("roles = %q, %q; want the first image to be the front cover", doc.Pages[0].Role, doc.Pages[1].Role)
+	}
+	// Each page takes its own image's ratio, and the image sits contained on
+	// a full-bleed panel — nothing letterboxed, nothing cropped.
+	if ratio, _ := comicPageAspect(doc.Pages[0]); math.Abs(ratio-1.6) > 1e-9 {
+		t.Fatalf("wide page ratio = %g, want 1.6", ratio)
+	}
+	if ratio, _ := comicPageAspect(doc.Pages[1]); math.Abs(ratio-0.5) > 1e-9 {
+		t.Fatalf("tall page ratio = %g, want 0.5", ratio)
+	}
+	for _, page := range doc.Pages {
+		if len(page.Panels) != 1 || page.Panels[0].Image == nil || page.Panels[0].Image.Fit != comicFitContain {
+			t.Fatalf("page %s did not get one contained full-bleed panel: %+v", page.ID, page.Panels)
+		}
+		if len(page.Panels[0].Points) != 4 {
+			t.Fatalf("page %s panel has %d points, want the full-bleed rectangle's 4", page.ID, len(page.Panels[0].Points))
+		}
+	}
+	// A named preset shapes every page alike; the placement follows fit.
+	shaped := seedComicPages("Shaped", []ComicMediaRef{wide, tall}, "portrait", comicFitCover)
+	if ratio, _ := comicPageAspect(shaped.Pages[0]); math.Abs(ratio-0.75) > 1e-9 || shaped.Pages[0].Panels[0].Image.Fit != comicFitCover {
+		t.Fatalf("preset seed = %g / %q, want 0.75 / cover", ratio, shaped.Pages[0].Panels[0].Image.Fit)
+	}
+	// The page cap holds, and an empty import still opens on a blank page.
+	refs := make([]ComicMediaRef, comicMaxPages+5)
+	for i := range refs {
+		refs[i] = testImageRef(fmt.Sprintf("img%d", i))
+	}
+	capped := seedComicPages("Capped", refs, comicOriginalAspect, "")
+	if len(capped.Pages) != comicMaxPages {
+		t.Fatalf("capped seed built %d pages, want %d", len(capped.Pages), comicMaxPages)
+	}
+	empty := seedComicPages("Empty", nil, comicOriginalAspect, "")
+	if len(empty.Pages) != 1 || empty.Pages[0].Role != "" {
+		t.Fatalf("empty seed = %+v, want one blank story page", empty.Pages)
+	}
+}
+
+func TestComicCoverRolesValidate(t *testing.T) {
+	doc := validComicDoc()
+	doc.Pages[0].Role = comicRoleFrontCover
+	doc.Pages = append(doc.Pages, ComicPage{ID: "p2", Role: comicRoleBackCover, Alt: "  The back cover.  "})
+	if err := validateComicDoc(&doc); err != nil {
+		t.Fatalf("covers at the spine's ends must validate: %v", err)
+	}
+	if doc.Pages[1].Alt != "The back cover." {
+		t.Fatalf("alt was not trimmed: %q", doc.Pages[1].Alt)
+	}
+	if comicCoverPage(doc, comicRoleFrontCover) != 0 || comicCoverPage(doc, comicRoleBackCover) != 1 || comicCoverPage(doc, "insert") != -1 {
+		t.Fatal("comicCoverPage did not find the covers")
+	}
+	if got := comicKeywords(" robots, space ,, "); len(got) != 2 || got[0] != "robots" || got[1] != "space" {
+		t.Fatalf("comicKeywords = %q", got)
 	}
 }

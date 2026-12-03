@@ -18,6 +18,10 @@ export function CancelAudioEdit(arg1, arg2) {
   return window['go']['main']['App']['CancelAudioEdit'](arg1, arg2);
 }
 
+export function CancelComicExport(arg1) {
+  return window['go']['main']['App']['CancelComicExport'](arg1);
+}
+
 export function CancelCompositionRender(arg1) {
   return window['go']['main']['App']['CancelCompositionRender'](arg1);
 }
@@ -60,6 +64,10 @@ export function CheckReplicateConnection() {
 
 export function CheckRunwareConnection() {
   return window['go']['main']['App']['CheckRunwareConnection']();
+}
+
+export function ChooseComicExportFolder(arg1) {
+  return window['go']['main']['App']['ChooseComicExportFolder'](arg1);
 }
 
 export function ChooseToolWorkspace(arg1) {
@@ -174,6 +182,10 @@ export function HasRunwareAPIKey() {
   return window['go']['main']['App']['HasRunwareAPIKey']();
 }
 
+export function ImportComicImages(arg1) {
+  return window['go']['main']['App']['ImportComicImages'](arg1);
+}
+
 export function ImportLibrary() {
   return window['go']['main']['App']['ImportLibrary']();
 }
@@ -184,6 +196,14 @@ export function InspectLibraryExport(arg1) {
 
 export function InstallUpdate() {
   return window['go']['main']['App']['InstallUpdate']();
+}
+
+export function ListComicCoverPresets() {
+  return window['go']['main']['App']['ListComicCoverPresets']();
+}
+
+export function ListComicExports(arg1) {
+  return window['go']['main']['App']['ListComicExports'](arg1);
 }
 
 export function ListCompositionRenders(arg1) {
@@ -676,6 +696,14 @@ export function StreamChat(arg1) {
 
 export function SubmitAudioEdit(arg1) {
   return window['go']['main']['App']['SubmitAudioEdit'](arg1);
+}
+
+export function SubmitComicExport(arg1) {
+  return window['go']['main']['App']['SubmitComicExport'](arg1);
+}
+
+export function SubmitComicExportPage(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SubmitComicExportPage'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function SubmitCompositionRender(arg1) {

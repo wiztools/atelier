@@ -25,15 +25,18 @@ import (
 	"image/color"
 	_ "image/gif"
 	_ "image/png"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"golang.org/x/image/font/sfnt"
+	"golang.org/x/image/webp"
 
-	"atelier/internal/document"
 	"atelier/internal/mediasniff"
 )
 
@@ -186,8 +189,8 @@ type comicPDFImage struct {
 const comicImageTimeout = 120 * time.Second
 
 // loadComicPDFImage resolves a ref's file into embeddable form: JPEG passes
-// through untouched (DCTDecode), PNG and GIF decode through the stdlib to
-// RGB rows (FlateDecode), and anything else — HEIC, AVIF, WebP — rides
+// through untouched (DCTDecode), PNG, GIF, and WebP decode in pure Go to RGB
+// rows (FlateDecode), and anything else — HEIC, AVIF — rides
 // convertImageBytesForModel's basic image backend to JPEG; a ref that
 // survives no rung refuses naming convert_image.
 func loadComicPDFImage(ctx context.Context, config AppConfig, ref ComicMediaRef) (comicPDFImage, error) {
@@ -230,9 +233,14 @@ func comicJPEGImage(data []byte) (comicPDFImage, error) {
 	}
 	colorSpace := "/DeviceRGB"
 	transform := 1
-	if jpegColorComponents(data) == 1 {
-		colorSpace = "/DeviceGray"
-		transform = 0
+	switch components := jpegColorComponents(data); components {
+	case 1:
+		colorSpace, transform = "/DeviceGray", 0
+	case 3:
+	default:
+		// A CMYK or YCCK JPEG passed through as RGB would print in inverted
+		// colors — refuse rather than ship it wrong.
+		return comicPDFImage{}, fmt.Errorf("is a %d-component JPEG; convert it to RGB or grayscale (convert_image) first", components)
 	}
 	return comicPDFImage{data: data, filter: "/DCTDecode", width: int(width), height: int(height), colorSpace: colorSpace, colorTransform: transform}, nil
 }
@@ -269,9 +277,9 @@ func jpegColorComponents(data []byte) int {
 	return 0
 }
 
-// comicDecodedImage decodes a stdlib-decodable still (PNG, GIF's first
-// frame — the decoders register via the blank imports) to top-down RGB rows
-// with alpha composited over white. TOP-DOWN, not flipped: unlike the page's
+// comicDecodedImage decodes a still Go can read in pure Go — PNG and GIF
+// (the stdlib decoders, registered via the blank imports) and WebP (the
+// x/image decoder) — to top-down RGB rows with alpha composited over white. TOP-DOWN, not flipped: unlike the page's
 // y-up coordinate space, a PDF image's sample matrix stores its FIRST row as
 // the displayed TOP (the same orientation as PNG/GIF and DCTDecode's JPEG —
 // which is exactly why passthrough needs no flip), so flipping here stands
@@ -283,7 +291,9 @@ func comicDecodedImage(data []byte) (comicPDFImage, error) {
 	}
 	frame, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return comicPDFImage{}, err
+		if frame, err = webp.Decode(bytes.NewReader(data)); err != nil {
+			return comicPDFImage{}, err
+		}
 	}
 	bounds := frame.Bounds()
 	rows := make([]byte, bounds.Dy()*bounds.Dx()*3)
@@ -313,115 +323,277 @@ func comicDecodedImage(data []byte) (comicPDFImage, error) {
 
 // --- PDF assembly --------------------------------------------------------
 
-// comicPDFBuilder accumulates objects and their xref offsets — pdfWrite's
-// shape, parameterized because a comic's object count varies with its image
-// count.
+// comicPDFBuilder streams objects to a writer as they are produced and
+// records each one's byte offset for the xref table — pdfWrite's shape,
+// parameterized because a comic's object count varies with its image and
+// lettering count. Streaming is what lets a long book render into a file on
+// disk with one decoded image in memory at a time. Object numbers can be
+// reserved before they are written, so a dictionary can name an object that
+// is emitted later (the Pages tree names its pages; the font objects name
+// each other).
 type comicPDFBuilder struct {
-	w       *bytes.Buffer
+	w       io.Writer
+	count   int64
 	offsets []int
 }
 
-func newComicPDFBuilder() *comicPDFBuilder {
-	b := &comicPDFBuilder{w: &bytes.Buffer{}}
-	b.w.WriteString("%PDF-1.4\n")
+// newComicPDFBuilder writes the file header.
+func newComicPDFBuilder(w io.Writer) *comicPDFBuilder {
+	b := &comicPDFBuilder{w: w}
+	b.write("%PDF-1.4\n")
 	return b
 }
 
-func (b *comicPDFBuilder) raw(format string, args ...any) int {
-	id := len(b.offsets) + 1
-	b.offsets = append(b.offsets, b.w.Len())
-	fmt.Fprintf(b.w, "%d 0 obj\n%s\nendobj\n", id, fmt.Sprintf(format, args...))
-	return id
+func (b *comicPDFBuilder) write(data string) {
+	n, _ := io.WriteString(b.w, data)
+	b.count += int64(n)
 }
 
-func (b *comicPDFBuilder) stream(dict string, payload []byte) int {
-	id := len(b.offsets) + 1
-	b.offsets = append(b.offsets, b.w.Len())
-	fmt.Fprintf(b.w, "%d 0 obj\n<< %s /Length %d >>\nstream\n", id, dict, len(payload))
-	b.w.Write(payload)
-	b.w.WriteString("\nendstream\nendobj\n")
-	return id
+func (b *comicPDFBuilder) writeBytes(data []byte) {
+	n, _ := b.w.Write(data)
+	b.count += int64(n)
 }
 
-func (b *comicPDFBuilder) finish() []byte {
-	xrefHead := b.w.Len()
-	fmt.Fprintf(b.w, "xref\n0 %d\n", len(b.offsets)+1)
-	b.w.WriteString("0000000000 65535 f \n")
-	for _, head := range b.offsets {
-		fmt.Fprintf(b.w, "%010d 00000 n \n", head)
+// reserve claims the next object number without writing it.
+func (b *comicPDFBuilder) reserve() int {
+	b.offsets = append(b.offsets, 0)
+	return len(b.offsets)
+}
+
+// put writes an object at a reserved number, claiming one when id is 0.
+func (b *comicPDFBuilder) put(id int, body string) int {
+	if id == 0 {
+		id = b.reserve()
 	}
-	fmt.Fprintf(b.w, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(b.offsets)+1, xrefHead)
-	return b.w.Bytes()
+	b.offsets[id-1] = int(b.count)
+	b.write(fmt.Sprintf("%d 0 obj\n%s\nendobj\n", id, body))
+	return id
 }
 
-// comicTextStrokePt is the lettering outline's weight, the editor's 3-unit
-// stroke at the 1000-unit page scale.
+// raw writes a dictionary object, claiming the next number.
+func (b *comicPDFBuilder) raw(format string, args ...any) int {
+	return b.put(0, fmt.Sprintf(format, args...))
+}
+
+// rawAt writes a dictionary object at a reserved number.
+func (b *comicPDFBuilder) rawAt(id int, format string, args ...any) {
+	b.put(id, fmt.Sprintf(format, args...))
+}
+
+// streamAt writes a stream object at a reserved number (claiming one when
+// id is 0) and returns its number. extra carries the dictionary entries the
+// stream needs beyond /Length, each starting with its own space.
+func (b *comicPDFBuilder) streamAt(id int, extra string, payload []byte) int {
+	if id == 0 {
+		id = b.reserve()
+	}
+	b.offsets[id-1] = int(b.count)
+	b.write(fmt.Sprintf("%d 0 obj\n<< /Length %d%s >>\nstream\n", id, len(payload), extra))
+	b.writeBytes(payload)
+	b.write("\nendstream\nendobj\n")
+	return id
+}
+
+// finish writes the cross-reference table and trailer. Every reserved number
+// must have been written by then — an unwritten one would hand every parser
+// a dangling reference. infoID is the information dictionary's number (0 for
+// none).
+func (b *comicPDFBuilder) finish(infoID int) error {
+	for index, offset := range b.offsets {
+		if offset == 0 {
+			return fmt.Errorf("the comic's PDF assembly left object %d unwritten", index+1)
+		}
+	}
+	xrefHead := b.count
+	b.write(fmt.Sprintf("xref\n0 %d\n", len(b.offsets)+1))
+	b.write("0000000000 65535 f \n")
+	for _, head := range b.offsets {
+		b.write(fmt.Sprintf("%010d 00000 n \n", head))
+	}
+	info := ""
+	if infoID > 0 {
+		info = fmt.Sprintf(" /Info %d 0 R", infoID)
+	}
+	b.write(fmt.Sprintf("trailer\n<< /Size %d /Root 1 0 R%s >>\nstartxref\n%d\n%%%%EOF\n", len(b.offsets)+1, info, xrefHead))
+	return nil
+}
+
+// comicFlate zlib-compresses bytes for a FlateDecode stream. Writing into a
+// bytes.Buffer cannot fail, so neither can this.
+func comicFlate(data []byte) []byte {
+	var z bytes.Buffer
+	writer := zlib.NewWriter(&z)
+	_, _ = writer.Write(data)
+	_ = writer.Close()
+	return z.Bytes()
+}
+
+// comicPDFTextString writes a PDF text string: a literal string while the
+// text is printable ASCII, UTF-16 with a byte-order mark otherwise — the two
+// forms every reader understands.
+func comicPDFTextString(value string) string {
+	plain := true
+	for index := 0; index < len(value); index++ {
+		if value[index] < 0x20 || value[index] > 0x7e {
+			plain = false
+			break
+		}
+	}
+	var b strings.Builder
+	if plain {
+		b.WriteByte('(')
+		for index := 0; index < len(value); index++ {
+			if value[index] == '(' || value[index] == ')' || value[index] == '\\' {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(value[index])
+		}
+		b.WriteByte(')')
+		return b.String()
+	}
+	b.WriteString("<FEFF")
+	for _, unit := range utf16.Encode([]rune(value)) {
+		fmt.Fprintf(&b, "%04X", unit)
+	}
+	b.WriteByte('>')
+	return b.String()
+}
+
+// comicPDFInfoFields is the document information dictionary's body — what a
+// reader's title bar, a desktop search, and a bookstore's ingest read.
+func comicPDFInfoFields(doc ComicDoc, now time.Time) string {
+	publication := comicPublicationFor(doc)
+	subject := publication.Subtitle
+	if subject == "" {
+		subject = publication.Description
+	}
+	stamp := now.UTC().Format("D:20060102150405Z")
+	fields := []string{
+		"/Title " + comicPDFTextString(doc.Name),
+		"/Author " + comicPDFTextString(publication.Author),
+		"/Subject " + comicPDFTextString(subject),
+		"/Keywords " + comicPDFTextString(strings.Join(comicKeywords(publication.Keywords), ", ")),
+		"/Creator (Atelier)",
+		"/Producer " + comicPDFTextString("Atelier "+version),
+		"/CreationDate (" + stamp + ")",
+		"/ModDate (" + stamp + ")",
+	}
+	return strings.Join(fields, " ")
+}
+
+// comicTextStrokeUnits is the lettering outline's weight, the editor's
+// 3-unit stroke at the 1000-unit page scale.
 const comicTextStrokeUnits = 3.0
 
-// renderComicPDF lays the whole book out: white pages at their own aspect,
-// panels clipped and border-stroked, images cover/contain-placed under the
-// clip, lettering as vector shapes and text. Refuses while any referenced
-// file is missing on disk (the composer's render rule) — an export that
-// silently dropped art would lie.
+// ComicPDFRenderOptions shapes one render.
+type ComicPDFRenderOptions struct {
+	// Progress, when set, hears the render advance: "images" once per
+	// embedded image, then "pages" once per page.
+	Progress func(stage string, done, total int)
+}
+
+// renderComicPDF renders the whole book in memory — the convenience for
+// callers that want bytes.
 func renderComicPDF(ctx context.Context, config AppConfig, doc ComicDoc) ([]byte, error) {
-	if missing := comicMissingRefs(doc); len(missing) > 0 {
-		return nil, fmt.Errorf("the comic's export needs every image on disk — missing: %s", strings.Join(missing, ", "))
-	}
-	if err := validateComicDoc(&doc); err != nil {
+	var buf bytes.Buffer
+	if err := writeComicPDF(ctx, config, doc, &buf, ComicPDFRenderOptions{}); err != nil {
 		return nil, err
 	}
+	return buf.Bytes(), nil
+}
 
-	// One XObject per unique artifact — the same art in N panels embeds once.
-	images := map[string]int{}
-	imageList := []comicPDFImage{}
-	loadRef := func(ref ComicMediaRef) (int, error) {
-		if id, ok := images[ref.ArtifactID]; ok {
-			return id, nil
+// comicUniqueImageRefs walks the pages in order and lists every image ref
+// once — the same art in N panels embeds once.
+func comicUniqueImageRefs(doc ComicDoc) []ComicMediaRef {
+	seen := map[string]bool{}
+	refs := []ComicMediaRef{}
+	for _, page := range doc.Pages {
+		for _, panel := range page.Panels {
+			if panel.Image == nil || seen[panel.Image.Ref.ArtifactID] {
+				continue
+			}
+			seen[panel.Image.Ref.ArtifactID] = true
+			refs = append(refs, panel.Image.Ref)
+		}
+	}
+	return refs
+}
+
+// writeComicPDF lays the whole book out and streams it to w: white pages at
+// their own aspect, panels clipped and border-stroked, images cover/contain-
+// placed under the clip, lettering in the embedded font. Refuses while any
+// referenced file is missing on disk (the composer's render rule) — an
+// export that silently dropped art would lie. Images are embedded as they
+// are loaded and released at once, so a long book never holds more than one
+// decoded image in memory. Between images and between pages the context is
+// consulted, so a cancelled export stops where it stands.
+func writeComicPDF(ctx context.Context, config AppConfig, doc ComicDoc, w io.Writer, options ComicPDFRenderOptions) error {
+	if missing := comicMissingRefs(doc); len(missing) > 0 {
+		return fmt.Errorf("the comic's export needs every image on disk — missing: %s", strings.Join(missing, ", "))
+	}
+	if err := validateComicDoc(&doc); err != nil {
+		return err
+	}
+	lettering, err := comicLetteringFontOnce()
+	if err != nil {
+		return err
+	}
+	report := func(stage string, done, total int) {
+		if options.Progress != nil {
+			options.Progress(stage, done, total)
+		}
+	}
+
+	builder := newComicPDFBuilder(w)
+	// The three header objects are reserved now so the pages can name the
+	// Pages tree; each is written once its contents are known.
+	const catalogID, pagesID = 1, 2
+	builder.reserve()
+	builder.reserve()
+	infoID := builder.reserve()
+
+	// One XObject per unique artifact. Ids are known before any page names
+	// them because every image is written before the first page.
+	images := map[string]int{}     // artifact id → object number
+	imageIndex := map[string]int{} // artifact id → resource position (/ImN)
+	refs := comicUniqueImageRefs(doc)
+	for index, ref := range refs {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		loaded, err := loadComicPDFImage(ctx, config, ref)
 		if err != nil {
-			return 0, err
+			return err
 		}
-		images[ref.ArtifactID] = 4 + len(imageList)
-		imageList = append(imageList, loaded)
-		return images[ref.ArtifactID], nil
+		dict := fmt.Sprintf(" /Type /XObject /Subtype /Image /Width %d /Height %d /BitsPerComponent 8 /Filter %s /ColorSpace %s", loaded.width, loaded.height, loaded.filter, loaded.colorSpace)
+		if loaded.filter == "/DCTDecode" {
+			dict += fmt.Sprintf(" /ColorTransform %d", loaded.colorTransform)
+		}
+		images[ref.ArtifactID] = builder.streamAt(0, dict, loaded.data)
+		imageIndex[ref.ArtifactID] = index
+		report("images", index+1, len(refs))
 	}
-	// Preflight every ref so a refusal lands before any bytes are written.
+
+	hasLettering := false
 	for _, page := range doc.Pages {
-		for _, panel := range page.Panels {
-			if panel.Image != nil {
-				if _, err := loadRef(panel.Image.Ref); err != nil {
-					return nil, err
-				}
-			}
+		if len(page.Texts) > 0 {
+			hasLettering = true
+			break
 		}
 	}
-
-	builder := newComicPDFBuilder()
-	builder.raw("<< /Type /Catalog /Pages 2 0 R >>")
-	// Objects interleave: content stream i takes 4+N+2i, its page dict
-	// 5+N+2i (after the 3 header objects and N image XObjects).
-	kids := []string{}
-	for i := range doc.Pages {
-		kids = append(kids, fmt.Sprintf("%d 0 R", 5+len(imageList)+2*i))
+	fontID := 0
+	if hasLettering {
+		fontID = lettering.write(builder).type0
 	}
-	builder.raw("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), len(doc.Pages))
-	builder.raw("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
-	for _, embedded := range imageList {
-		dict := fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /BitsPerComponent 8 /Filter %s /ColorSpace %s", embedded.width, embedded.height, embedded.filter, embedded.colorSpace)
-		if embedded.filter == "/DCTDecode" {
-			dict += fmt.Sprintf(" /ColorTransform %d", embedded.colorTransform)
-		}
-		builder.stream(dict, embedded.data)
-	}
-
-	contentBase := 4 + len(imageList)
 	xrefResources := func() string {
-		entries := []string{"/Font << /F1 3 0 R >>"}
-		if len(imageList) > 0 {
-			xobjects := []string{}
-			for i := range imageList {
-				xobjects = append(xobjects, fmt.Sprintf("/Im%d %d 0 R", i, 4+i))
+		entries := []string{}
+		if fontID > 0 {
+			entries = append(entries, fmt.Sprintf("/Font << /F1 %d 0 R >>", fontID))
+		}
+		if len(images) > 0 {
+			xobjects := make([]string, 0, len(refs))
+			for index, ref := range refs {
+				xobjects = append(xobjects, fmt.Sprintf("/Im%d %d 0 R", index, images[ref.ArtifactID]))
 			}
 			entries = append(entries, fmt.Sprintf("/XObject << %s >>", strings.Join(xobjects, " ")))
 		}
@@ -430,10 +602,16 @@ func renderComicPDF(ctx context.Context, config AppConfig, doc ComicDoc) ([]byte
 		return "<< " + strings.Join(entries, " ") + " >>"
 	}
 
-	// The page dicts name their content streams, so the streams write FIRST
-	// (ids contentBase+i) and the dicts after — the ids the Pages tree's
-	// kids already named.
+	// Each page writes its content stream first, then the page dictionary
+	// that names it; the Pages tree, written last, lists those numbers.
+	kids := make([]int, 0, len(doc.Pages))
+	for range doc.Pages {
+		kids = append(kids, builder.reserve())
+	}
 	for pageIndex, page := range doc.Pages {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		ratio, _ := comicPageAspect(page)
 		pageW, pageH := comicPDFPageSize(ratio)
 		var stream bytes.Buffer
@@ -448,13 +626,14 @@ func renderComicPDF(ctx context.Context, config AppConfig, doc ComicDoc) ([]byte
 			if panel.Image != nil {
 				placement := comicImagePlacementRect(panel.Points, panel.Image.Ref.Width, panel.Image.Ref.Height, panel.Image.Fit, panel.Image.FocusX, panel.Image.FocusY, panel.Image.Zoom, pageW, pageH)
 				fmt.Fprintf(&stream, "q %s h W n q %.2f 0 0 %.2f %.2f %.2f cm /Im%d Do Q Q\n",
-					path, placement.w, placement.h, placement.x, pageH-placement.y-placement.h, images[panel.Image.Ref.ArtifactID]-4)
+					path, placement.w, placement.h, placement.x, pageH-placement.y-placement.h, imageIndex[panel.Image.Ref.ArtifactID])
 			}
 			strokeWidth := doc.Style.Border * pageW
 			fmt.Fprintf(&stream, "%.3f w %s h S\n", strokeWidth, path)
 		}
 
-		// Lettering: tail (under), shape, wrapped centered text.
+		// Lettering: tail (under), shape, wrapped centered text in the
+		// embedded font.
 		textStroke := comicTextStrokeUnits * pageW / 1000
 		fmt.Fprintf(&stream, "1 j 1 J\n")
 		for _, text := range page.Texts {
@@ -491,25 +670,46 @@ func renderComicPDF(ctx context.Context, config AppConfig, doc ComicDoc) ([]byte
 			cx := bx + bw/2
 			cyPDF := byPDF + bh/2
 			total := float64(len(lines)) * lineHeight
-			for i, line := range lines {
-				if line == "" {
+			// The editor centers each line on the em box (SVG's central
+			// baseline): the PDF baseline sits half of (ascent plus descent)
+			// above that point.
+			central := float64(lettering.ascender+lettering.descent) / 2000 * fontSize
+			for i, lineText := range lines {
+				line := lettering.layout(lineText)
+				if len(line.glyphs) == 0 {
 					continue
 				}
-				baseline := cyPDF + total/2 - (float64(i)+0.5)*lineHeight + fontSize*0.35
-				width := float64(len([]rune(line))) * fontSize * 0.6
-				x := cx - width/2
-				fmt.Fprintf(&stream, "BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm (%s) Tj ET\n", fontSize, x, baseline, document.PDFEscape(line))
+				baseline := cyPDF + total/2 - (float64(i)+0.5)*lineHeight + central
+				x := cx - float64(line.advance)*fontSize/2000
+				fmt.Fprintf(&stream, "BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET\n", fontSize, x, baseline, comicGlyphString(line.glyphs))
 			}
 		}
 
-		contentID := builder.stream("", stream.Bytes())
-		if contentID != contentBase+2*pageIndex {
-			return nil, fmt.Errorf("the comic's PDF assembly drifted (content %d landed at id %d)", contentBase+2*pageIndex, contentID)
-		}
-		builder.raw("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.2f %.2f] /Resources %s /Contents %d 0 R >>", pageW, pageH, xrefResources(), contentID)
+		contentID := builder.streamAt(0, "", stream.Bytes())
+		builder.rawAt(kids[pageIndex], "<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources %s /Contents %d 0 R >>", pagesID, pageW, pageH, xrefResources(), contentID)
+		report("pages", pageIndex+1, len(doc.Pages))
 	}
 
-	return builder.finish(), nil
+	kidRefs := make([]string, len(kids))
+	for index, kid := range kids {
+		kidRefs[index] = fmt.Sprintf("%d 0 R", kid)
+	}
+	builder.rawAt(pagesID, "<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kidRefs, " "), len(kids))
+	builder.rawAt(catalogID, "<< /Type /Catalog /Pages %d 0 R >>", pagesID)
+	builder.put(infoID, "<< "+comicPDFInfoFields(doc, time.Now())+" >>")
+	return builder.finish(infoID)
+}
+
+// comicGlyphString renders a line's glyph ids as the Identity-H hex string a
+// Tj operator shows: two bytes per glyph, in order.
+func comicGlyphString(glyphs []sfnt.GlyphIndex) string {
+	var b strings.Builder
+	b.WriteByte('<')
+	for _, glyph := range glyphs {
+		fmt.Fprintf(&b, "%04X", glyph)
+	}
+	b.WriteByte('>')
+	return b.String()
 }
 
 // comicPolygonPath renders the polygon path operators in PDF space (y-up).
@@ -675,6 +875,24 @@ func (a *App) SaveComicPDF(req SaveTranscriptRequest) (string, error) {
 	})
 }
 
+// loadComicRevision reads and validates a saved comic artifact from a
+// conversation. Shared by the quick PDF export and the publishing export job.
+func loadComicRevision(config AppConfig, conversationID, artifactID string) (ComicDoc, error) {
+	content, _, err := resolveComicContent(config.Storage, strings.TrimSpace(conversationID), strings.TrimSpace(artifactID))
+	if err != nil {
+		return ComicDoc{}, err
+	}
+	path, err := contentArtifactPath(config.Storage, strings.TrimSpace(conversationID), *content)
+	if err != nil {
+		return ComicDoc{}, err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ComicDoc{}, fmt.Errorf("reading the comic artifact failed: %w", err)
+	}
+	return parseComicDoc(data)
+}
+
 // ExportComicPDF renders a SAVED comic revision to PDF and opens the save
 // dialog — the composer's pinned-revision rule: the editor's Save & export
 // writes the revision first, so what the user approved is what renders.
@@ -683,19 +901,7 @@ func (a *App) ExportComicPDF(conversationID, artifactID string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	content, _, err := resolveComicContent(config.Storage, strings.TrimSpace(conversationID), strings.TrimSpace(artifactID))
-	if err != nil {
-		return "", err
-	}
-	path, err := contentArtifactPath(config.Storage, conversationID, *content)
-	if err != nil {
-		return "", err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("reading the comic artifact failed: %w", err)
-	}
-	doc, err := parseComicDoc(data)
+	doc, err := loadComicRevision(config, conversationID, artifactID)
 	if err != nil {
 		return "", err
 	}
