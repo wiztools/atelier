@@ -1,0 +1,1394 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "Runware API - HeyGen Voice 1.0",
+        "summary": "Text-to-speech with public voices and instant voice cloning from a single recording",
+        "description": "HeyGen Voice 1.0 is HeyGen's text-to-speech model for spoken audio in 39 languages, with the language detected from the text when none is set. It speaks with a public voice or clones a new one from a single recording, and returns the cloned voice so later requests can reuse it. It suits voiceovers, narration for training and product videos, and localized content.",
+        "version": "1.0.0",
+        "x-model-id": "heygen-voice-1-0",
+        "x-air-id": "heygen:voice@1.0",
+        "x-status": "live",
+        "x-creator": {
+            "id": "heygen",
+            "name": "HeyGen",
+            "logo": "https://assets.runware.ai/f7e2b80a-fbbe-4ff1-85ba-5a45f3d50881.png"
+        },
+        "x-capabilities": [
+            "text-to-audio",
+            "audio-to-audio",
+            "checkpoint"
+        ],
+        "x-modes": [
+            {
+                "id": "text",
+                "inputs": []
+            },
+            {
+                "id": "audio",
+                "inputs": [
+                    "audio"
+                ]
+            }
+        ],
+        "x-released-at": "2026-10-22T00:00:00Z",
+        "x-cover-image": "https://assets.runware.ai/covers/heygen-voice-1-0.jpg",
+        "x-examples": "https://runware.ai/docs/models/heygen-voice-1-0/examples.json",
+        "x-pricing": {
+            "currency": "USD",
+            "docs": "https://runware.ai/docs/models-api/pricing",
+            "rates": [
+                {
+                    "amount": 1.5e-05,
+                    "unit": "character",
+                    "display": "$0.000015 per character"
+                }
+            ],
+            "examples": [
+                {
+                    "id": "dutch-flower-auction-lot-call",
+                    "configuration": "voice-cloning",
+                    "price": 0.00304,
+                    "latencyMs": 13652
+                },
+                {
+                    "id": "polar-seed-vault-pa-announcement",
+                    "configuration": "text-to-audio",
+                    "price": 0.00715,
+                    "latencyMs": 12674
+                },
+                {
+                    "id": "perfume-archive-handling-course-narration",
+                    "configuration": "voice-cloning",
+                    "price": 0.00792,
+                    "latencyMs": 22313
+                },
+                {
+                    "id": "ballast-water-compliance-explainer-voiceover",
+                    "configuration": "text-to-audio",
+                    "price": 0.0108,
+                    "latencyMs": 7423
+                }
+            ]
+        }
+    },
+    "externalDocs": {
+        "description": "HeyGen Voice 1.0 on Runware",
+        "url": "https://runware.ai/docs/models/heygen-voice-1-0"
+    },
+    "servers": [
+        {
+            "url": "https://api.runware.ai/v1",
+            "description": "Runware REST API"
+        }
+    ],
+    "components": {
+        "securitySchemes": {
+            "apiKeyAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "Runware API Key (e.g., Bearer <your-key>)"
+            }
+        },
+        "schemas": {
+            "AuthenticationTask": {
+                "title": "Authentication",
+                "description": "Authenticates a connection using an API key. Can be sent as the first element of the request array as an alternative to using the Authorization header.",
+                "type": "object",
+                "x-response-schema": "https://schemas.runware.ai/responses/utilities/authentication.json",
+                "properties": {
+                    "taskType": {
+                        "title": "Task Type",
+                        "description": "Identifier for the type of task being performed.",
+                        "type": "string",
+                        "const": "authentication"
+                    },
+                    "apiKey": {
+                        "title": "API Key",
+                        "description": "Your Runware API key.",
+                        "type": "string"
+                    },
+                    "connectionSessionUUID": {
+                        "title": "Connection Session UUID",
+                        "description": "Optional session UUID to resume a previous connection and receive any buffered results.",
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "required": [
+                    "taskType",
+                    "apiKey"
+                ],
+                "additionalProperties": false
+            },
+            "RequestBody": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "model": {
+                            "title": "Model",
+                            "description": "Send `auto` instead of an AIR identifier to have the model router choose the model for this task. The rest of the request is unchanged, every value you send is kept, and only the parameters you leave out are filled in. See [Model Router](https://runware.ai/docs/models-api/model-router).\n\n[Read full documentation](https://runware.ai/docs/models/heygen-voice-1-0#model)",
+                            "type": "string",
+                            "const": "heygen:voice@1.0"
+                        },
+                        "inputs": {
+                            "title": "Inputs",
+                            "description": "Input assets for the task.",
+                            "type": "object",
+                            "properties": {
+                                "audio": {
+                                    "title": "Audio",
+                                    "description": "Audio input (UUID or URL). Recording to clone the voice from. Only the first 3 minutes are used.",
+                                    "type": "string",
+                                    "anyOf": [
+                                        {
+                                            "format": "uuid"
+                                        },
+                                        {
+                                            "format": "uri"
+                                        }
+                                    ]
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "speech": {
+                            "title": "Speech",
+                            "description": "Settings for speech generation.",
+                            "type": "object",
+                            "properties": {
+                                "text": {
+                                    "title": "Speech Text",
+                                    "description": "Text to convert to speech. Plain text only, so SSML and `<break>` tags are not supported.",
+                                    "type": "string",
+                                    "pattern": "^[^<>]*$",
+                                    "minLength": 1,
+                                    "maxLength": 5000
+                                },
+                                "voice": {
+                                    "title": "Voice",
+                                    "description": "Voice identifier to use for speech generation. A public HeyGen voice, or the `outputs.voiceId` of an earlier `inputs.audio` request from the same organization.",
+                                    "type": "string",
+                                    "anyOf": [
+                                        {
+                                            "description": "Bram, calm and gentle.",
+                                            "const": "fca00394b42949c2a939acd456e3291f"
+                                        },
+                                        {
+                                            "description": "Cecily, warm and friendly.",
+                                            "const": "41f17b4ebd334ac99a91c2aada5f86d7"
+                                        },
+                                        {
+                                            "description": "Corinne, bright and energetic.",
+                                            "const": "69a83c97b51a4bb5a3d0fb0ce1699431"
+                                        },
+                                        {
+                                            "description": "Elowen, warm and soothing.",
+                                            "const": "3195f3da04c94984a0a77a4b757c8119"
+                                        },
+                                        {
+                                            "description": "Ewan, bright and energetic.",
+                                            "const": "5f9c155f4108437f970c308c95b06e11"
+                                        },
+                                        {
+                                            "description": "Felicity, upbeat and lively.",
+                                            "const": "6ab7f456be114a109f8c8006567f638c"
+                                        },
+                                        {
+                                            "description": "Gareth, conversational and easygoing.",
+                                            "const": "826be797681d4b1a92042b54b3c75c64"
+                                        },
+                                        {
+                                            "description": "Hugh, firm and measured.",
+                                            "const": "9b71011176ac49ee8d0936c36566d665"
+                                        },
+                                        {
+                                            "description": "Iona, bright and energetic.",
+                                            "const": "660022d4c7ff428cbb5787685e8df571"
+                                        },
+                                        {
+                                            "description": "Jocelyn, bright and energetic.",
+                                            "const": "f415c3cd23db47c1b4fe834387d26449"
+                                        },
+                                        {
+                                            "description": "Jonah, clear and professional.",
+                                            "const": "7e48c8d406b04a8089c5eb3cd057cb2e"
+                                        },
+                                        {
+                                            "description": "Kieran, warm and friendly.",
+                                            "const": "d322a996ccc54505a170d5f9db7fd7dd"
+                                        },
+                                        {
+                                            "description": "Lucian, conversational and easygoing.",
+                                            "const": "049413e41c334753984c294d694afb5c"
+                                        },
+                                        {
+                                            "description": "Marielle, upbeat and lively.",
+                                            "const": "880609d7e76e4360ba44e65f0774d4e6"
+                                        },
+                                        {
+                                            "description": "Meredith, serious and composed.",
+                                            "const": "aa9746e325ff46d482a54fe5bc87890f"
+                                        },
+                                        {
+                                            "description": "Nadine, calm and gentle.",
+                                            "const": "83548de556df48ba8c09c42a57c51d85"
+                                        },
+                                        {
+                                            "description": "Noelle, warm and soothing.",
+                                            "const": "48476d5a314943149b9522fb666b128a"
+                                        },
+                                        {
+                                            "description": "Rory, upbeat and lively.",
+                                            "const": "7bb4df56d7714d33bb88ed1dde8128f6"
+                                        },
+                                        {
+                                            "description": "Sabrina, upbeat and lively.",
+                                            "const": "75300849b571414c8d62693289cb6509"
+                                        },
+                                        {
+                                            "description": "Simon, calm and gentle.",
+                                            "const": "8be9884ebd16499fbe0efb274e769ed5"
+                                        },
+                                        {
+                                            "description": "Soren, firm and measured.",
+                                            "const": "95fae2bb58b647c58ea32e6667f86b0e"
+                                        },
+                                        {
+                                            "description": "Tabitha, conversational and easygoing.",
+                                            "const": "a6752292cd204ac4a80a25fb575b1327"
+                                        },
+                                        {
+                                            "description": "Vincent, thoughtful and clear.",
+                                            "const": "f43e55ae9fb540c6b62e23081c951748"
+                                        },
+                                        {
+                                            "description": "Weston, warm and friendly.",
+                                            "const": "742d54da82fb46a8be11480d9ec6e3c3"
+                                        },
+                                        {
+                                            "description": "Voice cloned by an earlier `inputs.audio` request from the same organization, as returned in `outputs.voiceId`.",
+                                            "pattern": "^[0-9a-f]{32}$"
+                                        }
+                                    ]
+                                },
+                                "language": {
+                                    "title": "Language",
+                                    "description": "Language code for speech generation. Detected from `speech.text` when omitted.",
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "enum": [
+                                        "ar",
+                                        "be",
+                                        "bg",
+                                        "ca",
+                                        "cs",
+                                        "da",
+                                        "de",
+                                        "el",
+                                        "en",
+                                        "es",
+                                        "fa",
+                                        "fi",
+                                        "fr",
+                                        "he",
+                                        "hi",
+                                        "hr",
+                                        "hu",
+                                        "id",
+                                        "it",
+                                        "ja",
+                                        "ko",
+                                        "mk",
+                                        "ms",
+                                        "nl",
+                                        "pl",
+                                        "pt",
+                                        "ro",
+                                        "ru",
+                                        "sk",
+                                        "sl",
+                                        "sr",
+                                        "sv",
+                                        "ta",
+                                        "th",
+                                        "tl",
+                                        "tr",
+                                        "uk",
+                                        "vi",
+                                        "zh"
+                                    ]
+                                }
+                            },
+                            "required": [
+                                "text"
+                            ],
+                            "additionalProperties": false
+                        },
+                        "settings": {
+                            "title": "Settings",
+                            "description": "Global inference settings.",
+                            "type": "object",
+                            "properties": {
+                                "expressiveness": {
+                                    "title": "Expressiveness",
+                                    "description": "Expressiveness of the delivery.",
+                                    "type": "number",
+                                    "multipleOf": 0.01,
+                                    "minimum": 0,
+                                    "maximum": 1,
+                                    "default": 1
+                                }
+                            },
+                            "additionalProperties": false
+                        },
+                        "taskType": {
+                            "title": "Task Type",
+                            "description": "Identifier for the type of task being performed.",
+                            "type": "string",
+                            "const": "audioInference"
+                        },
+                        "taskUUID": {
+                            "title": "Task UUID",
+                            "description": "UUID v4 identifier for tracking tasks and matching async responses. Must be unique per task.",
+                            "type": "string",
+                            "format": "uuid"
+                        },
+                        "webhookURL": {
+                            "title": "Webhook URL",
+                            "description": "Webhook URL that receives JSON responses via HTTP POST when generation tasks complete. For batch requests with multiple results, each completed item triggers a separate webhook call as it becomes available.",
+                            "type": "string",
+                            "format": "uri"
+                        },
+                        "includeCost": {
+                            "title": "Include Cost",
+                            "description": "Include task cost in the response.",
+                            "type": "boolean"
+                        },
+                        "numberResults": {
+                            "title": "Number of Results",
+                            "description": "Number of results to generate. Each result uses a different seed, producing variations of the same parameters.",
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": 1,
+                            "maximum": 4
+                        },
+                        "uploadEndpoint": {
+                            "title": "Upload Endpoint",
+                            "description": "Specifies a URL where the generated content will be automatically uploaded using the HTTP PUT method. The raw binary data of the media file is sent directly as the request body. For secure uploads to cloud storage, use presigned URLs that include temporary authentication credentials.\n\n**Common use cases:**\n\n- **Cloud storage**: Upload directly to S3 buckets, Google Cloud Storage, or Azure Blob Storage using presigned URLs.\n- **CDN integration**: Upload to content delivery networks for immediate distribution.\n\n```text\n// S3 presigned URL for secure upload\nhttps://your-bucket.s3.amazonaws.com/generated/content.mp4?X-Amz-Signature=abc123&X-Amz-Expires=3600\n\n// Google Cloud Storage presigned URL\nhttps://storage.googleapis.com/your-bucket/content.jpg?X-Goog-Signature=xyz789\n\n// Custom storage endpoint\nhttps://storage.example.com/uploads/generated-image.jpg\n```\n\nThe content data will be sent as the request body to the specified URL when generation is complete.\n\n[Read full documentation](https://runware.ai/docs/models/heygen-voice-1-0#uploadEndpoint)",
+                            "type": "string",
+                            "format": "uri"
+                        },
+                        "ttl": {
+                            "title": "TTL",
+                            "description": "Time-to-live (TTL) in seconds for generated content. Only applies when `outputType` is `URL`.",
+                            "type": "integer",
+                            "minimum": 60
+                        },
+                        "outputType": {
+                            "title": "Output Type",
+                            "description": "Audio output type.",
+                            "type": "string",
+                            "enum": [
+                                "URL",
+                                "base64Data",
+                                "dataURI"
+                            ],
+                            "default": "URL"
+                        },
+                        "outputFormat": {
+                            "title": "Output Format",
+                            "description": "Specifies the file format of the generated output. The available values depend on the task type and the specific model's capabilities.\n\n- `JPG`: Best for photorealistic images with smaller file sizes (no transparency).\n- `PNG`: Lossless compression, supports high quality and transparency (alpha channel).\n- `WEBP`: Modern format providing superior compression and transparency support.\n- `MP4`: Widely supported video container (H.264), recommended for general use.\n- `WEBM`: Optimized for web delivery.\n- `MOV`: QuickTime format, common in professional workflows (Apple ecosystem).\n- `GIF`: Animated image format (no audio), suitable for short loops or previews.\n- `MP3`: Compressed audio, smaller file size.\n- `WAV`: Uncompressed, high-quality audio.\n- `FLAC`: Lossless compression.\n- `OGG`: Open-source compressed audio format (Vorbis codec).\n- `SVG`: Scalable Vector Graphics.\n- `TIFF`: High-quality output supporting layers.\n- `GLB`: Binary glTF format for 3D models, including geometry, textures, and PBR materials.\n\n> [!NOTE]\n> **Transparency**: Output that needs transparency must use a format with an alpha channel: `PNG`, `WEBP`, `TIFF`. `JPG` does not support transparency.\n\n[Read full documentation](https://runware.ai/docs/models/heygen-voice-1-0#outputFormat)",
+                            "type": "string",
+                            "enum": [
+                                "MP3",
+                                "WAV",
+                                "FLAC",
+                                "OGG"
+                            ],
+                            "default": "MP3"
+                        },
+                        "deliveryMethod": {
+                            "title": "Delivery Method",
+                            "description": "Determines how the API delivers task results.",
+                            "type": "string",
+                            "oneOf": [
+                                {
+                                    "const": "sync",
+                                    "description": "Returns results directly in the API response. Over HTTP, a task still running after 120 seconds continues as an async task and comes back with status 'processing'. Poll for its results using getResponse."
+                                },
+                                {
+                                    "const": "async",
+                                    "description": "Returns an immediate acknowledgment with the task UUID. Poll for results using getResponse."
+                                }
+                            ],
+                            "default": "sync"
+                        },
+                        "audioSettings": {
+                            "title": "Audio Settings",
+                            "description": "Audio encoding settings for controlling the bitrate, number of channels, and sample rate of the generated audio. Only applicable for lossy output formats (`MP3` and `OGG`). When using lossless formats (`WAV` or `FLAC`), this parameter must not be provided.\n\nThe available sample rates and valid bitrate ranges depend on the output format. For `OGG`, bitrate limits also vary by the number of channels.\n\n**MP3 bitrate limits**:\n\nBitrate limits for MP3 are the same regardless of mono or stereo.\n\n| Sample Rate | Min Bitrate | Max Bitrate |\n| --- | --- | --- |\n| 8,000 Hz | 8 kbps | 64 kbps |\n| 11,025 Hz | 8 kbps | 64 kbps |\n| 12,000 Hz | 8 kbps | 64 kbps |\n| 16,000 Hz | 8 kbps | 160 kbps |\n| 22,050 Hz | 8 kbps | 160 kbps |\n| 24,000 Hz | 8 kbps | 160 kbps |\n| 32,000 Hz | 32 kbps | 320 kbps |\n| 44,100 Hz | 32 kbps | 320 kbps |\n| 48,000 Hz | 32 kbps | 320 kbps |\n\n**OGG bitrate limits — Mono (1 channel)**:\n\n| Sample Rate | Min Bitrate | Max Bitrate |\n| --- | --- | --- |\n| 8,000 Hz | 8 kbps | 40 kbps |\n| 12,000 Hz | 16 kbps | 48 kbps |\n| 16,000 Hz | 16 kbps | 96 kbps |\n| 24,000 Hz | 16 kbps | 80 kbps |\n| 48,000 Hz | 32 kbps | 224 kbps |\n\n**OGG bitrate limits — Stereo (2 channels)**:\n\n| Sample Rate | Min Bitrate | Max Bitrate |\n| --- | --- | --- |\n| 8,000 Hz | 16 kbps | 80 kbps |\n| 12,000 Hz | 16 kbps | 96 kbps |\n| 16,000 Hz | 24 kbps | 192 kbps |\n| 24,000 Hz | 32 kbps | 160 kbps |\n| 48,000 Hz | 48 kbps | 256 kbps |\n\n> [!NOTE]\n> **Lossless formats**: When `outputFormat` is set to `WAV` or `FLAC`, the `audioSettings` parameter is not available since these formats produce uncompressed or lossless audio with no configurable encoding settings.\n\n[Read full documentation](https://runware.ai/docs/models/heygen-voice-1-0#audioSettings)",
+                            "type": "object",
+                            "properties": {
+                                "bitrate": {
+                                    "title": "Bitrate",
+                                    "description": "Audio bitrate in kbps.",
+                                    "type": "integer",
+                                    "minimum": 8
+                                },
+                                "channels": {
+                                    "title": "Channels",
+                                    "description": "Number of audio channels. 1 for mono, 2 for stereo.",
+                                    "type": "integer",
+                                    "enum": [
+                                        1,
+                                        2
+                                    ],
+                                    "default": 2
+                                },
+                                "sampleRate": {
+                                    "title": "Sample Rate",
+                                    "description": "Audio sample rate in Hz.",
+                                    "type": "integer"
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    },
+                    "allOf": [
+                        {
+                            "if": {
+                                "properties": {
+                                    "outputFormat": {
+                                        "enum": [
+                                            "WAV",
+                                            "FLAC"
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "outputFormat"
+                                ]
+                            },
+                            "then": {
+                                "not": {
+                                    "required": [
+                                        "audioSettings"
+                                    ]
+                                }
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "outputFormat": {
+                                        "const": "MP3"
+                                    }
+                                },
+                                "required": [
+                                    "outputFormat"
+                                ]
+                            },
+                            "then": {
+                                "properties": {
+                                    "audioSettings": {
+                                        "properties": {
+                                            "sampleRate": {
+                                                "enum": [
+                                                    8000,
+                                                    11025,
+                                                    12000,
+                                                    16000,
+                                                    22050,
+                                                    24000,
+                                                    32000,
+                                                    44100,
+                                                    48000
+                                                ]
+                                            }
+                                        }
+                                    }
+                                },
+                                "allOf": [
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "enum": [
+                                                                8000,
+                                                                11025,
+                                                                12000
+                                                            ]
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 8,
+                                                            "maximum": 64
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "enum": [
+                                                                16000,
+                                                                22050,
+                                                                24000
+                                                            ]
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 8,
+                                                            "maximum": 160
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "enum": [
+                                                                32000,
+                                                                44100,
+                                                                48000
+                                                            ]
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 32,
+                                                            "maximum": 320
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "if": {
+                                "properties": {
+                                    "outputFormat": {
+                                        "const": "OGG"
+                                    }
+                                },
+                                "required": [
+                                    "outputFormat"
+                                ]
+                            },
+                            "then": {
+                                "properties": {
+                                    "audioSettings": {
+                                        "properties": {
+                                            "sampleRate": {
+                                                "enum": [
+                                                    8000,
+                                                    12000,
+                                                    16000,
+                                                    24000,
+                                                    48000
+                                                ]
+                                            }
+                                        }
+                                    }
+                                },
+                                "allOf": [
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 8000
+                                                        },
+                                                        "channels": {
+                                                            "const": 1
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 8,
+                                                            "maximum": 40
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 8000
+                                                        },
+                                                        "channels": {
+                                                            "const": 2
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 16,
+                                                            "maximum": 80
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 12000
+                                                        },
+                                                        "channels": {
+                                                            "const": 1
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 16,
+                                                            "maximum": 48
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 12000
+                                                        },
+                                                        "channels": {
+                                                            "const": 2
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 16,
+                                                            "maximum": 96
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 16000
+                                                        },
+                                                        "channels": {
+                                                            "const": 1
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 16,
+                                                            "maximum": 96
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 16000
+                                                        },
+                                                        "channels": {
+                                                            "const": 2
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 24,
+                                                            "maximum": 192
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 24000
+                                                        },
+                                                        "channels": {
+                                                            "const": 1
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 16,
+                                                            "maximum": 80
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 24000
+                                                        },
+                                                        "channels": {
+                                                            "const": 2
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 32,
+                                                            "maximum": 160
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 48000
+                                                        },
+                                                        "channels": {
+                                                            "const": 1
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 32,
+                                                            "maximum": 224
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "if": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "sampleRate": {
+                                                            "const": 48000
+                                                        },
+                                                        "channels": {
+                                                            "const": 2
+                                                        }
+                                                    },
+                                                    "required": [
+                                                        "sampleRate",
+                                                        "channels"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "audioSettings"
+                                            ]
+                                        },
+                                        "then": {
+                                            "properties": {
+                                                "audioSettings": {
+                                                    "properties": {
+                                                        "bitrate": {
+                                                            "minimum": 48,
+                                                            "maximum": 256
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "oneOf": [
+                                {
+                                    "properties": {
+                                        "speech": {
+                                            "required": [
+                                                "voice"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "speech"
+                                    ]
+                                },
+                                {
+                                    "properties": {
+                                        "inputs": {
+                                            "required": [
+                                                "audio"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "inputs"
+                                    ]
+                                }
+                            ]
+                        }
+                    ],
+                    "additionalProperties": false,
+                    "required": [
+                        "speech",
+                        "taskType",
+                        "taskUUID",
+                        "model"
+                    ],
+                    "x-constraints": [
+                        {
+                            "operation": "fileSize",
+                            "parameters": [
+                                "inputs.audio"
+                            ],
+                            "maximum": 104857600
+                        }
+                    ]
+                },
+                "description": "You must always POST an array of task objects."
+            },
+            "ResponseBody": {
+                "type": "object",
+                "properties": {
+                    "data": {
+                        "type": "array",
+                        "items": {
+                            "properties": {
+                                "taskType": {
+                                    "title": "Task Type",
+                                    "description": "Identifier for the type of task this response belongs to.",
+                                    "type": "string",
+                                    "const": "audioInference"
+                                },
+                                "taskUUID": {
+                                    "title": "Task UUID",
+                                    "description": "UUID v4 identifier echoed from the original request, used to match async responses to their tasks.",
+                                    "type": "string",
+                                    "format": "uuid"
+                                },
+                                "cost": {
+                                    "title": "Cost",
+                                    "description": "Task cost in USD. Present when `includeCost` is set to `true` in the request.",
+                                    "type": "number"
+                                },
+                                "audioUUID": {
+                                    "title": "Audio UUID",
+                                    "description": "UUID of the output audio.",
+                                    "type": "string",
+                                    "format": "uuid"
+                                },
+                                "audioURL": {
+                                    "title": "Audio URL",
+                                    "description": "URL of the output audio.",
+                                    "type": "string",
+                                    "format": "uri"
+                                },
+                                "audioBase64Data": {
+                                    "title": "Audio Base64 Data",
+                                    "description": "Base64-encoded audio data.",
+                                    "type": "string"
+                                },
+                                "audioDataURI": {
+                                    "title": "Audio Data URI",
+                                    "description": "Data URI of the output audio.",
+                                    "type": "string",
+                                    "format": "uri"
+                                },
+                                "seed": {
+                                    "title": "Seed",
+                                    "description": "The seed used for generation. If none was provided, shows the randomly generated seed.",
+                                    "type": "integer"
+                                },
+                                "usage": {
+                                    "title": "Usage",
+                                    "description": "Token usage statistics for the request.",
+                                    "type": "object",
+                                    "properties": {
+                                        "promptTokens": {
+                                            "title": "Prompt Tokens",
+                                            "description": "Every input token, cached ones included.",
+                                            "type": "integer",
+                                            "minimum": 0
+                                        },
+                                        "completionTokens": {
+                                            "title": "Completion Tokens",
+                                            "description": "Every output token, reasoning included.",
+                                            "type": "integer",
+                                            "minimum": 0
+                                        },
+                                        "totalTokens": {
+                                            "title": "Total Tokens",
+                                            "description": "The sum of promptTokens and completionTokens.",
+                                            "type": "integer",
+                                            "minimum": 0
+                                        },
+                                        "thinkingTokens": {
+                                            "title": "Thinking Tokens",
+                                            "description": "Deprecated in favor of completionTokensDetails.reasoningTokens. Output tokens spent reasoning, sent by some text models only.",
+                                            "deprecated": true,
+                                            "type": "integer",
+                                            "minimum": 0
+                                        },
+                                        "promptTokensDetails": {
+                                            "title": "Prompt Tokens Details",
+                                            "description": "Input tokens by kind. Only the kinds the model reports are present.",
+                                            "type": "object",
+                                            "properties": {
+                                                "textTokens": {
+                                                    "title": "Text Tokens",
+                                                    "description": "Input tokens from text.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "imageTokens": {
+                                                    "title": "Image Tokens",
+                                                    "description": "Input tokens from images.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "videoTokens": {
+                                                    "title": "Video Tokens",
+                                                    "description": "Input tokens from video.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "audioTokens": {
+                                                    "title": "Audio Tokens",
+                                                    "description": "Input tokens from audio.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "cachedTokens": {
+                                                    "title": "Cached Tokens",
+                                                    "description": "Input tokens read from the provider's cache. They are part of promptTokens.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "cacheCreationTokens": {
+                                                    "title": "Cache Creation Tokens",
+                                                    "description": "Input tokens written into the provider's cache. They are part of promptTokens.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                }
+                                            },
+                                            "additionalProperties": false
+                                        },
+                                        "completionTokensDetails": {
+                                            "title": "Completion Tokens Details",
+                                            "description": "Output tokens by kind. Only the kinds the model reports are present.",
+                                            "type": "object",
+                                            "properties": {
+                                                "textTokens": {
+                                                    "title": "Text Tokens",
+                                                    "description": "Output tokens of text.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "imageTokens": {
+                                                    "title": "Image Tokens",
+                                                    "description": "Output tokens of images.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "audioTokens": {
+                                                    "title": "Audio Tokens",
+                                                    "description": "Output tokens of audio.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                },
+                                                "reasoningTokens": {
+                                                    "title": "Reasoning Tokens",
+                                                    "description": "Output tokens the model spent reasoning before it answered. They are part of completionTokens.",
+                                                    "type": "integer",
+                                                    "minimum": 0
+                                                }
+                                            },
+                                            "additionalProperties": false
+                                        }
+                                    },
+                                    "required": [
+                                        "promptTokens",
+                                        "completionTokens",
+                                        "totalTokens"
+                                    ],
+                                    "additionalProperties": false
+                                },
+                                "outputs": {
+                                    "title": "Outputs",
+                                    "description": "Generated output artifacts.",
+                                    "type": "object",
+                                    "properties": {
+                                        "voiceId": {
+                                            "type": "string",
+                                            "title": "Voice ID",
+                                            "description": "ID of the voice cloned from `inputs.audio`, returned only when `inputs.audio` is sent. Pass it as `speech.voice` in later requests from the same organization."
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                }
+                            },
+                            "required": [
+                                "taskType",
+                                "taskUUID",
+                                "audioUUID"
+                            ]
+                        }
+                    }
+                }
+            },
+            "ErrorResponse": {
+                "title": "Error Response",
+                "description": "Standard error response returned by the Runware API.",
+                "type": "object",
+                "properties": {
+                    "errors": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "code",
+                                "message"
+                            ],
+                            "additionalProperties": true,
+                            "properties": {
+                                "code": {
+                                    "type": "string",
+                                    "description": "A short identifier for the error (e.g., invalidApiKey, timeoutProvider)."
+                                },
+                                "message": {
+                                    "type": "string",
+                                    "description": "A human-readable explanation of what went wrong."
+                                },
+                                "parameter": {
+                                    "type": "string",
+                                    "description": "The request parameter related to the error, if applicable."
+                                },
+                                "taskType": {
+                                    "type": "string",
+                                    "description": "The task type of the request that failed."
+                                },
+                                "taskUUID": {
+                                    "type": "string",
+                                    "description": "The unique identifier of the failed request."
+                                },
+                                "documentation": {
+                                    "type": "string",
+                                    "description": "A link to relevant documentation."
+                                }
+                            }
+                        }
+                    }
+                },
+                "required": [
+                    "errors"
+                ],
+                "additionalProperties": false
+            }
+        }
+    },
+    "paths": {
+        "/": {
+            "post": {
+                "summary": "Run HeyGen Voice 1.0",
+                "description": "HeyGen Voice 1.0 is HeyGen's text-to-speech model for spoken audio in 39 languages, with the language detected from the text when none is set. It speaks with a public voice or clones a new one from a single recording, and returns the cloned voice so later requests can reuse it. It suits voiceovers, narration for training and product videos, and localized content.",
+                "operationId": "run_heygen_voice_1_0",
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RequestBody"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ResponseBody"
+                                }
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request — Missing or invalid parameters.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized — No valid API key provided.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required — Insufficient account balance.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden — The API key lacks permissions for this request.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests — Rate limit exceeded.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "Server Error — Something went wrong on Runware's end.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable — Temporarily unavailable (maintenance or capacity).",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorResponse"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    },
+    "security": [
+        {
+            "apiKeyAuth": []
+        }
+    ]
+}

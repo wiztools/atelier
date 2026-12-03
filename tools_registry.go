@@ -106,6 +106,10 @@ type HarnessToolExecutionContext struct {
 	GenerateImage   func(ctx context.Context, req ImageGenerateRequest) (ollamaGenerateResponse, []byte, []string, error)
 	GenerateVideo   func(ctx context.Context, req VideoGenerateRequest) (GeneratedVideo, error)
 	GenerateAudio   func(ctx context.Context, req AudioGenerateRequest) (GeneratedAudio, error)
+	// SpeechVoices reads a speech model's voice catalog for list_voices — the
+	// provider's schema cache for the cloud backends, the local server's
+	// manifest for Ollama. It generates nothing.
+	SpeechVoices func(ctx context.Context, provider, model string) (VoiceCatalog, error)
 	// GenerateVoiceDesign designs a NEW voice from a written description — the
 	// generate_voice tool's backend (MiniMax voice-design by default). It
 	// returns the preview clip plus the designed voice's reusable id (see
@@ -490,10 +494,12 @@ func defaultHarnessToolRegistry(ctx context.Context, config AppConfig, app *App)
 	}
 	if speechGenerationConfigured(config) {
 		speechDef := speechGenerationToolDefinition(videoAudioCapable, resolveSpeechProvider(config))
-		if hint := runwareSpeechVoiceCatalogHint(ctx, config, app); hint != "" {
-			speechDef.Description += " " + hint
-		}
+		speechDef.Description += " " + speechVoiceCatalogHint(ctx, config, app)
 		definitions = append(definitions, speechDef)
+		// list_voices rides the speech gate: its whole value is the model a
+		// generate_speech call would speak on, and with speech unconfigured —
+		// or dropped by airplane mode on a cloud route — there is none to list.
+		definitions = append(definitions, listVoicesToolDefinition())
 	}
 	if soundEffectsGenerationConfigured(config) {
 		definitions = append(definitions, soundEffectsGenerationToolDefinition(resolveAudioProvider(config)))
@@ -2121,7 +2127,7 @@ func speechGenerationDescription(videoAudioCapable bool, provider string) string
 	case "replicate":
 		base = "Use this when the user asks to speak, narrate, or read text aloud (text-to-speech). The configured Replicate speech model generates the clip and it is attached to the assistant reply. Pass voice only when the user names one: the value is a voice id from the model's own catalog (the MiniMax speech models take names like \"Wise_Woman\" or \"English_Wiselady\", or a previously cloned voice id), and an unknown id fails the call. Pass emotion and speed when the user asks for a tone or pace — a model that declares the controls applies them, any other drops them with a notice. Cloning a voice from an attached clip and designing new voices stay on fal.ai: on this provider an attached clip is ignored with a notice."
 	case "runware":
-		base = "Use this when the user asks to speak, narrate, or read text aloud (text-to-speech). The configured Runware speech model generates the clip and it is attached to the assistant reply. Pass voice only when the user names one: the value is a voice from the model's own catalog (the MiniMax speech models take names like \"English_expressive_narrator\" or \"Japanese_ColdQueen\"), and an unknown name is dropped with a notice and the model's default voice speaks. A model that declares emotion or speed controls applies them; Runware's speech models mostly publish neither, and an unsupported control drops with a notice. Cloning a voice from an attached clip and designing new voices stay on fal.ai: on this provider an attached clip is ignored with a notice."
+		base = "Use this when the user asks to speak, narrate, or read text aloud (text-to-speech). The configured Runware speech model generates the clip and it is attached to the assistant reply. Pass voice when the user names one: the value is a voice from the model's own catalog, spelled as the catalog lists it — the voices follow below when the catalog is small, otherwise call list_voices. An unknown name never reaches the model: the call speaks in a catalog voice instead (the model's default, or its first listed voice when it has none) and the notice says which. A model that declares emotion or speed controls applies them; Runware's speech models mostly publish neither, and an unsupported control drops with a notice. Cloning a voice from an attached clip and designing new voices stay on fal.ai: on this provider an attached clip is ignored with a notice."
 	default:
 		base = "Use this when the user asks to speak, narrate, or read text aloud (text-to-speech). The configured fal.ai speech model generates the clip and it is attached to the assistant reply. When the user attached an audio clip, the speech is generated in that voice (voice cloning) automatically; pass cloneVoice:false to keep the regular speech voice even though a clip is attached (e.g. the clip holds content to transcribe, not a voice to copy), or cloneVoice:true to require cloning. Naming a voice (voice) speaks in that named voice directly — a clip present in the turn is not cloned from unless cloneVoice:true is also passed."
 	}
@@ -2207,6 +2213,46 @@ func schemaOptionDetail(desc, label string) string {
 		rest = strings.TrimSpace(rest[1 : len(rest)-1])
 	}
 	return strings.TrimSpace(rest)
+}
+
+// speechVoiceCatalogHint is the catalog paragraph generate_speech's
+// description carries (conv_01bb7149552e0cd7f3c07fc1: the planner had no way
+// to see heygen:voice@1.0's voices, copied the description's own example
+// name — a MiniMax voice — and burned every planner round on 400s). A small
+// catalog is embedded so the first plan can name a valid voice; everything
+// else points at list_voices. Call it only past speechGenerationConfigured:
+// the shared fetches load the provider key the way generation calls do (the
+// videoModelSupportsAudio contract). The Ollama route reads nothing here —
+// its catalog lives on the local server, and list_voices reports it.
+func speechVoiceCatalogHint(ctx context.Context, config AppConfig, app *App) string {
+	provider := resolveSpeechProvider(config)
+	model := resolveDefaultSpeechModel(config)
+	catalogText, defaultVoice := "", ""
+	switch provider {
+	case "runware":
+		catalogText = runwareSpeechVoiceCatalogHint(ctx, config, app)
+	case "fal", "replicate":
+		if catalog, err := loadSpeechVoiceCatalog(ctx, config, app, provider, model); err == nil {
+			catalogText, defaultVoice = formatVoiceCatalogHint(catalog), catalog.Default
+		}
+	}
+	if catalogText == "" {
+		return "The model's voices are not listed here: call list_voices to see them (filter narrows a large catalog) before choosing a voice."
+	}
+	if defaultVoice == "" && provider == "runware" {
+		// The const-option formatter reads the schema, not a catalog; the
+		// default voice is the one other fact the tail needs.
+		if prop, ok := speechVoiceProperty(loadSpeechSchema(ctx, config, app, provider, model), provider, model, Overrides{}); ok {
+			defaultVoice, _ = prop.Default.(string)
+		}
+	}
+	hint := catalogText + " Call list_voices to search the full catalog (a language, gender, or tone)."
+	if strings.TrimSpace(defaultVoice) != "" {
+		return hint + " Omit voice to use that default."
+	}
+	// No default: an unnamed call speaks in the catalog's first voice (the
+	// resolver's fallback), so the planner chooses deliberately instead.
+	return hint + " This model has no default voice: when the user names none, pick a catalog voice that suits the text and say which you chose in the brief."
 }
 
 // soundEffectsGenerationDescription assembles the generate_sound tool
@@ -4530,8 +4576,9 @@ func generateSpeechParamSchema() map[string]any {
 		"properties": map[string]any{
 			"content": stringParam("The text to speak."),
 			"model":   stringParam("Optional speech model override (the configured provider's endpoint)."),
-			"voice": stringParam("Optional — the voice for the speech (e.g. \"Rachel\"). " +
-				"Only some speech models support it; ignored otherwise with a note to the user."),
+			"voice": stringParam("Optional — the voice for the speech: a value from the model's own catalog, exactly as " +
+				"the catalog lists it (the voices named in the tool description; list_voices reports them otherwise). " +
+				"A model without a voice selection ignores it with a note to the user."),
 			"emotion": stringParam("Optional — the delivery tone when the user asks the speech to carry a mood " +
 				"(\"say it sadly\", \"read it excitedly\"): an emotion the model supports, e.g. \"happy\", \"sad\", " +
 				"\"angry\", \"neutral\". The selected model's own enum validates the value and a wrong one is ignored " +

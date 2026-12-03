@@ -40,7 +40,12 @@ type ollamaTagsResponse struct {
 type ollamaShowResponse struct {
 	Capabilities []string       `json:"capabilities"`
 	ModelInfo    map[string]any `json:"model_info"`
-	Details      struct {
+	// Voices lists a speech model's catalog voice names (Ollama 0.40.19
+	// publishes them here; phonon ships 37 beside "default"). Empty on other
+	// models and on servers without the field — list_voices then falls back to
+	// the speech endpoint's unknown-voice error, which lists the catalog.
+	Voices  []string `json:"voices"`
+	Details struct {
 		Family        string `json:"family"`
 		ParameterSize string `json:"parameter_size"`
 	} `json:"details"`

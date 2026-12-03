@@ -1,0 +1,317 @@
+{
+  "info": {
+    "title": "Cog",
+    "version": "0.1.0"
+  },
+  "paths": {},
+  "openapi": "3.0.2",
+  "components": {
+    "schemas": {
+      "Input": {
+        "type": "object",
+        "title": "Input",
+        "required": [
+          "prompt"
+        ],
+        "properties": {
+          "speed": {
+            "type": "number",
+            "title": "Speed",
+            "default": 1,
+            "maximum": 1.2,
+            "minimum": 0.7,
+            "x-order": 5,
+            "description": "Speed of speech (0.25 to 4.0)"
+          },
+          "style": {
+            "type": "number",
+            "title": "Style",
+            "default": 0,
+            "maximum": 1,
+            "minimum": 0,
+            "x-order": 4,
+            "description": "Style exaggeration (0.0 to 1.0)"
+          },
+          "voice": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/voice"
+              }
+            ],
+            "default": "Rachel",
+            "x-order": 1,
+            "description": "Voice choice for speech generation"
+          },
+          "prompt": {
+            "type": "string",
+            "title": "Prompt",
+            "x-order": 0,
+            "description": "The text to convert to speech"
+          },
+          "next_text": {
+            "type": "string",
+            "title": "Next Text",
+            "default": "",
+            "x-order": 7,
+            "description": "Next text for context"
+          },
+          "stability": {
+            "type": "number",
+            "title": "Stability",
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0,
+            "x-order": 2,
+            "description": "Stability setting for voice generation (0.0 to 1.0)"
+          },
+          "language_code": {
+            "type": "string",
+            "title": "Language Code",
+            "default": "en",
+            "x-order": 8,
+            "description": "Language code (e.g., 'en', 'es', 'fr')"
+          },
+          "previous_text": {
+            "type": "string",
+            "title": "Previous Text",
+            "default": "",
+            "x-order": 6,
+            "description": "Previous text for context"
+          },
+          "similarity_boost": {
+            "type": "number",
+            "title": "Similarity Boost",
+            "default": 0.75,
+            "maximum": 1,
+            "minimum": 0,
+            "x-order": 3,
+            "description": "Similarity boost setting (0.0 to 1.0)"
+          }
+        }
+      },
+      "voice": {
+        "enum": [
+          "Rachel",
+          "Drew",
+          "Clyde",
+          "Paul",
+          "Aria",
+          "Domi",
+          "Dave",
+          "Roger",
+          "Fin",
+          "Sarah",
+          "James",
+          "Jane",
+          "Juniper",
+          "Arabella",
+          "Hope",
+          "Bradford",
+          "Reginald",
+          "Gaming",
+          "Austin",
+          "Kuon",
+          "Blondie",
+          "Priyanka",
+          "Alexandra",
+          "Monika",
+          "Mark",
+          "Grimblewood"
+        ],
+        "type": "string",
+        "title": "voice",
+        "description": "An enumeration."
+      },
+      "Output": {
+        "type": "string",
+        "title": "Output",
+        "format": "uri"
+      },
+      "Status": {
+        "enum": [
+          "starting",
+          "processing",
+          "succeeded",
+          "canceled",
+          "failed"
+        ],
+        "type": "string",
+        "title": "Status",
+        "description": "An enumeration."
+      },
+      "WebhookEvent": {
+        "enum": [
+          "start",
+          "output",
+          "logs",
+          "completed"
+        ],
+        "type": "string",
+        "title": "WebhookEvent",
+        "description": "An enumeration."
+      },
+      "ValidationError": {
+        "type": "object",
+        "title": "ValidationError",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "properties": {
+          "loc": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          }
+        }
+      },
+      "PredictionRequest": {
+        "type": "object",
+        "title": "PredictionRequest",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "nullable": true
+          },
+          "input": {
+            "$ref": "#/components/schemas/Input",
+            "nullable": true
+          },
+          "context": {
+            "type": "object",
+            "title": "Context",
+            "nullable": true,
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "webhook": {
+            "type": "string",
+            "title": "Webhook",
+            "format": "uri",
+            "nullable": true,
+            "maxLength": 65536,
+            "minLength": 1
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "format": "date-time",
+            "nullable": true
+          },
+          "output_file_prefix": {
+            "type": "string",
+            "title": "Output File Prefix",
+            "nullable": true
+          },
+          "webhook_events_filter": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEvent"
+            },
+            "default": [
+              "start",
+              "output",
+              "logs",
+              "completed"
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "PredictionResponse": {
+        "type": "object",
+        "title": "PredictionResponse",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "nullable": true
+          },
+          "logs": {
+            "type": "string",
+            "title": "Logs",
+            "default": ""
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "nullable": true
+          },
+          "input": {
+            "$ref": "#/components/schemas/Input",
+            "nullable": true
+          },
+          "output": {
+            "$ref": "#/components/schemas/Output"
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status",
+            "nullable": true
+          },
+          "metrics": {
+            "type": "object",
+            "title": "Metrics",
+            "nullable": true,
+            "additionalProperties": true
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "format": "date-time",
+            "nullable": true
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At",
+            "format": "date-time",
+            "nullable": true
+          },
+          "completed_at": {
+            "type": "string",
+            "title": "Completed At",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "HTTPValidationError": {
+        "type": "object",
+        "title": "HTTPValidationError",
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail"
+          }
+        }
+      }
+    }
+  }
+}

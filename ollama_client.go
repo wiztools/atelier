@@ -464,6 +464,51 @@ func (client OllamaClient) GenerateSpeech(ctx context.Context, model, voice, inp
 	return GeneratedAudio{Data: mediasniff.FixStreamingWAVHeader(audio), MimeType: "audio/wav"}, nil
 }
 
+// ollamaVoiceListProbe is the voice list_voices asks a server for when its
+// /api/show carries no voices field: an unknown name fails before any speech
+// is synthesized, and the error lists the model's catalog.
+const ollamaVoiceListProbe = "__atelier_list_voices__"
+
+// ListSpeechVoices returns the voice names a local speech model accepts. The
+// model's /api/show manifest publishes them (Ollama 0.40.19+); a server
+// without the field is probed instead — the same unknown-voice error the
+// speech contract already relies on for a retry, read as a catalog.
+func (client OllamaClient) ListSpeechVoices(ctx context.Context, model string) ([]string, error) {
+	show, err := client.ShowModel(ctx, model)
+	if err != nil {
+		return nil, err
+	}
+	if len(show.Voices) > 0 {
+		return show.Voices, nil
+	}
+	_, err = client.GenerateSpeech(ctx, model, ollamaVoiceListProbe, "voice list")
+	if err == nil {
+		return nil, fmt.Errorf("ollama speech model %q publishes no voice list", model)
+	}
+	if voices := voicesFromSpeechError(err.Error()); len(voices) > 0 {
+		return voices, nil
+	}
+	return nil, fmt.Errorf("ollama speech model %q publishes no voice list: %w", model, err)
+}
+
+// voicesFromSpeechError reads the catalog out of the speech endpoint's
+// unknown-voice error — `voice "Nope" not found; available voices: Zoey` —
+// and returns nil for any other message.
+func voicesFromSpeechError(message string) []string {
+	const marker = "available voices:"
+	idx := strings.Index(strings.ToLower(message), marker)
+	if idx < 0 {
+		return nil
+	}
+	var voices []string
+	for _, name := range strings.Split(message[idx+len(marker):], ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			voices = append(voices, name)
+		}
+	}
+	return voices
+}
+
 // openAIErrorMessage pulls the human-readable message out of an OpenAI-shaped
 // error body ({"error":{"message":…}}), tolerating Ollama's native
 // {"error":"…"} string shape; anything else comes back trimmed verbatim.

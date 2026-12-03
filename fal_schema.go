@@ -175,6 +175,7 @@ type openAPIProp struct {
 	MaxItems   int                        `json:"maxItems"`
 	AnyOf      []json.RawMessage          `json:"anyOf"`
 	OneOf      []json.RawMessage          `json:"oneOf"`
+	AllOf      []json.RawMessage          `json:"allOf"`
 	Minimum    *float64                   `json:"minimum"`
 	Maximum    *float64                   `json:"maximum"`
 	// XFal is fal's x-fal vendor extension. On an image_size property it
@@ -283,6 +284,22 @@ func toSchemaProperty(name string, raw json.RawMessage, components map[string]js
 	// scalar — qwen-image-edit/inpaint's image_size is anyOf[$ref ImageSize,
 	// enum presets, null], and without resolution the object branch is
 	// invisible so the exact-pixel form could never be sent.
+	//
+	// Cog wraps a shared enum in a component and references it through a
+	// single-branch allOf — Replicate's idiom for every enum input (elevenlabs'
+	// voice is allOf:[{$ref: voice}] with its 26 names on the component and
+	// only the default on the property). Without this the property parses as
+	// an unconstrained scalar and its catalog is invisible; with it the
+	// component resolves exactly like a direct $ref below, the property's own
+	// default/description/examples overlaid. Only that shape is touched: a
+	// property carrying its own type or $ref, or a multi-branch allOf, parses
+	// as before.
+	if p.Ref == "" && p.Type == "" && len(p.AllOf) == 1 {
+		var branch openAPIProp
+		if json.Unmarshal(p.AllOf[0], &branch) == nil {
+			p.Ref = branch.Ref
+		}
+	}
 	if p.Ref != "" && depth < schemaRefComponentsDepth {
 		if target, ok := schemaRefTarget(p.Ref, components); ok {
 			resolved := toSchemaProperty(name, target, components, depth+1)

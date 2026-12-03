@@ -2074,6 +2074,12 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 			}
 			return generated, err
 		}
+		// list_voices reads the same schema caches the speech resolvers do, and
+		// the local server's manifest on the Ollama route — it generates
+		// nothing, so airplane mode never refuses it.
+		gateway.tools.SpeechVoices = func(ctx context.Context, provider, model string) (VoiceCatalog, error) {
+			return loadSpeechVoiceCatalog(ctx, config, app, provider, model)
+		}
 		// open_editor's side effect is the UI directive, not local work — the
 		// event IS the execution, so an undeliverable launch fails the call
 		// rather than letting evidence claim an editor that never opened.

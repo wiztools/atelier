@@ -931,6 +931,14 @@ func TestHarnessVoiceChangeAbsentSkipsPlanner(t *testing.T) {
 					return &http.Response{StatusCode: 200, Status: "200 OK",
 						Body:   io.NopCloser(strings.NewReader(body)),
 						Header: http.Header{"Content-Type": []string{"application/x-ndjson"}}}, nil
+				case "/api/openapi/queue/openapi.json":
+					// generate_speech's catalog hint reads the speech model's
+					// schema at registry build (the voiceChangerVoices contract).
+					// Nothing is cached here; an unavailable schema only leaves
+					// the hint out, which this test does not exercise.
+					return &http.Response{StatusCode: http.StatusNotFound, Status: "404 Not Found",
+						Body:   io.NopCloser(strings.NewReader(`{"detail":"not found"}`)),
+						Header: http.Header{"Content-Type": []string{"application/json"}}}, nil
 				default:
 					t.Fatalf("unexpected request %s %s", req.Method, req.URL)
 					return nil, nil

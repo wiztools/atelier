@@ -255,6 +255,11 @@ type HarnessToolCall struct {
 	// against the model's schema and dropped-with-notice when it has none. See
 	// generateSpeechParamSchema.
 	Emotion string `json:"emotion,omitempty"`
+	// Filter is an optional list_voices input: a case-insensitive substring
+	// narrowing the reported catalog (a language, gender, or style word) — the
+	// only way to see past voiceListMaxVoices in a large catalog. Planner-only,
+	// like Voice — see listVoicesParamSchema.
+	Filter string `json:"filter,omitempty"`
 	// Direction and Lyrics are optional extend_audio inputs. Direction selects
 	// "after" (the default — append to the clip's end) or "before" (prepend to
 	// its start); Lyrics carries song words for music extenders (ace-step
@@ -2933,6 +2938,8 @@ func harnessToolPlanSchema(registry HarnessToolRegistry) map[string]any {
 						// not name a voice at all). HarnessToolCall.Voice
 						// always carried it; only the grammar lacked it.
 						"voice": map[string]any{"type": "string"},
+						// list_voices input: the catalog substring filter.
+						"filter": map[string]any{"type": "string"},
 						// The generation inputs the per-tool param schemas always
 						// declared but this grammar never freed: only the call
 						// struct and the kwarg dialect carried them, so a
@@ -3644,6 +3651,8 @@ func setToolCallField(call *HarnessToolCall, key, raw string) {
 		call.Resolution = raw
 	case "voice":
 		call.Voice = raw
+	case "filter":
+		call.Filter = raw
 	case "emotion":
 		call.Emotion = raw
 	case "preview_text", "previewText":
