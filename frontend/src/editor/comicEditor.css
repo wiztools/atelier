@@ -96,17 +96,54 @@
   border-radius: 6px;
 }
 
-/* Page tabs: one per page, aspect-labelled, plus add/duplicate. */
+/* Page tabs: one per page, aspect-labelled, plus add/duplicate. One row:
+   past the workbench's width the tabs scroll sideways inside their track
+   under a left/right arrow instead of wrapping onto a second line, and the
+   actions after the track stay pinned — a long book never scrolls them off
+   its far end. */
 .comic-pages {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+}
+
+/* The track shrinks to the room the arrows and the actions leave and scrolls
+   what no longer fits; the arrows are the affordance, so no scrollbar (a
+   trackpad swipe still scrolls). Its 1px side padding keeps a dragged-over
+   tab's outline — 1px outside its border — from being clipped. */
+.comic-page-track {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 6px;
+  padding: 1px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.comic-page-track::-webkit-scrollbar {
+  display: none;
+}
+
+.comic-page-scroll {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* Stretches to the tabs' own height; the global button height would pin it. */
+  flex: none;
+  align-self: stretch;
+  height: auto;
+  width: 28px;
+  padding: 0;
+  color: #aeb4b8;
 }
 
 .comic-page-tab {
   display: flex;
   align-items: center;
+  flex: none;
   border: 1px solid #3b3f42;
   border-radius: 6px;
   overflow: hidden;
@@ -139,6 +176,8 @@
 }
 
 .comic-page-add {
+  flex: none;
+  white-space: nowrap;
   font-size: 13px;
   padding: 4px 9px;
 }

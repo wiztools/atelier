@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import * as AppBindings from '../../wailsjs/go/main/App';
 import {
   AdoptComicPagePNG,
@@ -159,6 +159,15 @@ function asArray<T>(value: T[] | null | undefined): T[] {
   return Array.isArray(value) ? value : [];
 }
 
+// firstAddedPageID finds the page an edit added. It has to be read against
+// the doc the edit REPLACED: commit moves docRef.current on before a handler
+// looks, and against the new doc every page is an old one, so the lookup
+// never matched (＋ then fell through to the last page — the back cover,
+// whenever one is pinned — and ⧉ and the import never left the source).
+function firstAddedPageID(previous: ComicDoc, next: ComicDoc): string | undefined {
+  return next.pages.find((candidate) => !previous.pages.some((old) => old.id === candidate.id))?.id;
+}
+
 // artifactImageURL is the display URL for a ref — the hydration convention:
 // the binding hands back an ABSOLUTE path, and the asset handler serves
 // "/atelier-artifact" + absolute path (the library-asset shape), so a 404
@@ -193,6 +202,15 @@ function SFXIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
       <polygon points="12,2 14.37,6.27 19.07,4.93 17.73,9.63 22,12 17.73,14.37 19.07,19.07 14.37,17.73 12,22 9.63,17.73 4.93,19.07 6.27,14.37 2,12 6.27,9.63 4.93,4.93 9.63,6.27" />
+    </svg>
+  );
+}
+
+// ChevronIcon points a page-strip scroll arrow: back flips it left.
+function ChevronIcon({back}: {back?: boolean}) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={back ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'} />
     </svg>
   );
 }
@@ -906,6 +924,97 @@ export function ComicEditor(props: {
   const [importingImages, setImportingImages] = useState(false);
   const [dragPageIndex, setDragPageIndex] = useState<number | null>(null);
   const [dragOverPageIndex, setDragOverPageIndex] = useState<number | null>(null);
+
+  // The page strip is one row: once its tabs outgrow the workbench they scroll
+  // sideways inside the track under a left/right arrow — one click walks a
+  // viewport of tabs — instead of wrapping onto a second line. The
+  // add/duplicate/import actions sit after the track, so a long book never
+  // scrolls them off its far end.
+  const pagesTrackRef = useRef<HTMLDivElement | null>(null);
+  // Which arrows exist (the strip only shows them while it overflows) and
+  // which are live at the end it is parked at.
+  const [pagesScroll, setPagesScroll] = useState({overflowing: false, left: false, right: false});
+  // Where the strip was last told to scroll while that smooth scroll is
+  // still flying: the next click pages from there, not from the live
+  // scrollLeft halfway there, so quick clicks each walk a whole set. It
+  // clears on arrival, on a trackpad swipe or click inside the track, and on
+  // any page change — the tab edges it was computed against have moved.
+  const pagesScrollTargetRef = useRef<number | null>(null);
+
+  const measurePagesScroll = () => {
+    const track = pagesTrackRef.current;
+    if (!track) return;
+    if (pagesScrollTargetRef.current !== null && Math.abs(track.scrollLeft - pagesScrollTargetRef.current) < 1) {
+      pagesScrollTargetRef.current = null;
+    }
+    const max = track.scrollWidth - track.clientWidth;
+    const next = {overflowing: max > 1, left: track.scrollLeft > 1, right: track.scrollLeft < max - 1};
+    setPagesScroll((current) => (current.overflowing === next.overflowing && current.left === next.left && current.right === next.right ? current : next));
+  };
+  const releasePagesScroll = () => {
+    pagesScrollTargetRef.current = null;
+  };
+  const scrollPagesTo = (left: number) => {
+    const track = pagesTrackRef.current;
+    if (!track || Math.abs(track.scrollLeft - left) < 1) return;
+    pagesScrollTargetRef.current = left;
+    track.scrollTo({left, behavior: 'smooth'});
+  };
+  // One click moves a set: a viewport of the track from where the last click
+  // landed, snapped DOWN to a tab's left edge (the page number leads each
+  // tab, so a tab sliced at the leading edge would lose its number) and flush
+  // with whichever end of the strip it reaches.
+  const scrollPages = (direction: -1 | 1) => {
+    const track = pagesTrackRef.current;
+    if (!track) return;
+    const max = track.scrollWidth - track.clientWidth;
+    const raw = Math.min(max, Math.max(0, (pagesScrollTargetRef.current ?? track.scrollLeft) + direction * track.clientWidth));
+    let left = raw;
+    if (raw > 0 && raw < max) {
+      const origin = track.getBoundingClientRect().left - track.scrollLeft;
+      for (const tab of track.children) {
+        const start = tab.getBoundingClientRect().left - origin;
+        if (start > raw + 0.5) break;
+        left = start;
+      }
+    }
+    scrollPagesTo(left);
+  };
+  // The arrows follow the strip's geometry: the track's own width (a window
+  // resize, the arrows mounting, an action's label changing) and the tabs it
+  // holds (a page added, removed, or renamed).
+  useLayoutEffect(() => {
+    const track = pagesTrackRef.current;
+    if (!track) return;
+    measurePagesScroll();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measurePagesScroll);
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    releasePagesScroll();
+    measurePagesScroll();
+  }, [doc.pages]);
+  // A page chosen from off-screen — the [ and ] shortcuts, a page just added
+  // or duplicated — scrolls its tab into view; one already in view never
+  // moves the strip. A contained scroll on the track alone (scrollIntoView
+  // also nudges every overflow ancestor, the image editor's rule). Keyed on
+  // the active id alone: a page already on screen must not pull the strip
+  // back on every panel edit.
+  useLayoutEffect(() => {
+    const track = pagesTrackRef.current;
+    const index = page ? doc.pages.findIndex((candidate) => candidate.id === page.id) : -1;
+    const tab = track && index >= 0 ? track.children[index] : undefined;
+    if (!track || !tab) return;
+    const trackRect = track.getBoundingClientRect();
+    const tabRect = tab.getBoundingClientRect();
+    if (tabRect.left < trackRect.left) {
+      scrollPagesTo(track.scrollLeft - (trackRect.left - tabRect.left));
+    } else if (tabRect.right > trackRect.right) {
+      scrollPagesTo(track.scrollLeft + (tabRect.right - trackRect.right));
+    }
+  }, [page?.id]);
   const [publishOp, setPublishOp] = useState<main.ComicExportOperation | null>(null);
   const [publishBusy, setPublishBusy] = useState(false);
   const [publishError, setPublishError] = useState('');
@@ -1057,11 +1166,12 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
       if (refs.length > 0) {
         if (asPages) {
           const prevCount = docRef.current.pages.length;
-          const next = addImagePages(docRef.current, refs, 'original', 'contain');
+          const previous = docRef.current;
+          const next = addImagePages(previous, refs, 'original', 'contain');
           commit(next);
           if (next.pages.length > prevCount) {
-            const firstNew = next.pages.find((p) => !docRef.current.pages.some((old) => old.id === p.id));
-            if (firstNew) setActivePageID(firstNew.id);
+            const firstNew = firstAddedPageID(previous, next);
+            if (firstNew) setActivePageID(firstNew);
           }
           notifySuccess('Imported pages', {message: `Added ${refs.length} image ${refs.length === 1 ? 'page' : 'pages'}.`});
         } else {
@@ -1504,49 +1614,61 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
       ) : null}
       <div className="comic-editor-main">
         <div className="comic-workbench">
-          <div className="comic-pages" role="tablist" aria-label="Pages">
-            {doc.pages.map((candidate, index) => (
-              <div
-                key={candidate.id}
-                draggable={candidate.role === ''}
-                onDragStart={() => {
-                  if (candidate.role === '') setDragPageIndex(index);
-                }}
-                onDragOver={(event) => {
-                  if (dragPageIndex !== null && dragPageIndex !== index) {
+          <div className="comic-pages">
+            {pagesScroll.overflowing ? (
+              <button type="button" className="comic-page-scroll" disabled={!pagesScroll.left} title="Previous pages" onClick={() => scrollPages(-1)}>
+                <ChevronIcon back />
+              </button>
+            ) : null}
+            <div className="comic-page-track" role="tablist" aria-label="Pages" ref={pagesTrackRef} onScroll={measurePagesScroll} onWheel={releasePagesScroll} onPointerDown={releasePagesScroll}>
+              {doc.pages.map((candidate, index) => (
+                <div
+                  key={candidate.id}
+                  draggable={candidate.role === ''}
+                  onDragStart={() => {
+                    if (candidate.role === '') setDragPageIndex(index);
+                  }}
+                  onDragOver={(event) => {
+                    if (dragPageIndex !== null && dragPageIndex !== index) {
+                      event.preventDefault();
+                      setDragOverPageIndex(index);
+                    }
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverPageIndex === index) setDragOverPageIndex(null);
+                  }}
+                  onDrop={(event) => {
                     event.preventDefault();
-                    setDragOverPageIndex(index);
-                  }
-                }}
-                onDragLeave={() => {
-                  if (dragOverPageIndex === index) setDragOverPageIndex(null);
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  if (dragPageIndex !== null && dragPageIndex !== index) {
-                    commit(reorderPage(docRef.current, dragPageIndex, index));
-                  }
-                  setDragPageIndex(null);
-                  setDragOverPageIndex(null);
-                }}
-                onDragEnd={() => {
-                  setDragPageIndex(null);
-                  setDragOverPageIndex(null);
-                }}
-                className={`comic-page-tab${candidate.id === page?.id ? ' active' : ''}${dragOverPageIndex === index ? ' drag-over' : ''}`}
-              >
-                <button type="button" role="tab" aria-selected={candidate.id === page?.id} title={candidate.role ? `Pinned ${candidate.role.replace('-', ' ')}` : 'Click to view, or drag to reorder (shortcut: [ and ])'} onClick={() => {setActivePageID(candidate.id); setSelection({kind: 'doc'}); setDraftPoints([]);}}>
-                  {index + 1} · {comicPageAspect(candidate).name === 'custom' ? `${comicPageAspect(candidate).ratio.toFixed(2)}` : comicPageAspect(candidate).name}
-                  {candidate.role === comicRoleFrontCover ? <span className="comic-role-badge">Front</span> : null}
-                  {candidate.role === comicRoleBackCover ? <span className="comic-role-badge">Back</span> : null}
-                </button>
-                {doc.pages.length > 1 ? (
-                  <button type="button" className="comic-page-tab-remove" title={`Delete page ${index + 1}`} onClick={() => {commit(removePage(docRef.current, candidate.id)); if (activePageID === candidate.id) setActivePageID(docRef.current.pages[0]?.id ?? '');}}>×</button>
-                ) : null}
-              </div>
-            ))}
-            <button type="button" className="comic-page-add" title="Add a page" disabled={doc.pages.length >= comicMaxPages} onClick={() => {const next = addPage(docRef.current); commit(next); const added = next.pages.find((p) => !docRef.current.pages.some((old) => old.id === p.id)); setActivePageID(added?.id ?? next.pages[next.pages.length - 1].id); setSelection({kind: 'doc'});}}>＋</button>
-            <button type="button" className="comic-page-add" title="Duplicate this page" disabled={!page || doc.pages.length >= comicMaxPages} onClick={() => {if (page) {const next = duplicatePage(docRef.current, page.id); commit(next); const added = next.pages.find((p) => !docRef.current.pages.some((old) => old.id === p.id)); setActivePageID(added?.id ?? page.id);}}}>⧉</button>
+                    if (dragPageIndex !== null && dragPageIndex !== index) {
+                      commit(reorderPage(docRef.current, dragPageIndex, index));
+                    }
+                    setDragPageIndex(null);
+                    setDragOverPageIndex(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragPageIndex(null);
+                    setDragOverPageIndex(null);
+                  }}
+                  className={`comic-page-tab${candidate.id === page?.id ? ' active' : ''}${dragOverPageIndex === index ? ' drag-over' : ''}`}
+                >
+                  <button type="button" role="tab" aria-selected={candidate.id === page?.id} title={candidate.role ? `Pinned ${candidate.role.replace('-', ' ')}` : 'Click to view, or drag to reorder (shortcut: [ and ])'} onClick={() => {setActivePageID(candidate.id); setSelection({kind: 'doc'}); setDraftPoints([]);}}>
+                    {index + 1} · {comicPageAspect(candidate).name === 'custom' ? `${comicPageAspect(candidate).ratio.toFixed(2)}` : comicPageAspect(candidate).name}
+                    {candidate.role === comicRoleFrontCover ? <span className="comic-role-badge">Front</span> : null}
+                    {candidate.role === comicRoleBackCover ? <span className="comic-role-badge">Back</span> : null}
+                  </button>
+                  {doc.pages.length > 1 ? (
+                    <button type="button" className="comic-page-tab-remove" title={`Delete page ${index + 1}`} onClick={() => {commit(removePage(docRef.current, candidate.id)); if (activePageID === candidate.id) setActivePageID(docRef.current.pages[0]?.id ?? '');}}>×</button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+            {pagesScroll.overflowing ? (
+              <button type="button" className="comic-page-scroll" disabled={!pagesScroll.right} title="Next pages" onClick={() => scrollPages(1)}>
+                <ChevronIcon />
+              </button>
+            ) : null}
+            <button type="button" className="comic-page-add" title="Add a page" disabled={doc.pages.length >= comicMaxPages} onClick={() => {const previous = docRef.current; const next = addPage(previous); commit(next); setActivePageID(firstAddedPageID(previous, next) ?? next.pages[next.pages.length - 1].id); setSelection({kind: 'doc'});}}>＋</button>
+            <button type="button" className="comic-page-add" title="Duplicate this page" disabled={!page || doc.pages.length >= comicMaxPages} onClick={() => {if (page) {const previous = docRef.current; const next = duplicatePage(previous, page.id); commit(next); setActivePageID(firstAddedPageID(previous, next) ?? page.id);}}}>⧉</button>
             <button type="button" className="comic-page-add" title="Import images from disk as one page per image" disabled={importingImages || doc.pages.length >= comicMaxPages} onClick={() => void importDiskImages(true)}>
               {importingImages ? 'Importing…' : 'Import pages…'}
             </button>
