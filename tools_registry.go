@@ -489,7 +489,11 @@ func defaultHarnessToolRegistry(ctx context.Context, config AppConfig, app *App)
 		definitions = append(definitions, videoGenerationToolDefinition(config, videoAudioCapable))
 	}
 	if speechGenerationConfigured(config) {
-		definitions = append(definitions, speechGenerationToolDefinition(videoAudioCapable, resolveSpeechProvider(config)))
+		speechDef := speechGenerationToolDefinition(videoAudioCapable, resolveSpeechProvider(config))
+		if hint := runwareSpeechVoiceCatalogHint(ctx, config, app); hint != "" {
+			speechDef.Description += " " + hint
+		}
+		definitions = append(definitions, speechDef)
 	}
 	if soundEffectsGenerationConfigured(config) {
 		definitions = append(definitions, soundEffectsGenerationToolDefinition(resolveAudioProvider(config)))
@@ -2125,6 +2129,84 @@ func speechGenerationDescription(videoAudioCapable bool, provider string) string
 		return base + lipsyncChain
 	}
 	return base
+}
+
+const runwareSpeechCatalogHintMaxVoices = 40
+
+// runwareSpeechVoiceCatalogHint appends a compact catalog of human-friendly
+// voice names to generate_speech's description when the configured Runware
+// speech model publishes its voices as schema const options (e.g. HeyGen
+// Voice's 24 named voices, Fish Audio's 8, Gemini TTS's 30). Larger catalogs
+// (MiniMax's 332, Inworld's 133) are left out to keep the prompt lean, and
+// unreachable or missing schemas fail soft to "".
+func runwareSpeechVoiceCatalogHint(ctx context.Context, config AppConfig, app *App) string {
+	if resolveSpeechProvider(config) != "runware" || app == nil || app.client == nil {
+		return ""
+	}
+	model := resolveDefaultSpeechModel(config)
+	if model == "" {
+		return ""
+	}
+	schema := newRunwareSchemaCache(app.client, config.Storage.Root).Get(ctx, model)
+	return formatRunwareSpeechVoiceCatalogHint(model, schema)
+}
+
+func formatRunwareSpeechVoiceCatalogHint(model string, schema *ModelInputSchema) string {
+	if schema == nil {
+		return ""
+	}
+	speechProp, ok := schema.property("speech")
+	if !ok || speechProp.Kind != schemaObject {
+		return ""
+	}
+	voiceProp, ok := speechProp.Nested["voice"]
+	if !ok || len(voiceProp.ConstOptions) == 0 || len(voiceProp.ConstOptions) > runwareSpeechCatalogHintMaxVoices {
+		return ""
+	}
+	entries := make([]string, 0, len(voiceProp.ConstOptions))
+	example := ""
+	for _, opt := range voiceProp.ConstOptions {
+		label := uniqueConstOptionLabel(voiceProp.ConstOptions, opt)
+		if label != "" && !strings.EqualFold(label, opt.Value) {
+			if example == "" {
+				example = label
+			}
+			if detail := schemaOptionDetail(opt.Description, label); detail != "" {
+				entries = append(entries, fmt.Sprintf("%s (%s)", label, detail))
+			} else {
+				entries = append(entries, label)
+			}
+		} else {
+			if example == "" {
+				example = opt.Value
+			}
+			if detail := strings.TrimRight(strings.TrimSpace(opt.Description), "."); detail != "" {
+				entries = append(entries, fmt.Sprintf("%s (%s)", opt.Value, detail))
+			} else {
+				entries = append(entries, opt.Value)
+			}
+		}
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Available voices for %s (pass the voice name, e.g. %q): %s.", model, example, strings.Join(entries, ", "))
+}
+
+// schemaOptionDetail extracts the descriptive suffix following label in a
+// schema option description ("Bram, calm and gentle." with label "Bram" →
+// "calm and gentle").
+func schemaOptionDetail(desc, label string) string {
+	s := strings.TrimRight(strings.TrimSpace(desc), ".")
+	if len(s) < len(label) || !strings.EqualFold(s[:len(label)], label) {
+		return s
+	}
+	rest := strings.TrimSpace(s[len(label):])
+	rest = strings.TrimLeft(rest, ",:-–— ")
+	if strings.HasPrefix(rest, "(") && strings.HasSuffix(rest, ")") {
+		rest = strings.TrimSpace(rest[1 : len(rest)-1])
+	}
+	return strings.TrimSpace(rest)
 }
 
 // soundEffectsGenerationDescription assembles the generate_sound tool

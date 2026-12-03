@@ -654,3 +654,59 @@ func TestToSchemaPropertyCarriesXFalAreaWindow(t *testing.T) {
 		t.Fatalf("size union: image_size.Enum = %v, want the six presets", size.Enum)
 	}
 }
+
+// TestParseModelInputSchemaStringConstUnion pins that string properties whose
+// choices live in anyOf/oneOf {const, description} branches (Runware's HeyGen
+// Voice, Fish Audio, and Gemini TTS schemas) keep their ConstOptions and
+// pattern branches. A pure-const union also populates Enum; a mixed
+// const+pattern union leaves Enum open so cloned voice IDs still validate.
+func TestParseModelInputSchemaStringConstUnion(t *testing.T) {
+	doc := `{"components":{"schemas":{"XInput":{"type":"object","properties":{
+		"heygen_voice":{"type":"string","anyOf":[
+			{"const":"fca00394b42949c2a939acd456e3291f","description":"Bram, calm and gentle."},
+			{"const":"aa9746e325ff46d482a54fe5bc87890f","description":"Meredith, serious and composed."},
+			{"pattern":"^[0-9a-f]{32}$","description":"Cloned org voice."}
+		]},
+		"fish_voice":{"type":"string","oneOf":[
+			{"const":"bf322df2096a46f18c579d0baa36f41d","description":"Adrian, a steady and reliable narrator."},
+			{"const":"b347db033a6549378b48d00acb0d06cd","description":"Selene, a meditative female voice."}
+		]},
+		"fixed_voice":{"type":"string","const":"design","description":"Design mode"},
+		"audio_ref":{"type":"string","anyOf":[{"format":"uuid"},{"format":"uri"}]}
+	}}}}}`
+	schema, err := parseModelInputSchema([]byte(doc))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	heygen, ok := schema.property("heygen_voice")
+	if !ok {
+		t.Fatal("expected heygen_voice property")
+	}
+	if len(heygen.ConstOptions) != 2 || heygen.ConstOptions[0].Value != "fca00394b42949c2a939acd456e3291f" || heygen.ConstOptions[0].Description != "Bram, calm and gentle." {
+		t.Fatalf("heygen ConstOptions = %+v", heygen.ConstOptions)
+	}
+	if len(heygen.Patterns) != 1 || heygen.Patterns[0] != "^[0-9a-f]{32}$" {
+		t.Fatalf("heygen Patterns = %v, want [^[0-9a-f]{32}$]", heygen.Patterns)
+	}
+	if len(heygen.Enum) != 0 {
+		t.Fatalf("heygen Enum = %v, want empty (open via pattern branch)", heygen.Enum)
+	}
+
+	fish, ok := schema.property("fish_voice")
+	if !ok {
+		t.Fatal("expected fish_voice property")
+	}
+	if len(fish.ConstOptions) != 2 || len(fish.Enum) != 2 || fish.Enum[0] != "bf322df2096a46f18c579d0baa36f41d" {
+		t.Fatalf("fish = constOptions=%+v enum=%v", fish.ConstOptions, fish.Enum)
+	}
+
+	fixed, _ := schema.property("fixed_voice")
+	if len(fixed.Enum) != 1 || fixed.Enum[0] != "design" {
+		t.Fatalf("fixed_voice Enum = %v, want [design]", fixed.Enum)
+	}
+
+	audioRef, _ := schema.property("audio_ref")
+	if len(audioRef.ConstOptions) != 0 || len(audioRef.Patterns) != 0 || len(audioRef.Enum) != 0 {
+		t.Fatalf("audio_ref should have no const/pattern/enum, got %+v", audioRef)
+	}
+}

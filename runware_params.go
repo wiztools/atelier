@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -861,14 +862,15 @@ func resolveRunwareSpeechTask(schema *ModelInputSchema, req AudioGenerateRequest
 		return nil, nil, fmt.Errorf("Runware model %q does not declare the speech object (speech.text) the app speaks; pick a Runware text-to-speech model", req.Model)
 	}
 	speech := map[string]any{"text": text}
+	voiceProp, hasVoice := speechProp.Nested["voice"]
+	unknownVoice := ""
 	if voice := strings.TrimSpace(req.Voice); voice != "" {
-		voiceProp, hasVoice := speechProp.Nested["voice"]
 		if schema != nil && !hasVoice {
 			notices = append(notices, fmt.Sprintf("Runware model %q has no voice selection; using its default voice.", req.Model))
-		} else if canonical, ok := enumValueFor(voiceProp, voice); ok {
+		} else if canonical, ok := resolveRunwareVoice(voiceProp, voice); ok {
 			speech["voice"] = canonical
 		} else {
-			notices = append(notices, fmt.Sprintf("Runware model %q doesn't offer a voice named %q; using its default voice.", req.Model, voice))
+			unknownVoice = voice
 		}
 	}
 	if emotion := strings.TrimSpace(req.Emotion); emotion != "" {
@@ -909,7 +911,218 @@ func resolveRunwareSpeechTask(schema *ModelInputSchema, req AudioGenerateRequest
 			}
 		}
 	}
+	// Some Runware speech schemas (HeyGen Voice) require speech.voice via an
+	// allOf rule when no inputs.audio cloning source is sent, and declare no
+	// default. When the caller omitted a voice or named an unknown one and the
+	// task would fail that rule, fill the schema's first catalog voice so the
+	// request stays valid, reporting the human-friendly name in the notice.
+	if _, hasVoiceSet := speech["voice"]; !hasVoiceSet {
+		filledFallback := false
+		if schema != nil && hasVoice && !runwareTaskValid(schema, task) {
+			if fallbackID, fallbackLabel, ok := defaultRunwareVoice(voiceProp); ok {
+				speech["voice"] = fallbackID
+				if runwareTaskValid(schema, task) {
+					filledFallback = true
+					if unknownVoice != "" {
+						notices = append(notices, fmt.Sprintf("Runware model %q doesn't offer a voice named %q; using %s instead.", req.Model, unknownVoice, fallbackLabel))
+					} else {
+						notices = append(notices, fmt.Sprintf("Runware model %q requires a voice; using %s.", req.Model, fallbackLabel))
+					}
+				} else {
+					delete(speech, "voice")
+				}
+			}
+		}
+		if !filledFallback && unknownVoice != "" {
+			notices = append(notices, fmt.Sprintf("Runware model %q doesn't offer a voice named %q; using its default voice.", req.Model, unknownVoice))
+		}
+	}
 	return task, notices, nil
+}
+
+// resolveRunwareVoice maps a caller-supplied voice onto the value a Runware
+// speech schema accepts:
+//  1. Direct match against Enum or ConstOptions[].Value (exact, then
+//     case-insensitive) — handles MiniMax/Inworld enums, Gemini names, and
+//     explicit 32-char HeyGen/Fish Audio hex IDs.
+//  2. Unique human-friendly label match against ConstOptions[].Title or the
+//     leading name in ConstOptions[].Description ("Bram, calm and gentle." →
+//     "Bram" → "fca00394b42949c2a939acd456e3291f"), or the full description —
+//     never matching ambiguous shared traits like Gemini's "Female".
+//  3. Regex match against declared Patterns (e.g. HeyGen's ^[0-9a-f]{32}$ for
+//     a voice ID cloned by an earlier inputs.audio request).
+//  4. Open string property (no Enum, ConstOptions, or Patterns) — echoes the
+//     value unchanged.
+func resolveRunwareVoice(prop SchemaProperty, requested string) (string, bool) {
+	requested = strings.TrimSpace(requested)
+	if requested == "" {
+		return "", false
+	}
+	for _, member := range prop.Enum {
+		if member == requested {
+			return member, true
+		}
+	}
+	for _, opt := range prop.ConstOptions {
+		if opt.Value == requested {
+			return opt.Value, true
+		}
+	}
+	for _, member := range prop.Enum {
+		if strings.EqualFold(member, requested) {
+			return member, true
+		}
+	}
+	for _, opt := range prop.ConstOptions {
+		if strings.EqualFold(opt.Value, requested) {
+			return opt.Value, true
+		}
+	}
+	if len(prop.ConstOptions) > 0 {
+		if canonical, ok := matchConstOptionLabel(prop.ConstOptions, requested); ok {
+			return canonical, true
+		}
+	}
+	for _, pat := range prop.Patterns {
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			continue
+		}
+		if re.MatchString(requested) {
+			return requested, true
+		}
+	}
+	if len(prop.Enum) == 0 && len(prop.ConstOptions) == 0 && len(prop.Patterns) == 0 {
+		return requested, true
+	}
+	return "", false
+}
+
+// schemaOptionLabel extracts the leading display name from a schema option
+// description ("Bram, calm and gentle." → "Bram", "Adrian, a steady and
+// reliable narrator." → "Adrian").
+func schemaOptionLabel(desc string) string {
+	s := strings.TrimSpace(desc)
+	s = strings.TrimRight(s, ".")
+	if s == "" {
+		return ""
+	}
+	for _, sep := range []string{",", ":", " — ", " – ", " - ", "("} {
+		if idx := strings.Index(s, sep); idx >= 0 {
+			s = s[:idx]
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+// uniqueConstOptionLabel returns opt's human-friendly label (Title, else the
+// leading name of Description) only when no other option in options shares
+// that label case-insensitively. This distinguishes unique voice names like
+// HeyGen's "Bram" from shared traits like Gemini TTS's "Female".
+func uniqueConstOptionLabel(options []SchemaConstOption, opt SchemaConstOption) string {
+	label := strings.TrimSpace(opt.Title)
+	if label == "" {
+		label = schemaOptionLabel(opt.Description)
+	}
+	if label == "" {
+		return ""
+	}
+	matches := 0
+	for _, candidate := range options {
+		cLabel := strings.TrimSpace(candidate.Title)
+		if cLabel == "" {
+			cLabel = schemaOptionLabel(candidate.Description)
+		}
+		if strings.EqualFold(cLabel, label) {
+			matches++
+			if matches > 1 {
+				return ""
+			}
+		}
+	}
+	if matches == 1 {
+		return label
+	}
+	return ""
+}
+
+// matchConstOptionLabel resolves requested against a schema property's
+// ConstOptions by Title, then by leading Description label, then by full
+// Description — accepting only an unambiguous single match at each pass.
+func matchConstOptionLabel(options []SchemaConstOption, requested string) (string, bool) {
+	reqTrim := strings.TrimRight(strings.TrimSpace(requested), ".")
+	if reqTrim == "" {
+		return "", false
+	}
+	if value, ok := uniqueOptionMatch(options, func(opt SchemaConstOption) string {
+		return strings.TrimSpace(opt.Title)
+	}, reqTrim); ok {
+		return value, true
+	}
+	if value, ok := uniqueOptionMatch(options, func(opt SchemaConstOption) string {
+		return schemaOptionLabel(opt.Description)
+	}, reqTrim); ok {
+		return value, true
+	}
+	if value, ok := uniqueOptionMatch(options, func(opt SchemaConstOption) string {
+		return strings.TrimRight(strings.TrimSpace(opt.Description), ".")
+	}, reqTrim); ok {
+		return value, true
+	}
+	return "", false
+}
+
+func uniqueOptionMatch(options []SchemaConstOption, extract func(SchemaConstOption) string, target string) (string, bool) {
+	var matched string
+	count := 0
+	for _, opt := range options {
+		key := extract(opt)
+		if key != "" && strings.EqualFold(key, target) {
+			matched = opt.Value
+			count++
+			if count > 1 {
+				return "", false
+			}
+		}
+	}
+	if count == 1 {
+		return matched, true
+	}
+	return "", false
+}
+
+// runwareVoiceDisplayName returns the human-friendly voice name for value when
+// the schema documents a unique label for it ("Bram" for HeyGen's hex ID), or
+// value itself otherwise.
+func runwareVoiceDisplayName(prop SchemaProperty, value string) string {
+	for _, opt := range prop.ConstOptions {
+		if !strings.EqualFold(opt.Value, value) {
+			continue
+		}
+		if label := uniqueConstOptionLabel(prop.ConstOptions, opt); label != "" {
+			return label
+		}
+		return opt.Value
+	}
+	return value
+}
+
+// defaultRunwareVoice picks the first valid fallback voice from voiceProp
+// (declared Default, else first ConstOption, else first Enum entry) along with
+// its human-friendly display name.
+func defaultRunwareVoice(prop SchemaProperty) (value, display string, ok bool) {
+	if def, isStr := prop.Default.(string); isStr && strings.TrimSpace(def) != "" {
+		def = strings.TrimSpace(def)
+		return def, runwareVoiceDisplayName(prop, def), true
+	}
+	if len(prop.ConstOptions) > 0 {
+		v := prop.ConstOptions[0].Value
+		return v, runwareVoiceDisplayName(prop, v), true
+	}
+	if len(prop.Enum) > 0 {
+		return prop.Enum[0], prop.Enum[0], true
+	}
+	return "", "", false
 }
 
 // resolveRunwareSoundTask maps the canonical sound request (music or sound

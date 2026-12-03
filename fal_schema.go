@@ -22,6 +22,18 @@ const (
 	schemaArray
 )
 
+// SchemaConstOption is one {const, description} choice declared under a
+// string property's anyOf/oneOf union. Runware's HeyGen Voice and Fish Audio
+// schemas publish their voice catalogs this way — the machine ID rides in
+// const while the human-friendly name and style ride in description (e.g.
+// const:"fca00394b42949c2a939acd456e3291f", description:"Bram, calm and
+// gentle."). Gemini TTS puts the name in const and gender/tone in description.
+type SchemaConstOption struct {
+	Value       string
+	Title       string
+	Description string
+}
+
 // SchemaProperty is a simplified view of one OpenAPI input property. One level
 // of object nesting is captured in Nested; Default holds the property's default
 // (used to seed nested-object merges so sibling defaults survive).
@@ -43,6 +55,15 @@ type SchemaProperty struct {
 	// array/object kinds, which carry their structure in Items/Nested instead.
 	Type string
 	Enum []string
+	// ConstOptions holds string {const, title, description} choices declared
+	// under a string property's anyOf/oneOf union (or a single string const).
+	// Resolvers read this to map human-friendly names like "Bram" onto opaque
+	// catalog IDs and to present compact voice lists to the planner.
+	ConstOptions []SchemaConstOption
+	// Patterns holds regex `pattern` constraints declared on a string property
+	// or as a branch of its anyOf/oneOf union (e.g. HeyGen Voice's
+	// ^[0-9a-f]{32}$ alongside its 24 public const voices for cloned org IDs).
+	Patterns []string
 	// Examples holds the property's OpenAPI `examples` array as strings. Unlike
 	// Enum it is illustrative, never a closed set — the elevenlabs voice-changer
 	// endpoint publishes its voice names this way (a plain string input with no
@@ -144,6 +165,8 @@ type openAPIDoc struct {
 
 type openAPIProp struct {
 	Type       string                     `json:"type"`
+	Const      any                        `json:"const"`
+	Pattern    string                     `json:"pattern"`
 	Enum       []any                      `json:"enum"`
 	Examples   []any                      `json:"examples"`
 	Default    json.RawMessage            `json:"default"`
@@ -328,6 +351,24 @@ func toSchemaProperty(name string, raw json.RawMessage, components map[string]js
 		}
 	}
 	sp := SchemaProperty{Name: name, Kind: schemaScalar, Type: p.Type, Description: p.Description, Enum: enumStrings(p.Enum), Examples: enumStrings(p.Examples), Minimum: p.Minimum, Maximum: p.Maximum, MinArea: p.XFal.MinArea, MaxArea: p.XFal.MaxArea}
+	if pat := strings.TrimSpace(p.Pattern); pat != "" {
+		sp.Patterns = append(sp.Patterns, pat)
+	}
+	if p.Type == "string" && len(sp.Enum) == 0 {
+		if s, ok := p.Const.(string); ok && s != "" {
+			sp.Enum = []string{s}
+			sp.ConstOptions = []SchemaConstOption{{Value: s, Description: strings.TrimSpace(p.Description)}}
+		} else if opts, pats, closed := parseStringConstUnion(p); len(opts) > 0 || len(pats) > 0 {
+			sp.ConstOptions = opts
+			sp.Patterns = append(sp.Patterns, pats...)
+			if closed && len(opts) > 0 {
+				sp.Enum = make([]string, len(opts))
+				for i, opt := range opts {
+					sp.Enum[i] = opt.Value
+				}
+			}
+		}
+	}
 	if len(p.Default) > 0 {
 		var d any
 		if err := json.Unmarshal(p.Default, &d); err == nil {
@@ -373,6 +414,49 @@ func toSchemaProperty(name string, raw json.RawMessage, components map[string]js
 // "type" other than "null" — null-type and $ref-only (type-less) branches are
 // skipped. Every fal union surveyed (17 live schemas + test fixtures) has at
 // least one such branch.
+// parseStringConstUnion extracts string {const, title, description} options
+// and regex pattern branches from a string-typed property's anyOf/oneOf union.
+// closed is true when every branch is a string const (no pattern or open
+// branch), so the caller can also surface the values as a closed Enum.
+func parseStringConstUnion(p openAPIProp) (opts []SchemaConstOption, patterns []string, closed bool) {
+	branches := p.AnyOf
+	if len(branches) == 0 {
+		branches = p.OneOf
+	}
+	if len(branches) == 0 {
+		return nil, nil, false
+	}
+	type unionBranch struct {
+		Const       any    `json:"const"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Pattern     string `json:"pattern"`
+	}
+	hasOther := false
+	for _, raw := range branches {
+		var b unionBranch
+		if json.Unmarshal(raw, &b) != nil {
+			hasOther = true
+			continue
+		}
+		if s, ok := b.Const.(string); ok {
+			opts = append(opts, SchemaConstOption{
+				Value:       s,
+				Title:       strings.TrimSpace(b.Title),
+				Description: strings.TrimSpace(b.Description),
+			})
+			continue
+		}
+		if pat := strings.TrimSpace(b.Pattern); pat != "" {
+			patterns = append(patterns, pat)
+			continue
+		}
+		hasOther = true
+	}
+	closed = len(opts) > 0 && len(patterns) == 0 && !hasOther
+	return opts, patterns, closed
+}
+
 // unwrapUnion returns the first branch with a concrete type.
 func unwrapUnion(p openAPIProp) json.RawMessage {
 	branches := p.AnyOf

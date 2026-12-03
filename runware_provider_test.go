@@ -1508,6 +1508,200 @@ func TestResolveRunwareSpeechTask(t *testing.T) {
 	}
 }
 
+// TestResolveRunwareSpeechTaskConstOptionVoices covers Runware speech models
+// whose speech.voice catalog lives in anyOf/oneOf {const, description}
+// branches (HeyGen Voice, Fish Audio, Gemini TTS): human-friendly names like
+// "Bram" resolve onto their opaque hex voice IDs, cloned IDs matching a
+// pattern branch pass through, ambiguous trait prefixes like Gemini's "Female"
+// do not falsely match, and models whose allOf requires speech.voice fall back
+// to the first named voice instead of sending an invalid voice-less task
+// (conv_fef8bbaacf92b2943b4ee14a).
+func TestResolveRunwareSpeechTaskConstOptionVoices(t *testing.T) {
+	const heygenFixture = `{"components":{"schemas":{"RequestBody":{"type":"array","items":{
+		"type":"object","additionalProperties":false,
+		"required":["speech","taskType","taskUUID","model"],
+		"properties":{
+			"model":{"type":"string","const":"heygen:voice@1.0"},
+			"taskType":{"type":"string","const":"audioInference"},
+			"taskUUID":{"type":"string"},
+			"inputs":{"type":"object","properties":{"audio":{"type":"string"}}},
+			"speech":{"type":"object","required":["text"],"properties":{
+				"text":{"type":"string"},
+				"voice":{"type":"string","anyOf":[
+					{"description":"Bram, calm and gentle.","const":"fca00394b42949c2a939acd456e3291f"},
+					{"description":"Meredith, serious and composed.","const":"aa9746e325ff46d482a54fe5bc87890f"},
+					{"description":"Voice cloned by an earlier inputs.audio request.","pattern":"^[0-9a-f]{32}$"}
+				]}
+			}},
+			"outputType":{"type":"string","enum":["URL","base64Data","dataURI"]}
+		},
+		"allOf":[
+			{"oneOf":[
+				{"properties":{"speech":{"required":["voice"]}},"required":["speech"]},
+				{"properties":{"inputs":{"required":["audio"]}},"required":["inputs"]}
+			]}
+		]
+	}}}}}`
+	heygen := parseRunwareFixture(t, heygenFixture)
+
+	// Human name, case-insensitive name, full description, and hex ID all map
+	// to Bram's canonical 32-char hex ID with no notices.
+	for _, voiceInput := range []string{
+		"Bram",
+		"bram",
+		"Bram, calm and gentle.",
+		"fca00394b42949c2a939acd456e3291f",
+		"FCA00394B42949C2A939ACD456E3291F",
+	} {
+		task, notices, err := resolveRunwareSpeechTask(heygen, AudioGenerateRequest{
+			Model: "heygen:voice@1.0", Kind: audioKindSpeech,
+			Prompt: "Some doors are never meant to be found.", Voice: voiceInput,
+		})
+		if err != nil {
+			t.Fatalf("voice %q: unexpected error: %v", voiceInput, err)
+		}
+		speech := task["speech"].(map[string]any)
+		if speech["voice"] != "fca00394b42949c2a939acd456e3291f" {
+			t.Fatalf("voice %q resolved to %+v, want Bram's hex ID", voiceInput, speech["voice"])
+		}
+		if len(notices) != 0 {
+			t.Fatalf("voice %q produced unexpected notices: %v", voiceInput, notices)
+		}
+	}
+
+	// A cloned org voice ID not in the public list still satisfies the
+	// ^[0-9a-f]{32}$ pattern branch.
+	clonedID := "0123456789abcdef0123456789abcdef"
+	task, notices, err := resolveRunwareSpeechTask(heygen, AudioGenerateRequest{
+		Model: "heygen:voice@1.0", Prompt: "hello", Voice: clonedID,
+	})
+	if err != nil {
+		t.Fatalf("cloned ID: %v", err)
+	}
+	if got := task["speech"].(map[string]any)["voice"]; got != clonedID || len(notices) != 0 {
+		t.Fatalf("cloned ID = %+v (notices=%v), want %q with no notices", got, notices, clonedID)
+	}
+
+	// An unknown voice on HeyGen must satisfy the allOf required-voice rule by
+	// substituting the first catalog voice (Bram) and naming it in the notice.
+	task, notices, err = resolveRunwareSpeechTask(heygen, AudioGenerateRequest{
+		Model: "heygen:voice@1.0", Prompt: "hello", Voice: "MysteryVoice",
+	})
+	if err != nil {
+		t.Fatalf("unknown voice: %v", err)
+	}
+	if got := task["speech"].(map[string]any)["voice"]; got != "fca00394b42949c2a939acd456e3291f" {
+		t.Fatalf("unknown voice fallback = %+v, want Bram's hex ID", got)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "MysteryVoice") || !strings.Contains(notices[0], "Bram") {
+		t.Fatalf("unknown voice notice = %v, want mention of MysteryVoice and Bram", notices)
+	}
+
+	// Omitting voice on HeyGen also satisfies the allOf required-voice rule.
+	task, notices, err = resolveRunwareSpeechTask(heygen, AudioGenerateRequest{
+		Model: "heygen:voice@1.0", Prompt: "hello",
+	})
+	if err != nil {
+		t.Fatalf("omitted voice: %v", err)
+	}
+	if got := task["speech"].(map[string]any)["voice"]; got != "fca00394b42949c2a939acd456e3291f" {
+		t.Fatalf("omitted voice fallback = %+v, want Bram's hex ID", got)
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "Bram") {
+		t.Fatalf("omitted voice notice = %v, want mention of Bram", notices)
+	}
+
+	// Fish Audio uses oneOf with opaque hex IDs and no allOf voice requirement.
+	const fishFixture = `{"components":{"schemas":{"RequestBody":{"type":"array","items":{
+		"type":"object","additionalProperties":false,
+		"properties":{
+			"model":{"type":"string"},
+			"speech":{"type":"object","properties":{
+				"text":{"type":"string"},
+				"voice":{"type":"string","oneOf":[
+					{"const":"bf322df2096a46f18c579d0baa36f41d","description":"Adrian, a steady and reliable narrator."},
+					{"const":"b347db033a6549378b48d00acb0d06cd","description":"Selene, a meditative female voice."}
+				]}
+			}}
+		}
+	}}}}}`
+	fish := parseRunwareFixture(t, fishFixture)
+	task, notices, err = resolveRunwareSpeechTask(fish, AudioGenerateRequest{
+		Model: "fishaudio:s2.1@pro", Prompt: "hello", Voice: "Adrian",
+	})
+	if err != nil {
+		t.Fatalf("fish Adrian: %v", err)
+	}
+	if got := task["speech"].(map[string]any)["voice"]; got != "bf322df2096a46f18c579d0baa36f41d" || len(notices) != 0 {
+		t.Fatalf("fish Adrian = %+v (notices=%v)", got, notices)
+	}
+	task, notices, err = resolveRunwareSpeechTask(fish, AudioGenerateRequest{
+		Model: "fishaudio:s2.1@pro", Prompt: "hello", Voice: "MysteryVoice",
+	})
+	if err != nil {
+		t.Fatalf("fish unknown: %v", err)
+	}
+	if _, ok := task["speech"].(map[string]any)["voice"]; ok || len(notices) == 0 {
+		t.Fatalf("fish unknown voice must drop with a notice, got speech=%+v notices=%v", task["speech"], notices)
+	}
+
+	// Gemini TTS puts the name in const and shared gender/tone traits in
+	// description: direct name matching works case-insensitively, while
+	// ambiguous descriptions ("Female", "Female, Bright") must not match.
+	const geminiFixture = `{"components":{"schemas":{"RequestBody":{"type":"array","items":{
+		"type":"object","additionalProperties":false,
+		"properties":{
+			"model":{"type":"string"},
+			"speech":{"type":"object","properties":{
+				"text":{"type":"string"},
+				"voice":{"type":"string","default":"Zephyr","oneOf":[
+					{"description":"Female, Soft","const":"Achernar"},
+					{"description":"Female, Bright","const":"Autonoe"},
+					{"description":"Female, Bright","const":"Zephyr"}
+				]}
+			}}
+		}
+	}}}}}`
+	gemini := parseRunwareFixture(t, geminiFixture)
+	task, notices, err = resolveRunwareSpeechTask(gemini, AudioGenerateRequest{
+		Model: "google:gemini@3.8-flash-tts", Prompt: "hello", Voice: "zephyr",
+	})
+	if err != nil {
+		t.Fatalf("gemini zephyr: %v", err)
+	}
+	if got := task["speech"].(map[string]any)["voice"]; got != "Zephyr" || len(notices) != 0 {
+		t.Fatalf("gemini zephyr = %+v (notices=%v), want Zephyr", got, notices)
+	}
+	for _, ambiguous := range []string{"Female", "Female, Bright"} {
+		task, notices, err = resolveRunwareSpeechTask(gemini, AudioGenerateRequest{
+			Model: "google:gemini@3.8-flash-tts", Prompt: "hello", Voice: ambiguous,
+		})
+		if err != nil {
+			t.Fatalf("gemini %q: %v", ambiguous, err)
+		}
+		if _, ok := task["speech"].(map[string]any)["voice"]; ok || len(notices) == 0 {
+			t.Fatalf("gemini ambiguous %q must drop with a notice, got speech=%+v notices=%v", ambiguous, task["speech"], notices)
+		}
+	}
+
+	// Compact ConstOptions catalogs surface human-friendly voice names in
+	// generate_speech's tool description without leaking opaque hex IDs.
+	hint := formatRunwareSpeechVoiceCatalogHint("heygen:voice@1.0", heygen)
+	if !strings.Contains(hint, `e.g. "Bram"`) || !strings.Contains(hint, "Bram (calm and gentle)") || !strings.Contains(hint, "Meredith (serious and composed)") {
+		t.Fatalf("heygen catalog hint = %q", hint)
+	}
+	if strings.Contains(hint, "fca00394b42949c2a939acd456e3291f") {
+		t.Fatalf("heygen catalog hint must not leak hex IDs: %q", hint)
+	}
+	geminiHint := formatRunwareSpeechVoiceCatalogHint("google:gemini@3.8-flash-tts", gemini)
+	if !strings.Contains(geminiHint, "Achernar (Female, Soft)") || !strings.Contains(geminiHint, "Zephyr (Female, Bright)") {
+		t.Fatalf("gemini catalog hint = %q", geminiHint)
+	}
+	if enumOnly := formatRunwareSpeechVoiceCatalogHint("minimax:speech@2.8", parseRunwareFixture(t, runwareSpeechSchemaFixture)); enumOnly != "" {
+		t.Fatalf("enum-only schema should not emit a const-options hint, got %q", enumOnly)
+	}
+}
+
 func TestResolveRunwareSoundTask(t *testing.T) {
 	schema := parseRunwareFixture(t, runwareSoundSchemaFixture)
 	task, notices, err := resolveRunwareSoundTask(schema, AudioGenerateRequest{
