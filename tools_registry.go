@@ -2769,7 +2769,7 @@ func voiceChangeDescription(voices []string) string {
 	}
 	return "Use this when the user asks to CHANGE THE VOICE of an existing recording — make it sound like a different person, gender, or accent while keeping the words, pacing, and emotion (\"change the voice in this clip\", \"make me sound like a deep-voiced man\", \"re-voice this in a woman's voice\"). The newest audio clip in the conversation is the source: a clip attached or @-mentioned this turn, or the most recent one. The configured fal.ai voice changer (ElevenLabs speech-to-speech) takes NO prompt — voice must be the NAME of a target voice from this catalog, exactly as spelled: " +
 		strings.Join(listed, ", ") +
-		". The voice cannot be described in words: pick the catalog voice closest to what the user asked for (gender first, then accent and delivery), and when the user names no target pick a clearly different voice of the same gender and say which one you chose in the brief. A designed or cloned voice id is not valid here. For a video's voice, chain extract_audio, then change_voice, then replace_audio in this same turn. To DESIGN a new voice from a description use generate_voice; to SPEAK written text use generate_speech; converting only a file's FORMAT (M4A to MP3) is the convert_audio edit, not this. The re-voiced clip replaces the source as the conversation's newest audio and is attached to the assistant reply."
+		". The voice cannot be described in words: pick the catalog voice closest to what the user asked for (gender first, then accent and delivery), and when the user names no target pick a clearly different voice of the same gender and say which one you chose in the brief. A designed, cloned, or TTS voice id (such as a 32-character hex id) is not valid here — to re-generate or re-speak earlier TTS text in a different voice or voice id, use generate_speech instead. For a video's voice, chain extract_audio, then change_voice, then replace_audio in this same turn. To DESIGN a new voice from a description use generate_voice; to SPEAK written text use generate_speech; converting only a file's FORMAT (M4A to MP3) is the convert_audio edit, not this. The re-voiced clip replaces the source as the conversation's newest audio and is attached to the assistant reply."
 }
 
 // voiceChangeParamSchema is change_voice's planner-facing schema.
@@ -2783,6 +2783,74 @@ func voiceChangeParamSchema() map[string]any {
 		},
 		"required": []string{"voice"},
 	}
+}
+
+// looksLikeTTSVoiceID reports whether a single-token voice string has the
+// shape of a TTS voice identifier (a 32-char hex id, a designed/cloned id with
+// hyphens/digits, or a snake_case MiniMax/HeyGen catalog id) rather than a
+// premade ElevenLabs first name like "Daniel" or "Harry".
+func looksLikeTTSVoiceID(voice string) bool {
+	if len(voice) == 32 && isHexString(voice) {
+		return true
+	}
+	for _, r := range voice {
+		if (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			return true
+		}
+	}
+	return false
+}
+
+func isHexString(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// configuredRunwareSpeechVoiceNames returns the model id and human-friendly
+// voice names published as ConstOptions by the configured Runware speech model
+// (when one is configured and its schema is available), so change_voice's
+// Validate can steer misrouted TTS voice names like "Bram" or "Meredith" back
+// to generate_speech.
+func configuredRunwareSpeechVoiceNames(ctx context.Context, config AppConfig, app *App) (string, []string) {
+	if !speechGenerationConfigured(config) || resolveSpeechProvider(config) != "runware" || app == nil || app.client == nil {
+		return "", nil
+	}
+	model := resolveDefaultSpeechModel(config)
+	if model == "" {
+		return "", nil
+	}
+	schema := newRunwareSchemaCache(app.client, config.Storage.Root).Get(ctx, model)
+	return model, runwareSpeechSchemaVoiceNames(schema)
+}
+
+func runwareSpeechSchemaVoiceNames(schema *ModelInputSchema) []string {
+	if schema == nil {
+		return nil
+	}
+	speechProp, ok := schema.property("speech")
+	if !ok || speechProp.Kind != schemaObject {
+		return nil
+	}
+	voiceProp, ok := speechProp.Nested["voice"]
+	if !ok || len(voiceProp.ConstOptions) == 0 || len(voiceProp.ConstOptions) > runwareSpeechCatalogHintMaxVoices {
+		return nil
+	}
+	names := make([]string, 0, len(voiceProp.ConstOptions))
+	for _, opt := range voiceProp.ConstOptions {
+		if label := uniqueConstOptionLabel(voiceProp.ConstOptions, opt); label != "" && !strings.EqualFold(label, opt.Value) {
+			names = append(names, label)
+		} else if opt.Value != "" {
+			names = append(names, opt.Value)
+		}
+	}
+	return names
 }
 
 // voiceChangeExecute runs the voice change: resolves the model, normalizes the
@@ -2846,6 +2914,7 @@ func voiceChangeActivity(result HarnessToolResult) HarnessToolActivity {
 // rather than inventing a recording — the extend_audio rule.
 func voiceChangeToolDefinition(ctx context.Context, config AppConfig, app *App) HarnessToolDefinition {
 	voices, _ := voiceChangerVoices(ctx, config, app)
+	speechModel, speechVoices := configuredRunwareSpeechVoiceNames(ctx, config, app)
 	return HarnessToolDefinition{
 		Name:        voiceChangerToolName,
 		Title:       "Change voice",
@@ -2873,6 +2942,23 @@ func voiceChangeToolDefinition(ctx context.Context, config AppConfig, app *App) 
 				return []string{fmt.Sprintf(
 					"%s.voice %q is a description, not a voice name — change_voice takes a catalog NAME: one of %s",
 					prefix, voice, strings.Join(voices, ", "))}
+			}
+			// A machine/TTS voice ID (32-char hex HeyGen/Fish Audio ID,
+			// designed ttv-voice-* ID, or snake_case MiniMax ID) can never be
+			// an ElevenLabs premade name (conv_37c5d32918863ddc832b170e): steer
+			// the planner to generate_speech before spending a 422 at fal.
+			if looksLikeTTSVoiceID(voice) {
+				return []string{fmt.Sprintf(
+					"%s.voice %q is a TTS voice ID, not a change_voice catalog name — change_voice only takes a premade ElevenLabs voice NAME (one of %s). To speak or re-generate text with a voice ID, call generate_speech instead (with the text in content and voice:%q).",
+					prefix, voice, strings.Join(voices, ", "), voice)}
+			}
+			// When the requested name belongs to the configured Runware speech
+			// model's catalog (e.g. HeyGen's "Bram" or "Meredith") and not to
+			// change_voice's catalog, steer the planner to generate_speech.
+			if canonical, ok := canonicalVoiceName(speechVoices, voice); ok {
+				return []string{fmt.Sprintf(
+					"%s.voice %q is a voice from the configured speech model (%s), not a change_voice catalog name — to speak or re-generate text in that voice, call generate_speech instead (with the text in content and voice:%q). For change_voice on an existing recording, pick one of: %s",
+					prefix, voice, speechModel, canonical, strings.Join(voices, ", "))}
 			}
 			return nil
 		},

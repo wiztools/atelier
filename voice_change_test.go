@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"atelier/internal/mediasniff/mediasnifftest"
 
@@ -387,6 +388,92 @@ func TestVoiceChangeToolValidate(t *testing.T) {
 			t.Errorf("voice %q: validate = %v, want no correction", voice, errs)
 		}
 	}
+	// Machine/TTS voice IDs (32-char hex HeyGen/Fish Audio IDs, designed
+	// ttv-voice-* IDs, snake_case MiniMax IDs) are caught before spending a 422
+	// at fal and steered back to generate_speech (conv_37c5d32918863ddc832b170e).
+	for _, id := range []string{
+		"aa9746e325ff46d482a54fe5bc87890f",
+		"abcdefabcdefabcdefabcdefabcdefab",
+		"ttv-voice-12345",
+		"English_expressive_narrator",
+	} {
+		errs := definition.Validate("toolCalls[0]", HarnessToolCall{Voice: id})
+		if len(errs) != 1 || !strings.Contains(errs[0], "is a TTS voice ID") || !strings.Contains(errs[0], "generate_speech") {
+			t.Errorf("voice ID %q: validate = %v, want redirect to generate_speech", id, errs)
+		}
+	}
+}
+
+// TestVoiceChangeToolValidateRedirectsRunwareSpeechVoiceName pins that when a
+// Runware speech model publishing human-friendly ConstOptions voices (like
+// heygen:voice@1.0's Bram/Meredith) is configured alongside change_voice,
+// passing one of those non-ElevenLabs names to change_voice steers the planner
+// to generate_speech instead of 422ing at fal — while ElevenLabs names (and
+// off-list alphabetic names like Harry) remain accepted.
+func TestVoiceChangeToolValidateRedirectsRunwareSpeechVoiceName(t *testing.T) {
+	keyring.MockInit()
+	if err := saveRunwareAPIKey("rw-test-key"); err != nil {
+		t.Fatalf("saveRunwareAPIKey: %v", err)
+	}
+	t.Cleanup(func() { _ = clearRunwareAPIKey() })
+
+	storageRoot := t.TempDir()
+	schemaDir := filepath.Join(storageRoot, "schema-cache", "runware")
+	if err := os.MkdirAll(schemaDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	const heygenRaw = `{"components":{"schemas":{"RunwareTaskInput":{
+		"type":"object",
+		"properties":{
+			"speech":{"type":"object","properties":{
+				"text":{"type":"string"},
+				"voice":{"type":"string","anyOf":[
+					{"description":"Bram, calm and gentle.","const":"fca00394b42949c2a939acd456e3291f"},
+					{"description":"Meredith, serious and composed.","const":"aa9746e325ff46d482a54fe5bc87890f"},
+					{"description":"Sarah, an engaged speaker.","const":"933563129e564b19a115bedd57b7406a"}
+				]}
+			}}
+		}
+	}}}}`
+	cached, err := json.Marshal(struct {
+		FetchedAt time.Time       `json:"fetchedAt"`
+		Raw       json.RawMessage `json:"raw"`
+	}{
+		FetchedAt: time.Now(),
+		Raw:       json.RawMessage(heygenRaw),
+	})
+	if err != nil {
+		t.Fatalf("marshal cache: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(schemaDir, "heygen_voice@1.0.json"), cached, 0o644); err != nil {
+		t.Fatalf("write cache: %v", err)
+	}
+
+	config := voiceChangeTestConfig()
+	config.Storage.Root = storageRoot
+	config.Models.SpeechProvider = "runware"
+	config.Providers.Runware.SpeechModel = "heygen:voice@1.0"
+
+	app := NewApp()
+	// Prevent any network fetches — the cached schema on disk must suffice.
+	app.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("unexpected network call")
+	})}
+	definition := voiceChangeToolDefinition(context.Background(), config, app)
+
+	for _, voice := range []string{"Meredith", "bram"} {
+		errs := definition.Validate("toolCalls[0]", HarnessToolCall{Voice: voice})
+		if len(errs) != 1 || !strings.Contains(errs[0], "heygen:voice@1.0") || !strings.Contains(errs[0], "generate_speech") {
+			t.Errorf("voice %q: validate = %v, want redirect to generate_speech naming heygen:voice@1.0", voice, errs)
+		}
+	}
+	// ElevenLabs catalog names — including Sarah, which overlaps — and off-list
+	// alphabetic names like Harry still pass untouched.
+	for _, voice := range []string{"Daniel", "Sarah", "Harry"} {
+		if errs := definition.Validate("toolCalls[0]", HarnessToolCall{Voice: voice}); len(errs) != 0 {
+			t.Errorf("voice %q: validate = %v, want no correction", voice, errs)
+		}
+	}
 }
 
 // TestVoiceChangeToolExecute pins the canonical request the executor builds and
@@ -524,6 +611,8 @@ func TestTriagePromptRoutesVoiceChange(t *testing.T) {
 		"change_voice can re-voice an attached audio clip",
 		"always write change_voice in toolTask",
 		"when it is not listed, set needsTools false",
+		"Re-generating or re-speaking an earlier text-to-speech turn in a different voice",
+		"is generate_speech, NOT change_voice",
 		// Untouched: the pinned five-tool list and the retired name's absence.
 		"generate_speech, generate_sound, generate_voice, extend_audio, or add_sound_effects tool",
 	} {
