@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -38,10 +39,11 @@ func (report *Report) warnf(format string, args ...any) {
 
 // Check inspects an EPUB container byte for byte against the rules a program
 // can verify on its own — the OCF storage rules, the package document's
-// required metadata, the manifest and spine's closure, the navigation
-// document, and every fixed-layout page's viewport. It is the floor under an
-// export, not a replacement for EPUBCheck: it cannot judge everything the
-// full specification does.
+// required metadata (EPUB's, and the fixed-layout tags Amazon's Kindle
+// guidelines require of a graphic novel), the manifest and spine's closure,
+// the navigation document, and every fixed-layout page's viewport. It is the
+// floor under an export, not a replacement for EPUBCheck: it cannot judge
+// everything the full specification does.
 func Check(data []byte) Report {
 	report := Report{Errors: []string{}, Warnings: []string{}}
 	if len(data) == 0 {
@@ -210,6 +212,49 @@ func Check(data []byte) Report {
 	if layouts != 1 {
 		report.errorf("the metadata carries %d rendition:layout properties; a fixed-layout publication needs exactly one", layouts)
 	}
+
+	// --- Kindle's fixed-layout metadata ---
+	// Amazon's Publishing Guidelines require the book type and the original
+	// resolution of every graphic novel and the writing mode of manga that
+	// reads right to left; this writer declares all three, which is what the
+	// counts hold it to. Kindle Previewer infers only some of them from the
+	// rest of the package: the writing mode from the spine, the original
+	// resolution only while every page is one size, and the book type never.
+	resolutions, bookTypes, writingModes := 0, 0, 0
+	var resolution [2]int
+	var resolutionOK bool
+	var writing string
+	for _, meta := range metadata.childrenNamed("meta") {
+		switch meta.attrs["name"] {
+		case "original-resolution":
+			resolutions++
+			width, height, ok := pixelPair(meta.attrs["content"])
+			resolution, resolutionOK = [2]int{width, height}, ok
+			if !ok {
+				report.errorf("original-resolution is %q; it is spelled widthxheight, like 1655x2560", meta.attrs["content"])
+			}
+		case "book-type":
+			bookTypes++
+			if value := strings.TrimSpace(meta.attrs["content"]); value != "comic" {
+				report.errorf("book-type is %q; a graphic novel declares comic", value)
+			}
+		case "primary-writing-mode":
+			writingModes++
+			writing = strings.TrimSpace(meta.attrs["content"])
+			if writing != "horizontal-lr" && writing != "horizontal-rl" {
+				report.errorf("primary-writing-mode is %q; a comic turns pages left-to-right or right-to-left, horizontal-lr or horizontal-rl", writing)
+			}
+		}
+	}
+	if resolutions != 1 {
+		report.errorf("the metadata carries %d original-resolution tags; Amazon's Kindle guidelines require exactly one", resolutions)
+	}
+	if bookTypes != 1 {
+		report.errorf("the metadata carries %d book-type tags; Amazon's Kindle guidelines require comic, exactly once", bookTypes)
+	}
+	if writingModes != 1 {
+		report.errorf("the metadata carries %d primary-writing-mode tags; the writer declares exactly one, and Amazon's Kindle guidelines require it of a book that reads right to left", writingModes)
+	}
 	if pkg.attrs["page-progression-direction"] != "" {
 		report.errorf("page-progression-direction belongs on the spine, not the package element")
 	}
@@ -284,6 +329,11 @@ func Check(data []byte) Report {
 	}
 	if direction := spine.attrs["page-progression-direction"]; direction != "" && direction != "ltr" && direction != "rtl" && direction != "default" {
 		report.errorf("the spine's page-progression-direction is %q; it must be ltr, rtl, or default", direction)
+	}
+	// The writing mode and the progression direction are two spellings of one
+	// fact — a book where they disagree has no reading order to follow.
+	if direction := spine.attrs["page-progression-direction"]; writingModes == 1 && (direction == "ltr" || direction == "rtl") && writing != writingMode(direction) {
+		report.errorf("primary-writing-mode is %q but the spine's page-progression-direction is %q; the two must agree", writing, direction)
 	}
 	var navPath string
 	for _, node := range manifest.childrenNamed("item") {
@@ -368,6 +418,9 @@ func Check(data []byte) Report {
 	}
 	if len(viewports) > 1 {
 		report.warnf("the pages have %d different viewport sizes; reading systems will letterbox those that do not match the screen", len(viewports))
+	}
+	if resolutionOK && len(viewports) > 0 && !inProportion(resolution[0], resolution[1], viewports) {
+		report.errorf("original-resolution is %dx%d; no page is in that proportion — it must match the book's overall aspect ratio", resolution[0], resolution[1])
 	}
 
 	// --- the navigation document ---
@@ -515,6 +568,37 @@ func viewportSize(content string) (int, int, bool) {
 		}
 	}
 	return width, height, widthOK && heightOK
+}
+
+// pixelPair reads Amazon's widthxheight spelling, as original-resolution
+// carries it: two positive pixel counts and nothing else.
+func pixelPair(content string) (int, int, bool) {
+	widthText, heightText, found := strings.Cut(strings.TrimSpace(content), "x")
+	if !found {
+		return 0, 0, false
+	}
+	width, widthErr := strconv.Atoi(widthText)
+	height, heightErr := strconv.Atoi(heightText)
+	return width, height, widthErr == nil && heightErr == nil && width > 0 && height > 0
+}
+
+// inProportion reports whether a declared resolution has one of the page
+// viewports' shape. Amazon's rule for original-resolution is proportion, not
+// pixel equality; a percent absorbs a size restated at another scale, and
+// every wrong shape — a transposed pair, a square among portrait pages —
+// misses by far more.
+func inProportion(width, height int, viewports map[[2]int]bool) bool {
+	if width <= 0 || height <= 0 {
+		return false
+	}
+	ratio := float64(width) / float64(height)
+	for viewport := range viewports {
+		pageRatio := float64(viewport[0]) / float64(viewport[1])
+		if math.Abs(ratio-pageRatio) <= 0.01*pageRatio {
+			return true
+		}
+	}
+	return false
 }
 
 // attrKey names an attribute the way it is written: "href", "epub:type",

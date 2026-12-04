@@ -3,13 +3,19 @@ package epubfxl
 import (
 	"archive/zip"
 	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/csv"
+	"fmt"
 	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,6 +137,10 @@ func TestWriteProducesAFixedLayoutContainer(t *testing.T) {
 		`<dc:identifier>urn:isbn:9780306406157</dc:identifier>`,
 		`<meta property="dcterms:modified">2026-12-03T09:30:00Z</meta>`,
 		`<meta property="rendition:layout">pre-paginated</meta>`,
+		// Kindle's fixed-layout metadata; this book reads right to left.
+		`<meta name="book-type" content="comic"/>`,
+		`<meta name="original-resolution" content="800x1200"/>`,
+		`<meta name="primary-writing-mode" content="horizontal-rl"/>`,
 		`<spine page-progression-direction="rtl">`,
 		`<meta refines="#author" property="role" scheme="marc:relators">aut</meta>`,
 		`<meta refines="#illustrator" property="role" scheme="marc:relators">ill</meta>`,
@@ -248,10 +258,73 @@ func TestWriteEscapesAndDefaults(t *testing.T) {
 	if strings.ContainsRune(description, '\x02') || !strings.Contains(description, "line one\uFFFDline two") {
 		t.Fatalf("description = %q", description)
 	}
-	// An empty reading direction reads left-to-right.
-	if !strings.Contains(pkg, `page-progression-direction="ltr"`) {
+	// An empty reading direction reads left-to-right, which Kindle is told too.
+	if !strings.Contains(pkg, `page-progression-direction="ltr"`) || !strings.Contains(pkg, `<meta name="primary-writing-mode" content="horizontal-lr"/>`) {
 		t.Fatalf("the default direction is not ltr:\n%s", pkg)
 	}
+}
+
+// Kindle Previewer infers original-resolution from the page viewports only
+// while every page is one size, and book-type never — so the writer declares
+// both, taking the resolution from the shape most pages share.
+func TestWriteDeclaresKindleFixedLayoutMetadata(t *testing.T) {
+	cases := []struct {
+		name  string
+		sizes [][2]int
+		want  string
+	}{
+		{"a single page", [][2]int{{800, 1200}}, "800x1200"},
+		{"uniform pages", [][2]int{{800, 1200}, {800, 1200}, {800, 1200}}, "800x1200"},
+		{"a cover in another shape than the interior", [][2]int{{1000, 1600}, {800, 1200}, {800, 1200}}, "800x1200"},
+		{"a landscape page among portrait ones", [][2]int{{800, 1200}, {1200, 800}, {800, 1200}}, "800x1200"},
+		{"a tie keeps the earliest page", [][2]int{{900, 1200}, {800, 1200}, {900, 1200}, {800, 1200}}, "900x1200"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := Bytes(sizedBook("ltr", tc.sizes))
+			if err != nil {
+				t.Fatalf("Bytes: %v", err)
+			}
+			if report := Check(data); !report.Valid() {
+				t.Fatalf("Check rejected the output: %v", report.Errors)
+			}
+			reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+			if err != nil {
+				t.Fatalf("zip: %v", err)
+			}
+			pkg := readEntry(t, reader, PackageEntry)
+			if want := `<meta name="original-resolution" content="` + tc.want + `"/>`; !strings.Contains(pkg, want) {
+				t.Fatalf("the package document misses %q\n%s", want, pkg)
+			}
+			if !strings.Contains(pkg, `<meta name="book-type" content="comic"/>`) {
+				t.Fatalf("the package document does not name the book a comic:\n%s", pkg)
+			}
+		})
+	}
+	// The writing mode follows the reading direction, the spine's value included.
+	for direction, want := range map[string]string{"ltr": "horizontal-lr", "rtl": "horizontal-rl", "": "horizontal-lr"} {
+		data, err := Bytes(sizedBook(direction, [][2]int{{800, 1200}}))
+		if err != nil {
+			t.Fatalf("Bytes(%q): %v", direction, err)
+		}
+		reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			t.Fatalf("zip: %v", err)
+		}
+		if pkg := readEntry(t, reader, PackageEntry); !strings.Contains(pkg, `<meta name="primary-writing-mode" content="`+want+`"/>`) {
+			t.Fatalf("a book reading %q does not declare %s:\n%s", direction, want, pkg)
+		}
+	}
+}
+
+// sizedBook is testBook with its pages redrawn at the given sizes.
+func sizedBook(direction string, sizes [][2]int) Book {
+	book := testBook(direction)
+	book.Pages = nil
+	for index, size := range sizes {
+		book.Pages = append(book.Pages, Page{Label: fmt.Sprintf("Page %d", index+1), Image: testImage("jpeg", size[0], size[1])})
+	}
+	return book
 }
 
 func TestWriteIsDeterministic(t *testing.T) {
@@ -353,6 +426,29 @@ func TestCheckRejectsBrokenContainers(t *testing.T) {
 		{"bad direction", func(s string) string {
 			return strings.Replace(s, `page-progression-direction="ltr"`, `page-progression-direction="up"`, 1)
 		}, "ltr, rtl, or default"},
+		// Kindle's fixed-layout metadata, without which Amazon's converter
+		// carries no book type, and no original resolution on a mixed book.
+		{"no original-resolution", func(s string) string {
+			return strings.Replace(s, `<meta name="original-resolution" content="800x1200"/>`, "", 1)
+		}, "original-resolution tags"},
+		{"original-resolution not a size", func(s string) string {
+			return strings.Replace(s, `<meta name="original-resolution" content="800x1200"/>`, `<meta name="original-resolution" content="auto"/>`, 1)
+		}, "widthxheight"},
+		{"original-resolution in no page's shape", func(s string) string {
+			return strings.Replace(s, `<meta name="original-resolution" content="800x1200"/>`, `<meta name="original-resolution" content="1200x800"/>`, 1)
+		}, "no page is in that proportion"},
+		{"no book-type", func(s string) string {
+			return strings.Replace(s, `<meta name="book-type" content="comic"/>`, "", 1)
+		}, "book-type tags"},
+		{"a children's book-type", func(s string) string {
+			return strings.Replace(s, `<meta name="book-type" content="comic"/>`, `<meta name="book-type" content="children"/>`, 1)
+		}, `book-type is "children"`},
+		{"no writing mode", func(s string) string {
+			return strings.Replace(s, `<meta name="primary-writing-mode" content="horizontal-lr"/>`, "", 1)
+		}, "primary-writing-mode tags"},
+		{"a writing mode against the spine", func(s string) string {
+			return strings.Replace(s, `<meta name="primary-writing-mode" content="horizontal-lr"/>`, `<meta name="primary-writing-mode" content="horizontal-rl"/>`, 1)
+		}, "must agree"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -497,6 +593,30 @@ func TestViewportSizeAndNames(t *testing.T) {
 			t.Fatalf("entryNameProblem(%q) = %q, want it to contain %q", name, got, want)
 		}
 	}
+	// Amazon's widthxheight spelling, and its proportion rule.
+	for content, want := range map[string]bool{"800x1200": true, " 1655x2560 ": true, "800": false, "800x": false, "0x1200": false, "800 X 1200": false, "auto": false, "800x1200x1": false} {
+		if _, _, ok := pixelPair(content); ok != want {
+			t.Fatalf("pixelPair(%q) parses = %v, want %v", content, ok, want)
+		}
+	}
+	viewports := map[[2]int]bool{{800, 1200}: true, {2560, 1655}: true}
+	for _, tc := range []struct {
+		width, height int
+		want          bool
+	}{
+		{800, 1200, true},   // a page's own size
+		{1655, 2482, true},  // the same shape restated at another scale
+		{1200, 800, false},  // transposed
+		{1000, 1000, false}, // a shape no page has
+		{0, 100, false},
+	} {
+		if got := inProportion(tc.width, tc.height, viewports); got != tc.want {
+			t.Fatalf("inProportion(%d, %d) = %v, want %v", tc.width, tc.height, got, tc.want)
+		}
+	}
+	if inProportion(800, 1200, nil) {
+		t.Fatal("inProportion matched a book with no viewports")
+	}
 }
 
 // TestWriteGoldenForEPUBCheck writes the sample books CI hands to EPUBCheck.
@@ -523,6 +643,146 @@ func TestWriteGoldenForEPUBCheck(t *testing.T) {
 			t.Fatalf("write golden book: %v", err)
 		}
 	}
+}
+
+// TestLiveKindlePreviewerAcceptsTheSampleBooks hands the sample books to
+// Amazon's own converter — the tool its guidelines tell publishers to test an
+// EPUB with. Every book must convert with no errors and no quality issues,
+// and the Mobi it writes must carry the metadata Kindle reads — the book
+// type, and an original resolution even on a book of mixed shapes, which the
+// converter cannot infer. The check spends nothing. Set the variable to
+// Kindle Previewer's command line (Homebrew's cask links it as
+// kindlepreviewer4):
+//
+//	ATELIER_LIVE_KINDLE_PREVIEWER=kindlepreviewer4 go test -run TestLiveKindlePreviewer -v ./internal/epubfxl
+func TestLiveKindlePreviewerAcceptsTheSampleBooks(t *testing.T) {
+	command := os.Getenv("ATELIER_LIVE_KINDLE_PREVIEWER")
+	if command == "" {
+		t.Skip("set ATELIER_LIVE_KINDLE_PREVIEWER to the kindlepreviewer4 command to run Amazon's converter on the sample books")
+	}
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	for _, sample := range []struct {
+		name       string
+		book       Book
+		resolution string
+	}{
+		{"left-to-right", testBook("ltr"), "800x1200"},
+		{"right-to-left", testBook("rtl"), "800x1200"},
+		// The case the converter cannot infer: no one page size describes the book.
+		{"mixed shapes", sizedBook("ltr", [][2]int{{800, 1200}, {827, 1280}, {827, 1280}, {1280, 827}, {827, 1280}}), "827x1280"},
+	} {
+		t.Run(sample.name, func(t *testing.T) {
+			data, err := Bytes(sample.book)
+			if err != nil {
+				t.Fatalf("Bytes: %v", err)
+			}
+			epub := filepath.Join(dir, sample.name+".epub")
+			if err := os.WriteFile(epub, data, 0644); err != nil {
+				t.Fatalf("write the book: %v", err)
+			}
+			// The converter insists on an output folder that already exists.
+			output := filepath.Join(dir, sample.name+"-out")
+			if err := os.MkdirAll(output, 0755); err != nil {
+				t.Fatalf("make the output folder: %v", err)
+			}
+			log, err := exec.CommandContext(ctx, command, epub, "--convert", "--output", output+"/").CombinedOutput()
+			if err != nil {
+				t.Fatalf("Kindle Previewer: %v\n%s", err, log)
+			}
+
+			// The summary is one row: what converted, and how cleanly.
+			summary := kindleSummary(t, filepath.Join(output, "Summary_Log.csv"))
+			for column, want := range map[string]string{"Conversion Status": "Success", "Error Count": "0", "Quality Issue Count": "0"} {
+				if got := summary[column]; got != want {
+					t.Fatalf("%s = %q, want %q\n%s", column, got, want, log)
+				}
+			}
+
+			// What Kindle is handed: the book-level records of the converted file.
+			mobis, err := filepath.Glob(filepath.Join(output, "Mobi", "*.mobi"))
+			if err != nil || len(mobis) != 1 {
+				t.Fatalf("Kindle Previewer wrote %d Mobi files (err %v), want one\n%s", len(mobis), err, log)
+			}
+			mobi, err := os.ReadFile(mobis[0])
+			if err != nil {
+				t.Fatalf("read the Mobi: %v", err)
+			}
+			carried := kindleEXTH(mobi)
+			for _, want := range []string{"comic", sample.resolution} {
+				if !slices.Contains(carried, want) {
+					t.Fatalf("Kindle's file does not carry %q; its records are %q", want, carried)
+				}
+			}
+		})
+	}
+}
+
+// kindleSummary reads the converter's Summary_Log.csv, keyed by column name.
+// The file opens with a byte-order mark, which the CSV reader would otherwise
+// take for part of the first column's name.
+func kindleSummary(t *testing.T, path string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("Kindle Previewer wrote no summary: %v", err)
+	}
+	records, err := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte("\ufeff")))).ReadAll()
+	if err != nil || len(records) != 2 {
+		t.Fatalf("Kindle Previewer's summary = %q (err %v), want a header and one row", records, err)
+	}
+	summary := map[string]string{}
+	for index, column := range records[0] {
+		summary[column] = records[1][index]
+	}
+	return summary
+}
+
+// kindleEXTH returns the payloads of the EXTH records on a Mobi file's KF8
+// header — the book-level metadata Amazon's converter writes for Kindle. A
+// Mobi is a Palm database of records; a header record is the 16-byte PalmDOC
+// header followed by MOBI, and the EXTH follows the MOBI header.
+func kindleEXTH(mobi []byte) []string {
+	if len(mobi) < 78 {
+		return nil
+	}
+	u16 := func(at int) int { return int(binary.BigEndian.Uint16(mobi[at : at+2])) }
+	u32 := func(at int) int { return int(binary.BigEndian.Uint32(mobi[at : at+4])) }
+	count := u16(76)
+	var payloads []string
+	for index := 0; index < count; index++ {
+		entry := 78 + 8*index
+		start, end := u32(entry), len(mobi)
+		if index+1 < count {
+			end = u32(entry + 8)
+		}
+		if start > end || end > len(mobi) {
+			continue
+		}
+		record := mobi[start:end]
+		if len(record) < 0x94 || string(record[16:20]) != "MOBI" {
+			continue
+		}
+		position := 16 + int(binary.BigEndian.Uint32(record[20:24]))
+		if binary.BigEndian.Uint32(record[0x80:0x84])&0x40 == 0 || position+12 > len(record) || string(record[position:position+4]) != "EXTH" {
+			continue
+		}
+		position += 12
+		payloads = nil // the last header carrying records is the KF8 one
+		for n, total := 0, int(binary.BigEndian.Uint32(record[position-4:position])); n < total; n++ {
+			if position+8 > len(record) {
+				break
+			}
+			length := int(binary.BigEndian.Uint32(record[position+4 : position+8]))
+			if length < 8 || position+length > len(record) {
+				break
+			}
+			payloads = append(payloads, string(record[position+8:position+length]))
+			position += length
+		}
+	}
+	return payloads
 }
 
 // The tree reader the checker uses resolves a default namespace and keeps

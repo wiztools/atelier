@@ -38,7 +38,7 @@ type Props = {
 };
 
 const FORMAT_ITEMS: Array<{id: string; label: string; hint: string}> = [
-  {id: 'epub', label: 'EPUB 3 (Fixed-Layout)', hint: 'Apple Books, Google Play Books, Kobo, standard e-readers'},
+  {id: 'epub', label: 'EPUB 3 (Fixed-Layout)', hint: 'Amazon Kindle, Apple Books, Google Play Books, Kobo, standard e-readers'},
   {id: 'pdf', label: 'Digital PDF', hint: 'Vector lettering with embedded Comic Neue font and metadata'},
   {id: 'cbz', label: 'CBZ Archive', hint: 'Numbered page images + ComicInfo.xml for comic readers'},
   {id: 'pages', label: 'Page Images Folder', hint: 'Individual numbered JPEG or PNG page files'},

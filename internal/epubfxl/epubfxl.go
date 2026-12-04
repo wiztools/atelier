@@ -3,6 +3,10 @@
 // single full-page image. It depends on nothing in main — the caller brings
 // the metadata, the page images, and the reading direction, and receives a
 // container that follows EPUB 3.3's fixed-layout and Open Container rules.
+// The package document also carries the fixed-layout tags Amazon's Kindle
+// guidelines require of a graphic novel — book-type, original-resolution, and
+// primary-writing-mode — which no EPUB rule produces and Amazon's converter
+// infers only in part.
 //
 // The writer is deliberately hand-rolled, like the app's PDF writers: an
 // EPUB is a ZIP of a handful of small XML documents, and the format's whole
@@ -248,6 +252,18 @@ func directionAttribute(direction string) string {
 	return ` page-progression-direction="rtl"`
 }
 
+// writingMode is Amazon's spelling of the reading direction. Kindle takes its
+// page order, its reading mode, and its panel-to-panel navigation from
+// primary-writing-mode, which its converter otherwise infers from the spine.
+// Amazon's guidelines call it required of manga that reads right to left, so
+// both directions are declared rather than leave one of them to inference.
+func writingMode(direction string) string {
+	if direction == "rtl" {
+		return "horizontal-rl"
+	}
+	return "horizontal-lr"
+}
+
 // packageOPF is the package document: metadata, manifest, and spine.
 func (book Book) packageOPF() []byte {
 	metadata := book.Metadata
@@ -314,8 +330,18 @@ func (book Book) packageOPF() []byte {
 `)
 		}
 	}
+	width, height := book.originalResolution()
+	// Kindle's fixed-layout metadata. Amazon's Publishing Guidelines (section
+	// 13, graphic novels) require the first two of every graphic novel and the
+	// third of manga that reads right to left, and rendition:layout says none
+	// of them: what the book is, the size it was drawn at, or which way it
+	// turns. The legacy fixed-layout spelling is left out — Amazon lists it as
+	// an alternative to rendition:layout, and its converter reads that one.
 	b.WriteString(`    <meta property="dcterms:modified">` + metadata.Modified.UTC().Format("2006-01-02T15:04:05Z") + `</meta>
     <meta property="rendition:layout">pre-paginated</meta>
+    <meta name="book-type" content="comic"/>
+    <meta name="original-resolution" content="` + strconv.Itoa(width) + `x` + strconv.Itoa(height) + `"/>
+    <meta name="primary-writing-mode" content="` + writingMode(metadata.ReadingDirection) + `"/>
     <meta property="schema:accessMode">visual</meta>
 `)
 	if book.pagesDescribed() {
@@ -362,6 +388,32 @@ func (book Book) pagesDescribed() bool {
 		}
 	}
 	return true
+}
+
+// originalResolution is the book's original design resolution: the size most
+// pages share, the earliest page breaking a tie, so a cover drawn to another
+// shape than the interior never decides it. Amazon requires the value to be
+// "in proportion to the overall aspect ratio of the original content", and
+// its converter infers one from the page viewports only while every page is
+// the same size — a book of mixed shapes reaches Kindle with none.
+func (book Book) originalResolution() (width, height int) {
+	type size struct{ width, height int }
+	counts := map[size]int{}
+	var firsts []size
+	for _, page := range book.Pages {
+		dimensions := size{page.Image.Width, page.Image.Height}
+		if counts[dimensions] == 0 {
+			firsts = append(firsts, dimensions)
+		}
+		counts[dimensions]++
+	}
+	var modal size
+	for _, dimensions := range firsts {
+		if counts[dimensions] > counts[modal] {
+			modal = dimensions
+		}
+	}
+	return modal.width, modal.height
 }
 
 // navXHTML is the EPUB navigation document: a table of contents listing
