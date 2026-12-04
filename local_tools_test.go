@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zalando/go-keyring"
 
@@ -1989,5 +1990,70 @@ func TestMergeAppConfigClampsWhisperChunkMinutes(t *testing.T) {
 	}
 	if got := mergeAppConfig(AppConfig{Providers: ConfigProviders{Local: ConfigLocalProviders{Whisper: ConfigLocalWhisper{ChunkMinutes: 5}}}}).Providers.Local.Whisper.ChunkMinutes; got != 5 {
 		t.Fatalf("5 chunk minutes = %d, want 5", got)
+	}
+}
+
+// A cancelled call must end when the tool's process is gone — not when every
+// process that process started has exited too. The tool's output pipes stay
+// open in the hands of an orphaned child, and a reader that waits for EOF
+// waits for it: a composition preview replaced mid-render stayed "running"
+// for the length of the fake ffmpeg's sleep (TestCompositionRenderReplace),
+// and a real launcher — epubcheck's script starting a JVM, a wrapped ffmpeg
+// — strands the caller the same way. So cancellation stops the whole tree.
+func TestRunLocalMediaCLICancelStopsTheProcessTree(t *testing.T) {
+	dir := t.TempDir()
+	// A child that outlives this script when only the script is killed. It
+	// counts while it lives, so the test can tell it is gone without
+	// depending on who reaps it — and it stops after about twenty seconds, so
+	// a runner that never cut it short fails the test instead of hanging it.
+	// The script then waits: exec keeps its pid on the waiting process, as a
+	// launcher would.
+	beat := filepath.Join(dir, "beat")
+	script := filepath.Join(dir, "fake-tool")
+	body := fmt.Sprintf(`#!/bin/sh
+i=0
+while [ $i -lt 200 ]; do i=$((i+1)); echo $i > %q; sleep 0.1; done &
+exec sleep 20
+`, beat)
+	if err := os.WriteFile(script, []byte(body), 0755); err != nil {
+		t.Fatalf("write the fake tool: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+			if _, err := os.Stat(beat); err == nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
+	count := func() string {
+		raw, err := os.ReadFile(beat)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(raw))
+	}
+
+	started := time.Now()
+	_, _, err := runLocalMediaCLI(ctx, resolvedLocalBinary{path: script}, "fake-tool", time.Minute, nil)
+	elapsed := time.Since(started)
+	if err == nil {
+		t.Fatal("a cancelled call returned no error")
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("the cancelled call returned after %s — it waited for a process the tool had started", elapsed)
+	}
+	// The child died with the call rather than being left behind: a live one
+	// keeps counting.
+	before := count()
+	if before == "" {
+		t.Fatal("the fake tool never started its child")
+	}
+	time.Sleep(400 * time.Millisecond)
+	if after := count(); after != before {
+		t.Fatalf("the tool's child outlived the cancelled call — its count rose from %s to %s", before, after)
 	}
 }

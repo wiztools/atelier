@@ -19,7 +19,6 @@ import (
 	_ "image/png"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -637,7 +636,7 @@ func runLocalEPUBCheck(ctx context.Context, binary, epubPath string) (string, []
 	reportFile.Close()
 	defer os.Remove(reportPath)
 
-	cmd := exec.CommandContext(runCtx, binary, epubPath, "--json", reportPath)
+	cmd := commandContext(runCtx, binary, epubPath, "--json", reportPath)
 	output, runErr := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		return "", nil, ctx.Err()

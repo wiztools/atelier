@@ -511,7 +511,7 @@ func runLocalWhisperTranscription(ctx context.Context, config AppConfig, req Tra
 	argv := append([]string{resolved.path}, args...)
 	runCtx, cancel := context.WithTimeout(ctx, localWhisperTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, resolved.path, args...)
+	cmd := commandContext(runCtx, resolved.path, args...)
 	if runFromHome {
 		// whisper-cli resolves its default model ("models/ggml-base.en.bin")
 		// against the process working directory; anchor that to the user's
@@ -787,7 +787,7 @@ func runWhisperCPPChunked(ctx context.Context, config AppConfig, resolved resolv
 			firstArgv = argv
 		}
 		runCtx, cancel := context.WithTimeout(ctx, localWhisperTimeout)
-		cmd := exec.CommandContext(runCtx, resolved.path, args...)
+		cmd := commandContext(runCtx, resolved.path, args...)
 		if home, homeErr := os.UserHomeDir(); homeErr == nil && home != "" {
 			cmd.Dir = home
 		}
@@ -1241,14 +1241,17 @@ func runLocalImageMagick(ctx context.Context, config AppConfig, args []string) (
 
 // runLocalMediaCLI is the shared exec body for the local media CLIs: a bounded
 // context, combined output, and an error that embeds the (capped) output so a
-// chatty ffmpeg failure is still useful in chat. The second return is the
-// executed argv — the resolved binary path plus the args exactly as run — for
-// the activity record; callers that don't record a primary action discard it.
+// chatty ffmpeg failure is still useful in chat. A cancelled or timed-out call
+// takes the whole process tree with it (commandContext), so a tool that
+// started processes of its own never holds the caller past its own end. The
+// second return is the executed argv — the resolved binary path plus the args
+// exactly as run — for the activity record; callers that don't record a
+// primary action discard it.
 func runLocalMediaCLI(ctx context.Context, resolved resolvedLocalBinary, label string, timeout time.Duration, args []string) ([]byte, []string, error) {
 	argv := append([]string{resolved.path}, args...)
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	output, err := exec.CommandContext(runCtx, resolved.path, args...).CombinedOutput()
+	output, err := commandContext(runCtx, resolved.path, args...).CombinedOutput()
 	if err != nil {
 		if runCtx.Err() == context.DeadlineExceeded {
 			return output, argv, fmt.Errorf("%s timed out after %s: %s", label, timeout, truncateLocalToolOutput(output))

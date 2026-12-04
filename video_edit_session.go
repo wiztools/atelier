@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -908,7 +907,7 @@ func runLocalFFmpegProgress(ctx context.Context, config AppConfig, duration floa
 	// -hide_banner, the plain runner's rule: a failure's capped output must
 	// start with the actual error, not the build banner.
 	progressArgs := append([]string{"-progress", "pipe:1", "-nostats", "-hide_banner"}, args...)
-	cmd := exec.CommandContext(ctx, resolved.path, progressArgs...)
+	cmd := commandContext(ctx, resolved.path, progressArgs...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err

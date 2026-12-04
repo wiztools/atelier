@@ -140,7 +140,7 @@ func (t *FilesystemToolLayer) RunCommand(ctx context.Context, req ToolCommandReq
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, command, req.Args...)
+	cmd := commandContext(runCtx, command, req.Args...)
 	cmd.Dir = cwd
 	cmd.Env = buildToolEnv()
 
