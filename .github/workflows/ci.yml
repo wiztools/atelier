@@ -58,7 +58,10 @@ jobs:
       - name: Generate golden fixed-layout EPUBs
         run: |
           mkdir -p "$RUNNER_TEMP/golden-epubs"
-          ATELIER_EPUB_GOLDEN_DIR="$RUNNER_TEMP/golden-epubs" go test -v -run TestWriteGoldenForEPUBCheck ./internal/epubfxl
+          # -count=1: this test's product is the files it writes, and Go's test
+          # cache would replay a cached pass without running it — leaving
+          # EPUBCheck an empty folder on a fresh runner.
+          ATELIER_EPUB_GOLDEN_DIR="$RUNNER_TEMP/golden-epubs" go test -count=1 -v -run TestWriteGoldenForEPUBCheck ./internal/epubfxl
 
       - name: Download EPUBCheck 5.4.0 and validate golden EPUBs
         run: |
