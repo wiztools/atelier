@@ -441,6 +441,15 @@ func Check(data []byte) Report {
 		if viewportsSeen != 1 {
 			report.errorf("page %d carries %d viewport meta tags in its head; a fixed-layout page needs exactly one", index+1, viewportsSeen)
 		}
+		// The body's semantics say where the page sits in the book; a term
+		// the vocabulary does not define would tell a reading system nothing.
+		if body := page.child("body"); body != nil {
+			for _, token := range strings.Fields(body.attrs["epub:type"]) {
+				if !slices.Contains(semantics, token) {
+					report.errorf("page %d's body has epub:type %q, a term outside the structural semantics this writer knows: %s", index+1, token, strings.Join(semantics, ", "))
+				}
+			}
+		}
 		for _, image := range page.descendants() {
 			if image.local != "img" {
 				continue
@@ -501,6 +510,42 @@ func Check(data []byte) Report {
 	}
 	if tocs != 1 {
 		report.errorf("the navigation document carries %d toc nav elements; it needs exactly one", tocs)
+	}
+	// The landmarks nav names the book's fundamental parts. Every link
+	// carries its epub:type — the type is what names the landmark — points
+	// at a page in the reading order, and no two links of one type name the
+	// same page (EPUB 3.3's one rule for the list).
+	landmarksNavs := 0
+	for _, node := range nav.descendants() {
+		if node.local != "nav" || !hasType(node, "landmarks") {
+			continue
+		}
+		landmarksNavs++
+		seen := map[[2]string]bool{}
+		for _, anchor := range node.descendants() {
+			if anchor.local != "a" {
+				continue
+			}
+			kind := strings.TrimSpace(anchor.attrs["epub:type"])
+			target := resolve(strings.SplitN(anchor.attrs["href"], "#", 2)[0])
+			switch {
+			case kind == "":
+				report.errorf("a landmarks link (href %q) has no epub:type", anchor.attrs["href"])
+			case !slices.Contains(semantics, kind):
+				report.errorf("a landmarks link has epub:type %q, a term outside the structural semantics this writer knows: %s", kind, strings.Join(semantics, ", "))
+			}
+			if _, inSpine := spinePaths[target]; !inSpine {
+				report.errorf("the landmarks navigation links to %q, which is not a page in the reading order", anchor.attrs["href"])
+			}
+			key := [2]string{kind, target}
+			if seen[key] {
+				report.errorf("the landmarks navigation has two %q entries pointing at %s; one type may name a page once", kind, anchor.attrs["href"])
+			}
+			seen[key] = true
+		}
+	}
+	if landmarksNavs > 1 {
+		report.errorf("the navigation document carries %d landmarks nav elements; it needs at most one", landmarksNavs)
 	}
 	for name := range files {
 		if strings.Contains(name, " ") {

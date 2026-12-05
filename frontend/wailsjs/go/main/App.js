@@ -98,6 +98,10 @@ export function DefaultDocumentPaperSize() {
   return window['go']['main']['App']['DefaultDocumentPaperSize']();
 }
 
+export function DeleteComicProfile(arg1) {
+  return window['go']['main']['App']['DeleteComicProfile'](arg1);
+}
+
 export function DeleteConversation(arg1) {
   return window['go']['main']['App']['DeleteConversation'](arg1);
 }
@@ -204,6 +208,10 @@ export function ListComicCoverPresets() {
 
 export function ListComicExports(arg1) {
   return window['go']['main']['App']['ListComicExports'](arg1);
+}
+
+export function ListComicProfiles() {
+  return window['go']['main']['App']['ListComicProfiles']();
 }
 
 export function ListCompositionRenders(arg1) {
@@ -592,6 +600,10 @@ export function SaveComicEdit(arg1) {
 
 export function SaveComicPDF(arg1) {
   return window['go']['main']['App']['SaveComicPDF'](arg1);
+}
+
+export function SaveComicProfile(arg1) {
+  return window['go']['main']['App']['SaveComicProfile'](arg1);
 }
 
 export function SaveComposition(arg1) {

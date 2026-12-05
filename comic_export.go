@@ -49,6 +49,12 @@ func comicPDFPageSize(ratio float64) (float64, float64) {
 	return comicPDFPageWidthPt, comicPDFPageWidthPt / ratio
 }
 
+// comicPlainOutlineEm is the outline's weight around plain lettering, as a
+// share of the font size — the editor's stroke-width on the same text, so a
+// title reads over art identically on paper and on the stage. The frontend's
+// renderText mirrors the number.
+const comicPlainOutlineEm = 0.16
+
 // comicPlacementRect is a placement in page units.
 type comicPlacementRect struct {
 	x, y, w, h float64
@@ -666,6 +672,9 @@ func writeComicPDF(ctx context.Context, config AppConfig, doc ComicDoc, w io.Wri
 					}
 				}
 				fmt.Fprintf(&stream, "0 0 0 RG 1 1 1 rg %.3f w %sh B\n", textStroke, path.String())
+			case comicTextKindPlain:
+				// No shape: plain lettering is the text alone, its outline
+				// drawn under the fill below.
 			}
 			cx := bx + bw/2
 			cyPDF := byPDF + bh/2
@@ -681,7 +690,18 @@ func writeComicPDF(ctx context.Context, config AppConfig, doc ComicDoc, w io.Wri
 				}
 				baseline := cyPDF + total/2 - (float64(i)+0.5)*lineHeight + central
 				x := cx - float64(line.advance)*fontSize/2000
-				fmt.Fprintf(&stream, "BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET\n", fontSize, x, baseline, comicGlyphString(line.glyphs))
+				glyphs := comicGlyphString(line.glyphs)
+				if text.Kind == comicTextKindPlain {
+					// The outline goes down first, wider than the glyph's
+					// stems, and the fill drawn after it leaves a white edge
+					// standing out — PDF's spelling of the editor's
+					// paint-order: stroke. Stroke-only text (render mode 1)
+					// inside its own graphics state, so the fill that follows
+					// is a plain fill again.
+					fmt.Fprintf(&stream, "q 1 1 1 RG %.2f w 1 Tr BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET Q\n",
+						fontSize*comicPlainOutlineEm, fontSize, x, baseline, glyphs)
+				}
+				fmt.Fprintf(&stream, "BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET\n", fontSize, x, baseline, glyphs)
 			}
 		}
 

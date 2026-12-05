@@ -31,9 +31,11 @@ import (
 
 const (
 	// Schema 2 added the publication block, per-page cover roles and alt
-	// text. Every schema-2 field is optional, so a schema-1 document parses,
-	// validates, and re-saves unchanged (parseComicDoc lifts its version).
-	comicSchemaVersion = 2
+	// text; schema 3 added the per-page type and the plain lettering kind.
+	// Every schema-2 and schema-3 field is optional, so an older document
+	// parses, validates, and re-saves unchanged (parseComicDoc lifts its
+	// version).
+	comicSchemaVersion = 3
 	// Soft limits the editor enforces client-side; validation refuses beyond
 	// them so a runaway paste can't build an unrenderable book.
 	comicMaxPages          = 200
@@ -65,6 +67,12 @@ const (
 	comicTextKindBalloon = "balloon"
 	comicTextKindCaption = "caption"
 	comicTextKindSFX     = "sfx"
+	// comicTextKindPlain is borderless lettering — a title, a credit, a
+	// copyright line — drawn with an outline so it reads over art. It is the
+	// publishing kind: the lettering the other three kinds shape as comic
+	// speech (a bubble, a narration box, a burst) would misread on a
+	// title page or a cover.
+	comicTextKindPlain = "plain"
 
 	comicTextMinDimension = 0.02
 	comicTextSizeMin      = 0.5
@@ -117,6 +125,108 @@ var comicAspectPresets = map[string]float64{
 // comicAspectPresetNames orders the presets for pickers and error text — a
 // map alone would randomize both.
 var comicAspectPresetNames = []string{"comic", "manga", "graphic-novel", "large-graphic-novel", "a5-comic", "portrait", "instagram", "square", "landscape", "widescreen", "tall"}
+
+// The three sections of a book, in reading order. A page's section follows
+// from its type (comicPageSection): a cover is neither — its role places it.
+const (
+	comicSectionFront = "front"
+	comicSectionStory = "story"
+	comicSectionBack  = "back"
+)
+
+// comicPageType is one entry of the page-type vocabulary — what a page IS,
+// independent of how it is drawn. Type names the semantics an export reads:
+// a front- or back-matter page carries no printed page number, the EPUB's
+// table of contents calls it by its label instead of "Page N", and it sits in
+// that section's landmark. A story page (the empty type) is numbered and
+// listed as always.
+type comicPageType struct {
+	Name string
+	// Label is the export's table-of-contents text.
+	Label string
+	// Section is front, story, or back — comicSectionFront and its siblings.
+	Section string
+	// Order is the canonical position within the section: a dedication
+	// follows the copyright page, an about-the-creator page precedes the
+	// acknowledgements. Insert places a new page before the first page of its
+	// section whose order is greater.
+	Order int
+}
+
+// comicPageTypes is the page-type vocabulary in reading order. The story page
+// is the empty type and stands first. Every name is unique; the index below
+// is built from this slice.
+var comicPageTypes = []comicPageType{
+	{Name: "", Label: "Story page", Section: comicSectionStory, Order: 0},
+	{Name: "title-page", Label: "Title page", Section: comicSectionFront, Order: 1},
+	{Name: "title-copyright", Label: "Title & copyright", Section: comicSectionFront, Order: 2},
+	{Name: "copyright-page", Label: "Copyright", Section: comicSectionFront, Order: 3},
+	{Name: "dedication", Label: "Dedication", Section: comicSectionFront, Order: 4},
+	{Name: "series-intro", Label: "About the series", Section: comicSectionFront, Order: 5},
+	{Name: "toc", Label: "Contents", Section: comicSectionFront, Order: 6},
+	{Name: "about-creator", Label: "About the creator", Section: comicSectionBack, Order: 1},
+	{Name: "about-publisher", Label: "About the publisher", Section: comicSectionBack, Order: 2},
+	{Name: "character-intro", Label: "Character introduction", Section: comicSectionBack, Order: 3},
+	{Name: "more-adventures", Label: "More adventures", Section: comicSectionBack, Order: 4},
+	{Name: "promo", Label: "Also available", Section: comicSectionBack, Order: 5},
+	{Name: "activity", Label: "Activity", Section: comicSectionBack, Order: 6},
+	{Name: "acknowledgements", Label: "Acknowledgements", Section: comicSectionBack, Order: 7},
+	{Name: "transcript", Label: "Story transcript", Section: comicSectionBack, Order: 8},
+	{Name: "custom", Label: "Extras", Section: comicSectionBack, Order: 9},
+}
+
+// comicPageTypeByName indexes the vocabulary. The story page is indexed under
+// "" too, so a lookup never misses for a document page.
+var comicPageTypeByName = func() map[string]comicPageType {
+	index := make(map[string]comicPageType, len(comicPageTypes))
+	for _, entry := range comicPageTypes {
+		index[entry.Name] = entry
+	}
+	return index
+}()
+
+// comicPageTypeNames lists the non-story types for pickers and error text.
+func comicPageTypeNames() []string {
+	names := make([]string, 0, len(comicPageTypes)-1)
+	for _, entry := range comicPageTypes {
+		if entry.Name != "" {
+			names = append(names, entry.Name)
+		}
+	}
+	return names
+}
+
+// comicPageTypeOf resolves a page's type entry: its own, or the story page
+// for an untyped or mistyped one (validation refuses the latter on save; this
+// is the display-sane reading for a document still being edited).
+func comicPageTypeOf(page ComicPage) comicPageType {
+	if entry, ok := comicPageTypeByName[strings.TrimSpace(page.Type)]; ok {
+		return entry
+	}
+	return comicPageTypeByName[""]
+}
+
+// comicPageSection names a page's section. A cover is its own thing: the
+// front cover opens the book and the back cover closes it, so they take the
+// section of the end they sit at — the front cover is front matter to a
+// reader, the back cover back matter — which keeps them out of the page list
+// and the body's landmark, where a numbered story page belongs.
+func comicPageSection(page ComicPage) string {
+	if page.Role == comicRoleFrontCover {
+		return comicSectionFront
+	}
+	if page.Role == comicRoleBackCover {
+		return comicSectionBack
+	}
+	return comicPageTypeOf(page).Section
+}
+
+// comicPageIsStory reports whether a page is story content: an interior page
+// of the story type. Only story pages take a printed page number, join the
+// EPUB's page list, and carry the bodymatter landmark.
+func comicPageIsStory(page ComicPage) bool {
+	return page.Role == "" && comicPageTypeOf(page).Section == comicSectionStory
+}
 
 // ComicMediaRef pins one image artifact the comic uses — CompositionMediaRef
 // scaled to stills: an absolute Path plus the owning conversation (the
@@ -190,11 +300,13 @@ type ComicTail struct {
 
 // ComicText is one lettering element on a page — a speech balloon (an
 // ellipse with an optional tail), a caption box (a rectangle, the
-// narrator's voice), or a sound-effect burst (a jagged star). The box is a
-// normalized rectangle the shape fits inside; text wraps inside it at the
-// element's font scale. Texts are PAGE-level, not panel children: balloons
-// and captions float over or between panels freely, and later texts paint
-// over earlier ones (array order is paint order, panels' rule).
+// narrator's voice), a sound-effect burst (a jagged star), or plain text (no
+// shape: a title, a credit, or a copyright line, drawn with an outline so it
+// reads over art). The box is a normalized rectangle the shape fits inside
+// (and plain text is laid out inside); text wraps inside it at the element's
+// font scale. Texts are PAGE-level, not panel children: balloons and
+// captions float over or between panels freely, and later texts paint over
+// earlier ones (array order is paint order, panels' rule).
 type ComicText struct {
 	ID     string  `json:"id"`
 	Kind   string  `json:"kind"`
@@ -215,12 +327,17 @@ type ComicText struct {
 // CustomAspect (width ÷ height) directly. Role is "" or a cover role
 // (comicRoleFrontCover / comicRoleBackCover); a front cover must be the first
 // page and a back cover the last. Alt is the page's accessibility description —
-// what the page shows, for readers who can't see it.
+// what the page shows, for readers who can't see it. Type is "" (a story
+// page) or a comicPageTypes name saying what the page IS — a copyright page,
+// a dedication, an about-the-creator page — which an export reads for page
+// numbering, the table of contents, and landmarks. A cover carries no type:
+// its role already says what it is.
 type ComicPage struct {
 	ID           string       `json:"id"`
 	Aspect       string       `json:"aspect,omitempty"`
 	CustomAspect float64      `json:"customAspect,omitempty"`
 	Role         string       `json:"role,omitempty"`
+	Type         string       `json:"type,omitempty"`
 	Alt          string       `json:"alt,omitempty"`
 	Panels       []ComicPanel `json:"panels"`
 	Texts        []ComicText  `json:"texts"`
@@ -494,6 +611,18 @@ func validateComicDoc(doc *ComicDoc) error {
 			}
 			backCover = label
 		}
+		// The type says what an interior page is. A cover carries none — its
+		// role already says it — and a type outside the vocabulary is a hand
+		// edit.
+		page.Type = strings.TrimSpace(page.Type)
+		if page.Type != "" {
+			if _, known := comicPageTypeByName[page.Type]; !known {
+				return fmt.Errorf("%s has unknown type %q — a page is a story page (no type) or one of: %s", label, page.Type, strings.Join(comicPageTypeNames(), ", "))
+			}
+			if page.Role != "" {
+				return fmt.Errorf("%s is a cover, which takes no page type, but carries %q", label, page.Type)
+			}
+		}
 		switch page.Aspect {
 		case "", "custom":
 		default:
@@ -588,7 +717,7 @@ func validateComicDoc(doc *ComicDoc) error {
 
 // comicNormalizeTexts checks and normalizes one page's lettering — the
 // texts walk of validateComicDoc. Normalizing (clamped boxes and tail
-// points, defaulted font scale, a caption's or burst's stray tail dropped)
+// points, defaulted font scale, a non-balloon's stray tail dropped)
 // matches what the editor does interactively; the errors are for the states
 // the editor refuses to build: unknown kinds, sub-floor boxes, non-finite
 // geometry, duplicate ids.
@@ -606,9 +735,9 @@ func comicNormalizeTexts(page *ComicPage, label string, claimID func(id, label s
 			return err
 		}
 		switch text.Kind {
-		case comicTextKindBalloon, comicTextKindCaption, comicTextKindSFX:
+		case comicTextKindBalloon, comicTextKindCaption, comicTextKindSFX, comicTextKindPlain:
 		default:
-			return fmt.Errorf("%s's kind must be %q, %q, or %q, got %q", textLabel, comicTextKindBalloon, comicTextKindCaption, comicTextKindSFX, text.Kind)
+			return fmt.Errorf("%s's kind must be %q, %q, %q, or %q, got %q", textLabel, comicTextKindBalloon, comicTextKindCaption, comicTextKindSFX, comicTextKindPlain, text.Kind)
 		}
 		if !comicFinite(text.X, text.Y, text.Width, text.Height) {
 			return fmt.Errorf("%s has a non-finite box", textLabel)

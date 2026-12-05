@@ -413,6 +413,107 @@ func TestWriteOmitsBothCoverTagsForABookWithNoCover(t *testing.T) {
 	if pkg := readEntry(t, reader, PackageEntry); strings.Contains(pkg, "cover-image") || strings.Contains(pkg, `name="cover"`) {
 		t.Fatalf("a book with no cover declares one:\n%s", pkg)
 	}
+	// Nothing to point at, no landmarks navigation.
+	if nav := readEntry(t, reader, NavEntry); strings.Contains(nav, "landmarks") {
+		t.Fatalf("a book with no cover and no marked pages carries a landmarks navigation:\n%s", nav)
+	}
+}
+
+// publishingTestBook is testBook with a comic's publishing pages around its
+// story: a typed title and copyright page, a transcript on every story page,
+// and an about-the-creator page — the shape the golden books hand to
+// EPUBCheck, so the landmarks, the body semantics, and the transcript-bearing
+// text alternatives are checked by the oracle and not only by Check.
+func publishingTestBook() Book {
+	book := testBook("ltr")
+	book.Pages = []Page{
+		{Label: "Cover", Alt: "A banana in a trench coat.", Image: testImage("jpeg", 800, 1200)},
+		{Label: "Title & copyright", Alt: "The title and the copyright line.", Image: testImage("jpeg", 800, 1200),
+			Semantics: "frontmatter titlepage", Landmark: "titlepage"},
+		{Label: "Page 1", Number: "1", Alt: "The checkout aisle. \"Punch it!\" someone says.", Image: testImage("jpeg", 800, 1200),
+			Semantics: "bodymatter", Landmark: "bodymatter", LandmarkText: "Start of content",
+			Transcript: []TranscriptPart{
+				{Label: "Speech", Lines: []string{"Punch   it!", "Look\nout!"}},
+				{Label: "Caption", Lines: []string{"Later that day…"}},
+				{Label: "Sound effect", Lines: []string{"  "}},
+			}},
+		{Label: "Page 2", Number: "2", Image: testImage("png", 800, 1200),
+			Semantics: "bodymatter", Landmark: "bodymatter",
+			Transcript: []TranscriptPart{{Label: "Speech", Lines: []string{`She said "run."`}}}},
+		{Label: "About the creator", Alt: "A portrait of the author.", Image: testImage("jpeg", 800, 1200),
+			Semantics: "backmatter", Landmark: "backmatter"},
+	}
+	return book
+}
+
+// A page carries more than its image. The lettering a page shows is voiced
+// after its description — grouped and labelled, a line the description
+// already quotes left out — and never passes for a description itself; and
+// the book's parts are named for reading systems, on each body and in the
+// landmarks navigation, one landmark per type.
+func TestWriteVoicesLetteringAndNamesTheParts(t *testing.T) {
+	book := publishingTestBook()
+	data, err := Bytes(book)
+	if err != nil {
+		t.Fatalf("Bytes returned error: %v", err)
+	}
+	if report := Check(data); !report.Valid() || len(report.Warnings) != 0 {
+		t.Fatalf("Check on the writer's own output = %+v", report)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("zip: %v", err)
+	}
+
+	// The description leads; the lettering follows by group. "Punch it!" is
+	// already quoted in the description and is not repeated; "Look out!" had
+	// a line break of its own and reads as one line; the blank sound effect
+	// names no group at all.
+	if page := readEntry(t, reader, "OEBPS/page-0003.xhtml"); !strings.Contains(page,
+		`alt="The checkout aisle. &quot;Punch it!&quot; someone says. Speech: &quot;Look out!&quot;. Caption: &quot;Later that day…&quot;."`) {
+		t.Fatalf("page 3's text alternative is not the description plus its lettering:\n%s", page)
+	}
+	// With no description the label stands in, and a quote inside a line
+	// turns typographic so the wrapping quotes stay the only straight ones.
+	if page := readEntry(t, reader, "OEBPS/page-0004.xhtml"); !strings.Contains(page,
+		`alt="Page 2. Speech: &quot;She said “run.”&quot;."`) {
+		t.Fatalf("page 4's text alternative is not its label plus its lettering:\n%s", page)
+	}
+	// The transcript is not a description: page 4 is still undescribed, so
+	// the package makes no alternative-text claim.
+	if pkg := readEntry(t, reader, PackageEntry); strings.Contains(pkg, "accessibilityFeature") {
+		t.Fatalf("a transcript alone earned an accessibility claim:\n%s", pkg)
+	}
+
+	// Each body says where it sits; the cover's says nothing it was not told.
+	for entry, want := range map[string]string{
+		"OEBPS/page-0001.xhtml": "<body>",
+		"OEBPS/page-0002.xhtml": `<body epub:type="frontmatter titlepage">`,
+		"OEBPS/page-0003.xhtml": `<body epub:type="bodymatter">`,
+		"OEBPS/page-0005.xhtml": `<body epub:type="backmatter">`,
+	} {
+		if page := readEntry(t, reader, entry); !strings.Contains(page, want) {
+			t.Fatalf("%s misses %q:\n%s", entry, want, page)
+		}
+	}
+
+	// One landmark per type in reading order: the second page to claim
+	// bodymatter is not a landmark, and a landmark with no text of its own
+	// takes its page's label.
+	nav := readEntry(t, reader, NavEntry)
+	want := `  <nav epub:type="landmarks" id="landmarks" hidden="hidden">
+    <h1>Landmarks</h1>
+    <ol>
+      <li><a epub:type="cover" href="page-0001.xhtml">Cover</a></li>
+      <li><a epub:type="titlepage" href="page-0002.xhtml">Title &amp; copyright</a></li>
+      <li><a epub:type="bodymatter" href="page-0003.xhtml">Start of content</a></li>
+      <li><a epub:type="backmatter" href="page-0005.xhtml">About the creator</a></li>
+    </ol>
+  </nav>
+`
+	if !strings.Contains(nav, want) {
+		t.Fatalf("the landmarks navigation is not one entry per type in reading order:\n%s", nav)
+	}
 }
 
 // sizedBook is testBook with its pages redrawn at the given sizes.
@@ -458,6 +559,8 @@ func TestWriteRefusesWhatItCannotBuild(t *testing.T) {
 		{"webp page", func(b *Book) { b.Pages[0].Image.MediaType = "image/webp" }, "JPEG or PNG"},
 		{"unmeasured page", func(b *Book) { b.Pages[1].Image.Width = 0 }, "unmeasured"},
 		{"bad direction", func(b *Book) { b.Metadata.ReadingDirection = "vertical" }, "ltr or rtl"},
+		{"unknown landmark", func(b *Book) { b.Pages[1].Landmark = "introduction" }, "landmark \"introduction\""},
+		{"unknown semantic", func(b *Book) { b.Pages[1].Semantics = "bodymatter colophon" }, `semantics "bodymatter colophon"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -576,6 +679,35 @@ func TestCheckRejectsBrokenContainers(t *testing.T) {
 			mutated := rebuild(t, valid, func(name string, data []byte) (string, []byte, bool) {
 				if name == PackageEntry {
 					return name, []byte(tc.edit(string(data))), false
+				}
+				return name, data, false
+			}, nil)
+			if report := Check(mutated); !reports(report, tc.want) {
+				t.Fatalf("Check errors = %v, want one containing %q", report.Errors, tc.want)
+			}
+		})
+	}
+	// The landmarks navigation and the bodies' semantics are held to the same
+	// rules the writer follows: every landmark link typed, pointing at a
+	// page, one type naming a page once, and no term the vocabulary lacks.
+	coverLink := `<a epub:type="cover" href="page-0001.xhtml">Cover</a>`
+	for _, tc := range []struct {
+		name, entry, from, to, want string
+	}{
+		{"untyped landmark link", NavEntry, coverLink, `<a href="page-0001.xhtml">Cover</a>`, "has no epub:type"},
+		{"landmark link outside the spine", NavEntry, coverLink, `<a epub:type="cover" href="nav.xhtml">Cover</a>`, "not a page in the reading order"},
+		{"one type naming a page twice", NavEntry, coverLink, coverLink + coverLink, "may name a page once"},
+		{"a term outside the vocabulary", NavEntry, coverLink, `<a epub:type="introduction" href="page-0001.xhtml">Cover</a>`, "outside the structural semantics"},
+		{"a second landmarks nav", NavEntry, `</body>`, `  <nav epub:type="landmarks" hidden="hidden"><ol><li>` + coverLink + `</li></ol></nav>` + "\n</body>", "at most one"},
+		{"an unknown body semantic", "OEBPS/page-0002.xhtml", `<body>`, `<body epub:type="chapter">`, `body has epub:type "chapter"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mutated := rebuild(t, valid, func(name string, data []byte) (string, []byte, bool) {
+				if name == tc.entry {
+					if !strings.Contains(string(data), tc.from) {
+						t.Fatalf("%s no longer contains %q", name, tc.from)
+					}
+					return name, []byte(strings.Replace(string(data), tc.from, tc.to, 1)), false
 				}
 				return name, data, false
 			}, nil)
@@ -775,6 +907,19 @@ func TestWriteGoldenForEPUBCheck(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "golden-comic-"+direction+".epub"), data, 0644); err != nil {
 			t.Fatalf("write golden book: %v", err)
 		}
+	}
+	// The third book carries the publishing pages — typed front and back
+	// matter, their landmarks and body semantics, and transcripts — so
+	// EPUBCheck judges those constructs too.
+	data, err := Bytes(publishingTestBook())
+	if err != nil {
+		t.Fatalf("Bytes(publishing): %v", err)
+	}
+	if report := Check(data); !report.Valid() {
+		t.Fatalf("Check rejected the golden publishing book: %v", report.Errors)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "golden-comic-publishing.epub"), data, 0644); err != nil {
+		t.Fatalf("write golden publishing book: %v", err)
 	}
 }
 

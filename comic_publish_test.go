@@ -195,7 +195,7 @@ func TestComicExportCreditsSeveralCreators(t *testing.T) {
 		pages[index] = comicEncodedPage{data: []byte{0xff, 0xd8, 0xff}, width: 800, height: 1200}
 	}
 
-	epub, err := buildComicEPUB(doc, pages, time.Now())
+	epub, err := buildComicEPUB(doc, pages, time.Now(), true)
 	if err != nil {
 		t.Fatalf("buildComicEPUB: %v", err)
 	}
@@ -370,6 +370,154 @@ func TestComicPublishFullHandshake(t *testing.T) {
 		BaseName:       "starlight-1",
 	}); err == nil || !strings.Contains(err.Error(), "already exist") {
 		t.Fatalf("overwrite refusal error = %v", err)
+	}
+}
+
+// comicPublishingDoc is comicPublishReadyDoc with a comic's publishing pages
+// around its story — a typed title-and-copyright page, a dedication, two
+// character introductions — and lettering of every kind on the story page.
+func comicPublishingDoc(t *testing.T, artPath string) ComicDoc {
+	doc := comicPublishReadyDoc(t, artPath)
+	plain := func(id, text string) ComicText {
+		return ComicText{ID: id, Kind: comicTextKindPlain, Text: text, X: 0.15, Y: 0.8, Width: 0.7, Height: 0.05, Size: 1}
+	}
+	doc.Pages = []ComicPage{
+		doc.Pages[0],
+		{ID: "pg_copyright", Aspect: "comic", Type: "title-copyright", Alt: "The title and the copyright line.",
+			Panels: []ComicPanel{}, Texts: []ComicText{plain("txt_copyright", "© 2026 Ada Lovelace")}},
+		{ID: "pg_1", Aspect: "comic", Alt: "The launch bay doors open.", Panels: []ComicPanel{{
+			ID: "pan_1", Points: []ComicPoint{{X: 0, Y: 0}, {X: 1, Y: 0}, {X: 1, Y: 1}, {X: 0, Y: 1}},
+			Image: &ComicPanelImage{Ref: ComicMediaRef{ArtifactID: "img_art", Kind: "image", Path: artPath, Width: 1600, Height: 2400}, Fit: comicFitCover, FocusX: 0.5, FocusY: 0.5, Zoom: 1},
+		}}, Texts: []ComicText{
+			{ID: "txt_1", Kind: comicTextKindBalloon, Text: "Punch it!", X: 0.15, Y: 0.2, Width: 0.4, Height: 0.14, Size: 1.2},
+			{ID: "txt_caption", Kind: comicTextKindCaption, Text: "Later…", X: 0.1, Y: 0.5, Width: 0.3, Height: 0.06, Size: 1},
+			{ID: "txt_sfx", Kind: comicTextKindSFX, Text: "WHOOSH", X: 0.6, Y: 0.6, Width: 0.2, Height: 0.1, Size: 1.8},
+			plain("txt_plain", "  Meanwhile,\nelsewhere… "),
+			{ID: "txt_blank", Kind: comicTextKindBalloon, Text: "   ", X: 0.1, Y: 0.1, Width: 0.2, Height: 0.1, Size: 1},
+		}},
+		{ID: "pg_dedication", Aspect: "comic", Type: "dedication", Alt: "For everyone who ever raced a flare.", Panels: []ComicPanel{}, Texts: []ComicText{plain("txt_for", "For…")}},
+		{ID: "pg_intro_a", Aspect: "comic", Type: "character-intro", Alt: "The courier.", Panels: []ComicPanel{}, Texts: []ComicText{}},
+		{ID: "pg_intro_b", Aspect: "comic", Type: "character-intro", Alt: "The dispatcher.", Panels: []ComicPanel{}, Texts: []ComicText{}},
+		doc.Pages[2],
+	}
+	return doc
+}
+
+// Only story pages take a page number; a publishing page is named by its
+// type in the table of contents, and a second page of one type is counted.
+func TestComicExportLabelsNumberTheStoryAlone(t *testing.T) {
+	doc := comicPublishingDoc(t, "")
+	labels, numbers := comicExportLabels(doc)
+	wantLabels := []string{"Cover", "Title & copyright", "Page 1", "Dedication", "Character introduction", "Character introduction 2", "Back cover"}
+	if strings.Join(labels, "|") != strings.Join(wantLabels, "|") {
+		t.Fatalf("labels = %v, want %v", labels, wantLabels)
+	}
+	if strings.Join(numbers, "|") != "||1||||" {
+		t.Fatalf("numbers = %v, want only the story page numbered", numbers)
+	}
+}
+
+// The EPUB reads its structure off the page types and voices the story's
+// lettering: publishing pages take no page number and are named by type in
+// the table of contents, the landmarks and each body say where a page sits,
+// and a story page's image description carries the words lettered on it.
+func TestBuildComicEPUBVoicesStoryLettering(t *testing.T) {
+	doc := comicPublishingDoc(t, "")
+	// The identifier every EPUB needs is minted by validation, as a save does.
+	if err := validateComicDoc(&doc); err != nil {
+		t.Fatalf("validateComicDoc: %v", err)
+	}
+	pages := make([]comicEncodedPage, len(doc.Pages))
+	for index := range pages {
+		pages[index] = comicEncodedPage{data: []byte{0xff, 0xd8, 0xff}, width: 800, height: 1200}
+	}
+	build := func(transcripts bool) []byte {
+		t.Helper()
+		epub, err := buildComicEPUB(doc, pages, time.Now(), transcripts)
+		if err != nil {
+			t.Fatalf("buildComicEPUB: %v", err)
+		}
+		if report := epubfxl.Check(epub); !report.Valid() {
+			t.Fatalf("epubfxl.Check errors: %v", report.Errors)
+		}
+		return epub
+	}
+
+	epub := build(true)
+	nav := zipEntryText(t, epub, epubfxl.NavEntry)
+	for _, want := range []string{
+		// The table of contents names a publishing page by its type.
+		`<li><a href="page-0002.xhtml">Title &amp; copyright</a></li>`,
+		`<li><a href="page-0004.xhtml">Dedication</a></li>`,
+		`<li><a href="page-0005.xhtml">Character introduction</a></li>`,
+		`<li><a href="page-0006.xhtml">Character introduction 2</a></li>`,
+		// The page list numbers the story alone.
+		`<li><a href="page-0003.xhtml">1</a></li>`,
+		// One landmark per kind, in reading order: the first back-matter
+		// page opens the back matter, the second is no landmark.
+		`<li><a epub:type="cover" href="page-0001.xhtml">Cover</a></li>`,
+		`<li><a epub:type="titlepage" href="page-0002.xhtml">Title page</a></li>`,
+		`<li><a epub:type="bodymatter" href="page-0003.xhtml">Start of content</a></li>`,
+		`<li><a epub:type="backmatter" href="page-0005.xhtml">Back matter</a></li>`,
+	} {
+		if !strings.Contains(nav, want) {
+			t.Fatalf("the navigation document misses %q:\n%s", want, nav)
+		}
+	}
+	if strings.Count(nav, `epub:type="backmatter"`) != 1 || strings.Contains(nav, `epub:type="dedication"`) {
+		t.Fatalf("landmarks must be one per kind, and a dedication is none:\n%s", nav)
+	}
+	// The page list holds exactly the story page.
+	pageList := nav[strings.Index(nav, `epub:type="page-list"`):strings.Index(nav, `epub:type="landmarks"`)]
+	if got := strings.Count(pageList, "<li>"); got != 1 {
+		t.Fatalf("the page list has %d entries, want the story page alone:\n%s", got, pageList)
+	}
+	for entry, want := range map[string]string{
+		"OEBPS/page-0001.xhtml": `<body epub:type="cover">`,
+		"OEBPS/page-0002.xhtml": `<body epub:type="frontmatter titlepage">`,
+		"OEBPS/page-0003.xhtml": `<body epub:type="bodymatter">`,
+		"OEBPS/page-0004.xhtml": `<body epub:type="frontmatter dedication">`,
+		"OEBPS/page-0005.xhtml": `<body epub:type="backmatter">`,
+		"OEBPS/page-0007.xhtml": `<body>`,
+	} {
+		if page := zipEntryText(t, epub, entry); !strings.Contains(page, want) {
+			t.Fatalf("%s misses %q:\n%s", entry, want, page)
+		}
+	}
+	// The story page's description is followed by its lettering, grouped by
+	// kind — the plain text's stray whitespace collapsed, the blank balloon
+	// left out.
+	if page := zipEntryText(t, epub, "OEBPS/page-0003.xhtml"); !strings.Contains(page,
+		`alt="The launch bay doors open. Speech: &quot;Punch it!&quot;. Caption: &quot;Later…&quot;. Sound effect: &quot;WHOOSH&quot;. Text: &quot;Meanwhile, elsewhere…&quot;."`) {
+		t.Fatalf("the story page's description does not carry its lettering:\n%s", page)
+	}
+	// The cover's own lettering is a title, not speech: it stays unvoiced.
+	if page := zipEntryText(t, epub, "OEBPS/page-0001.xhtml"); !strings.Contains(page, `alt="Cover showing the courier ship diving through orange light."`) {
+		t.Fatalf("the cover's description changed:\n%s", page)
+	}
+
+	// An export asked to leave transcripts out writes the description alone.
+	quiet := build(false)
+	if page := zipEntryText(t, quiet, "OEBPS/page-0003.xhtml"); !strings.Contains(page, `alt="The launch bay doors open."`) {
+		t.Fatalf("transcripts were not left out:\n%s", page)
+	}
+
+	// A transcript is not a description. With every page described but the
+	// story page, the package makes no alternative-text claim — transcript or
+	// not — and with the story page described too, it does.
+	bare := doc
+	bare.Pages[2].Alt = ""
+	for _, transcripts := range []bool{true, false} {
+		data, err := buildComicEPUB(bare, pages, time.Now(), transcripts)
+		if err != nil {
+			t.Fatalf("buildComicEPUB: %v", err)
+		}
+		if pkg := zipEntryText(t, data, epubfxl.PackageEntry); strings.Contains(pkg, "accessibilityFeature") {
+			t.Fatalf("an undescribed story page earned an accessibility claim (transcripts=%v):\n%s", transcripts, pkg)
+		}
+	}
+	if pkg := zipEntryText(t, epub, epubfxl.PackageEntry); !strings.Contains(pkg, `<meta property="schema:accessibilityFeature">alternativeText</meta>`) {
+		t.Fatalf("a book with every page described does not claim alternativeText:\n%s", pkg)
 	}
 }
 

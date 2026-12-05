@@ -95,6 +95,8 @@ func (a *App) packageComicExport(ctx context.Context, run *comicExportRun) ([]co
 	staged := []comicStagedOutput{}
 	validation := []string{}
 	extraWarnings := []string{}
+	// What the export checked, for the validation report.
+	checks := []comicValidationCheck{}
 	now := time.Now().UTC()
 
 	// Cache JPEG-encoded pages so EPUB, CBZ, and JPEG page-images share one encode pass.
@@ -138,7 +140,7 @@ func (a *App) packageComicExport(ctx context.Context, run *comicExportRun) ([]co
 			op.Done = len(run.doc.Pages)
 			op.Total = len(run.doc.Pages)
 		})
-		epubBytes, err := buildComicEPUB(run.doc, pages, now)
+		epubBytes, err := buildComicEPUB(run.doc, pages, now, !run.request.OmitTranscripts)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("building EPUB: %w", err)
 		}
@@ -148,20 +150,25 @@ func (a *App) packageComicExport(ctx context.Context, run *comicExportRun) ([]co
 		}
 		validation = append(validation, fmt.Sprintf("Built-in EPUB 3.3 check passed (%d pages)", report.Pages))
 		extraWarnings = append(extraWarnings, report.Warnings...)
+		checks = append(checks, comicValidationCheck{
+			Name: "Atelier EPUB structural check", Status: comicCheckPassed,
+			Summary: fmt.Sprintf("passed (%d pages)", report.Pages), Details: report.Warnings,
+		})
 
 		name := run.plan.base + ".epub"
 		target := filepath.Join(outDir, name)
 		if err := writeComicStagedFile(target, epubBytes); err != nil {
 			return nil, nil, nil, err
 		}
-		if line, warns, checkErr := a.checkEPUBWithEPUBCheck(ctx, run.config, target); checkErr != nil {
+		check, checkWarnings, checkErr := a.checkEPUBWithEPUBCheck(ctx, run.config, target)
+		if checkErr != nil {
 			return nil, nil, nil, checkErr
-		} else {
-			if line != "" {
-				validation = append(validation, line)
-			}
-			extraWarnings = append(extraWarnings, warns...)
 		}
+		if check.Summary != "" {
+			validation = append(validation, check.Summary)
+		}
+		extraWarnings = append(extraWarnings, checkWarnings...)
+		checks = append(checks, check)
 		staged = append(staged, comicStagedOutput{name: name, path: target, kind: comicFormatEPUB})
 	}
 
@@ -198,6 +205,9 @@ func (a *App) packageComicExport(ctx context.Context, run *comicExportRun) ([]co
 		if closeErr != nil {
 			return nil, nil, nil, closeErr
 		}
+		checks = append(checks, comicValidationCheck{
+			Name: "PDF render", Status: comicCheckPassed, Summary: fmt.Sprintf("%d pages rendered", len(run.doc.Pages)),
+		})
 		staged = append(staged, comicStagedOutput{name: name, path: target, kind: comicFormatPDF})
 	}
 
@@ -224,6 +234,10 @@ func (a *App) packageComicExport(ctx context.Context, run *comicExportRun) ([]co
 			return nil, nil, nil, fmt.Errorf("the built CBZ failed validation: %s", strings.Join(report.Errors, "; "))
 		}
 		extraWarnings = append(extraWarnings, report.Warnings...)
+		checks = append(checks, comicValidationCheck{
+			Name: "ComicInfo.xml check", Status: comicCheckPassed,
+			Summary: fmt.Sprintf("passed (%d pages)", report.Pages), Details: report.Warnings,
+		})
 		name := run.plan.base + ".cbz"
 		target := filepath.Join(outDir, name)
 		if err := writeComicStagedFile(target, cbzBytes); err != nil {
@@ -318,11 +332,33 @@ func (a *App) packageComicExport(ctx context.Context, run *comicExportRun) ([]co
 		staged = append(staged, comicStagedOutput{name: name, path: target, kind: comicFormatCover})
 	}
 
+	// The sidecars go last: the validation report lists the files staged
+	// before it, by name and size.
+	if comicHasFormat(run.request.Formats, comicFormatMetadata) {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
+		a.updateComicExport(run, func(op *ComicExportOperation) {
+			op.Status = comicExportPackaging
+			op.Stage = "metadata"
+			op.Done = 0
+			op.Total = 1
+		})
+		sidecars, err := stageComicSubmission(run, outDir, staged, checks)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("writing the submission files: %w", err)
+		}
+		staged = append(staged, sidecars...)
+		validation = append(validation, "Bookstore metadata, description sheet, and validation report written")
+	}
+
 	return staged, validation, extraWarnings, nil
 }
 
 // buildComicEPUB maps the comic document and its encoded pages onto epubfxl.
-func buildComicEPUB(doc ComicDoc, pages []comicEncodedPage, now time.Time) ([]byte, error) {
+// transcripts voices each story page's lettering in its image description;
+// an export asked to leave them out passes false.
+func buildComicEPUB(doc ComicDoc, pages []comicEncodedPage, now time.Time, transcripts bool) ([]byte, error) {
 	pub := comicPublicationFor(doc)
 	identifier := pub.Identifier
 	if comicUUIDPattern.MatchString(identifier) {
@@ -366,17 +402,15 @@ func buildComicEPUB(doc ComicDoc, pages []comicEncodedPage, now time.Time) ([]by
 		Pages: make([]epubfxl.Page, len(doc.Pages)),
 		Cover: comicCoverPage(doc, comicRoleFrontCover) == 0 || len(doc.Pages) > 0,
 	}
-	storyNum := 0
+	labels, numbers := comicExportLabels(doc)
+	// Each landmark belongs to the first page of its kind, in reading order.
+	landmarked := map[string]bool{}
 	for index, page := range doc.Pages {
-		number := ""
-		if page.Role == "" {
-			storyNum++
-			number = fmt.Sprint(storyNum)
-		}
 		book.Pages[index] = epubfxl.Page{
-			Label:  comicPageExportLabel(page, index, number),
-			Number: number,
-			Alt:    strings.TrimSpace(page.Alt),
+			Label:     labels[index],
+			Number:    numbers[index],
+			Alt:       strings.TrimSpace(page.Alt),
+			Semantics: comicPageSemantics(page),
 			Image: epubfxl.Image{
 				Data:      pages[index].data,
 				MediaType: "image/jpeg",
@@ -384,8 +418,99 @@ func buildComicEPUB(doc ComicDoc, pages []comicEncodedPage, now time.Time) ([]by
 				Height:    pages[index].height,
 			},
 		}
+		if transcripts && comicPageIsStory(page) {
+			book.Pages[index].Transcript = comicPageTranscript(page)
+		}
+		if kind, text := comicPageLandmark(page); kind != "" && !landmarked[kind] {
+			landmarked[kind] = true
+			book.Pages[index].Landmark, book.Pages[index].LandmarkText = kind, text
+		}
 	}
 	return epubfxl.Bytes(book)
+}
+
+// comicPageSemantics is a page's place in the book as EPUB structural
+// semantics — the epub:type tokens of its content document's body, which a
+// reading system reads the way a reader reads a running head. The front
+// cover is EPUB's cover and the back cover says nothing; the story is the
+// body; a publishing page belongs to the partition its type sits in, and the
+// front-matter types the vocabulary defines by name carry that term too, so
+// a title page is findable as a title page.
+func comicPageSemantics(page ComicPage) string {
+	switch {
+	case page.Role == comicRoleFrontCover:
+		return "cover"
+	case page.Role == comicRoleBackCover:
+		return ""
+	case comicPageIsStory(page):
+		return "bodymatter"
+	}
+	entry := comicPageTypeOf(page)
+	partition := map[string]string{comicSectionFront: "frontmatter", comicSectionBack: "backmatter"}[entry.Section]
+	switch entry.Name {
+	case "title-page", "title-copyright":
+		return partition + " titlepage"
+	case "copyright-page":
+		return partition + " copyright-page"
+	case "dedication":
+		return partition + " dedication"
+	}
+	return partition
+}
+
+// comicPageLandmark is the landmarks entry a page lends itself to — the one
+// epub:type naming it and the text a reading system may show — or empty when
+// the page is no landmark. A cover's landmark is the writer's own. The story
+// opens the body, a title or copyright page is the title page, and the first
+// back-matter page of any kind opens the back matter; other front matter
+// (a dedication) is found through the table of contents.
+func comicPageLandmark(page ComicPage) (kind, text string) {
+	switch {
+	case page.Role != "":
+		return "", ""
+	case comicPageIsStory(page):
+		return "bodymatter", "Start of content"
+	}
+	entry := comicPageTypeOf(page)
+	switch {
+	case entry.Name == "title-page" || entry.Name == "title-copyright" || entry.Name == "copyright-page":
+		return "titlepage", "Title page"
+	case entry.Section == comicSectionBack:
+		return "backmatter", "Back matter"
+	}
+	return "", ""
+}
+
+// comicPageTranscript is a story page's lettering as the book wrote it,
+// grouped by what each element is — speech, captions, sound effects, plain
+// text — for the EPUB's image description. It is read off the document,
+// never reconstructed from the rendered art: the words are exactly the ones
+// that were lettered, in the order the page holds them.
+func comicPageTranscript(page ComicPage) []epubfxl.TranscriptPart {
+	groups := map[string][]string{}
+	for _, text := range page.Texts {
+		if line := strings.Join(strings.Fields(text.Text), " "); line != "" {
+			groups[text.Kind] = append(groups[text.Kind], line)
+		}
+	}
+	parts := []epubfxl.TranscriptPart{}
+	for _, group := range []struct{ kind, singular, plural string }{
+		{comicTextKindBalloon, "Speech", "Speech"},
+		{comicTextKindCaption, "Caption", "Captions"},
+		{comicTextKindSFX, "Sound effect", "Sound effects"},
+		{comicTextKindPlain, "Text", "Text"},
+	} {
+		lines := groups[group.kind]
+		if len(lines) == 0 {
+			continue
+		}
+		label := group.singular
+		if len(lines) > 1 {
+			label = group.plural
+		}
+		parts = append(parts, epubfxl.TranscriptPart{Label: label, Lines: lines})
+	}
+	return parts
 }
 
 // buildComicCBZ maps the comic document and its encoded pages onto cbz.
@@ -621,12 +746,17 @@ const localEPUBCheckTimeout = 2 * time.Minute
 // checkEPUBWithEPUBCheck runs the locally installed EPUBCheck CLI when one is
 // available, surfacing errors as export failures and warnings as notices. When
 // EPUBCheck is not installed, it reports that plainly without blocking export.
-func (a *App) checkEPUBWithEPUBCheck(ctx context.Context, config AppConfig, epubPath string) (string, []string, error) {
+// The returned record is the check as the validation report names it.
+func (a *App) checkEPUBWithEPUBCheck(ctx context.Context, config AppConfig, epubPath string) (comicValidationCheck, []string, error) {
 	resolved, ok := resolveLocalEPUBCheckBinary(config)
 	if !ok {
-		return "EPUBCheck not installed (structural check only; install epubcheck for full store conformance)", nil, nil
+		return comicValidationCheck{
+			Name: "EPUBCheck", Status: comicCheckNotInstalled,
+			Summary: "EPUBCheck not installed (structural check only; install epubcheck for full store conformance)",
+		}, nil, nil
 	}
-	return runLocalEPUBCheck(ctx, resolved.path, epubPath)
+	line, warnings, err := runLocalEPUBCheck(ctx, resolved.path, epubPath)
+	return comicValidationCheck{Name: "EPUBCheck", Status: comicCheckPassed, Summary: line, Details: warnings}, warnings, err
 }
 
 func runLocalEPUBCheck(ctx context.Context, binary, epubPath string) (string, []string, error) {

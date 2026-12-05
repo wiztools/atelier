@@ -41,15 +41,16 @@ import (
 
 // The export formats, by the name the request carries.
 const (
-	comicFormatEPUB  = "epub"
-	comicFormatPDF   = "pdf"
-	comicFormatCBZ   = "cbz"
-	comicFormatPages = "pages"
-	comicFormatCover = "cover"
+	comicFormatEPUB     = "epub"
+	comicFormatPDF      = "pdf"
+	comicFormatCBZ      = "cbz"
+	comicFormatPages    = "pages"
+	comicFormatCover    = "cover"
+	comicFormatMetadata = "metadata"
 )
 
 // comicExportFormats orders the formats for pickers and error text.
-var comicExportFormats = []string{comicFormatEPUB, comicFormatPDF, comicFormatCBZ, comicFormatPages, comicFormatCover}
+var comicExportFormats = []string{comicFormatEPUB, comicFormatPDF, comicFormatCBZ, comicFormatPages, comicFormatCover, comicFormatMetadata}
 
 // Job states. The job waits for the editor's page images, packages them,
 // publishes them, and ends in one of three ways.
@@ -116,6 +117,10 @@ type ComicExportRequest struct {
 	PageFormat   string `json:"pageFormat,omitempty"`
 	PagePrefix   string `json:"pagePrefix,omitempty"`
 	IncludeCover bool   `json:"includeCover"`
+	// OmitTranscripts leaves a story page's lettering out of the EPUB's image
+	// descriptions. An export voices it by default: a screen reader reads the
+	// words the page shows, after the page's own description.
+	OmitTranscripts bool `json:"omitTranscripts,omitempty"`
 }
 
 // ComicExportRender is one page image the editor must supply: which page, at
@@ -230,7 +235,7 @@ func comicExportProblems(doc ComicDoc) (problems, warnings []string) {
 	}
 	if publication.ISBN != "" {
 		if _, ok := comicISBNValidation(publication.ISBN); !ok {
-			problems = append(problems, fmt.Sprintf("the ISBN %q does not check out — an ISBN-10 or ISBN-13 ends in a check digit", publication.ISBN))
+			problems = append(problems, fmt.Sprintf("the ISBN %q does not check out — an ISBN-10 or an ISBN-13 ends in a check digit", publication.ISBN))
 		}
 	}
 	if publication.PublicationDate != "" && !comicDateValid(publication.PublicationDate) {
@@ -423,15 +428,11 @@ func planComicExport(doc ComicDoc, req ComicExportRequest) (comicExportPlan, err
 	if marked := comicCoverPage(doc, comicRoleFrontCover); marked >= 0 {
 		plan.coverIndex = marked
 	}
-	// Page numbers skip the covers, as a printed comic's do.
-	numbers := make([]string, len(doc.Pages))
-	number := 0
-	for index, page := range doc.Pages {
-		if page.Role == "" {
-			number++
-			numbers[index] = fmt.Sprint(number)
-		}
-	}
+	// Page numbers belong to the story alone — the covers and the publishing
+	// pages (a copyright page, a dedication, an about-the-creator page) take
+	// none, as a printed comic's do — and every page is named for the render
+	// list and the EPUB's table of contents.
+	labels, _ := comicExportLabels(doc)
 	needsPages := comicHasFormat(req.Formats, comicFormatEPUB) || comicHasFormat(req.Formats, comicFormatCBZ) || comicHasFormat(req.Formats, comicFormatPages)
 	if needsPages {
 		enlarged, largest := 0, 1.0
@@ -439,7 +440,7 @@ func planComicExport(doc ComicDoc, req ComicExportRequest) (comicExportPlan, err
 			ratio, _ := comicPageAspect(page)
 			width, height := comicRasterSize(ratio, req.LongEdge)
 			plan.renders = append(plan.renders, ComicExportRender{
-				ID: fmt.Sprintf("page-%04d", index+1), PageID: page.ID, Label: comicPageExportLabel(page, index, numbers[index]), Width: width, Height: height,
+				ID: fmt.Sprintf("page-%04d", index+1), PageID: page.ID, Label: labels[index], Width: width, Height: height,
 			})
 			if art, ok := comicPageArtPixels(page); ok {
 				factor := math.Max(float64(width), float64(height)) / float64(art)
@@ -489,22 +490,44 @@ func planComicExport(doc ComicDoc, req ComicExportRequest) (comicExportPlan, err
 	if comicHasFormat(req.Formats, comicFormatPages) {
 		plan.targets = append(plan.targets, plan.base+"-pages")
 	}
+	if comicHasFormat(req.Formats, comicFormatMetadata) {
+		plan.targets = append(plan.targets, comicSubmissionTargets(plan.base)...)
+	}
 	return plan, nil
 }
 
-// comicPageExportLabel names a page in the render list and the EPUB's table
-// of contents: the covers by role, a story page by its number.
-func comicPageExportLabel(page ComicPage, index int, number string) string {
-	switch page.Role {
-	case comicRoleFrontCover:
-		return "Cover"
-	case comicRoleBackCover:
-		return "Back cover"
+// comicExportLabels names every page for the render list and the EPUB's
+// table of contents, and numbers the ones that take a page number: the
+// covers by role, a story page by its number, and a publishing page by its
+// type's label. Only story pages are numbered — a copyright page or a
+// dedication takes none, as in a printed comic — and a second page of one
+// type is counted, so two "Character introduction" entries stay apart.
+// numbers[i] is empty for a page that takes no number.
+func comicExportLabels(doc ComicDoc) (labels, numbers []string) {
+	labels = make([]string, len(doc.Pages))
+	numbers = make([]string, len(doc.Pages))
+	number := 0
+	ofType := map[string]int{}
+	for index, page := range doc.Pages {
+		switch {
+		case page.Role == comicRoleFrontCover:
+			labels[index] = "Cover"
+		case page.Role == comicRoleBackCover:
+			labels[index] = "Back cover"
+		case comicPageIsStory(page):
+			number++
+			numbers[index] = fmt.Sprint(number)
+			labels[index] = "Page " + numbers[index]
+		default:
+			entry := comicPageTypeOf(page)
+			ofType[entry.Name]++
+			labels[index] = entry.Label
+			if ofType[entry.Name] > 1 {
+				labels[index] = fmt.Sprintf("%s %d", entry.Label, ofType[entry.Name])
+			}
+		}
 	}
-	if number != "" {
-		return "Page " + number
-	}
-	return fmt.Sprintf("Page %d", index+1)
+	return labels, numbers
 }
 
 // --- the job ---------------------------------------------------------------
@@ -611,8 +634,13 @@ func (a *App) SubmitComicExport(req ComicExportRequest) (ComicExportOperation, e
 	initialStatus := comicExportAwaitingPages
 	initialStage := "pages"
 	if len(plan.renders) == 0 {
+		// Nothing to rasterize: a PDF renders in Go and the submission
+		// sidecars are written from the saved book.
 		initialStatus = comicExportPackaging
-		initialStage = "pdf"
+		initialStage = comicFormatPDF
+		if !comicHasFormat(req.Formats, comicFormatPDF) {
+			initialStage = comicFormatMetadata
+		}
 	}
 	run := &comicExportRun{
 		cancel:   cancel,

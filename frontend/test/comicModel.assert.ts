@@ -1,4 +1,5 @@
 import {
+  ComicDoc,
   ComicMediaRef,
   ComicPoint,
   addImagePages,
@@ -45,6 +46,7 @@ import {
   removePage,
   removePanel,
   removeUnplacedImage,
+  renameComic,
   reorderPage,
   sameComicDoc,
   seedComicDoc,
@@ -52,6 +54,12 @@ import {
   setPageAlt,
   setPageAspect,
   setPageRole,
+  setPageType,
+  comicPageIsStory,
+  comicPageSection,
+  comicPageTypeInfo,
+  comicPageTypes,
+  comicPlainOutlineEm,
   setPanelFit,
   setPanelFocus,
   setPanelImage,
@@ -62,6 +70,26 @@ import {
   toWireDoc,
   validPanelGeometry,
 } from '../src/editor/comicModel';
+import {
+  ComicPublishingProfile,
+  addComicCoverText,
+  altFromTexts,
+  applyComicProfile,
+  comicBookCreators,
+  comicCreditLines,
+  comicFictionDisclaimer,
+  comicInsertIndex,
+  comicProfileCredits,
+  comicProfileDetails,
+  comicProfileYear,
+  comicSeriesLine,
+  comicTitleScale,
+  coverTexts,
+  insertPublishingPages,
+  plainText,
+  splitNames,
+  titleCopyrightTexts,
+} from '../src/editor/comicPublishing';
 
 function assert(value: boolean, message: string): void {if (!value) throw new Error(message);}
 
@@ -302,8 +330,8 @@ const roundTripped = normalizeComicDoc(toWireDoc(lettered));
 assert(sameComicDoc(roundTripped, lettered), 'texts round-trip through the wire');
 assert(JSON.stringify(toWireDoc(lettered)).includes('"kind":"balloon"'), 'wire carries the lettering kind');
 
-// Schema v2: publication metadata, cover roles, reordering, alt text, image pages, export pre-flight.
-assert(comicMaxPages === 200 && comicSchemaVersion === 2, 'schema v2 constants match Go');
+// Schema v3: publication metadata, cover roles, reordering, alt text, image pages, export pre-flight.
+assert(comicMaxPages === 200 && comicSchemaVersion === 3, 'schema v3 constants match Go');
 assert(comicISBNValid('978-0-306-40615-7') && comicISBNValid('0-306-40615-2'), 'valid ISBN-13 and ISBN-10 pass');
 assert(!comicISBNValid('978-0-306-40615-0') && !comicISBNValid('12345'), 'invalid ISBNs fail');
 assert(comicDateValid('2026') && comicDateValid('2026-12') && comicDateValid('2026-12-03'), 'ISO dates pass');
@@ -362,3 +390,265 @@ assert(pre.warnings.some((w) => w.includes('is empty')), 'empty page produces wa
 const noAuthor = updatePublication(withAlt, {author: ''});
 assert(comicExportProblems(noAuthor).problems.some((p) => p.includes('author is required')), 'missing author blocks export');
 
+
+// ——— schema v3: page types, plain lettering ———
+assert(comicPageTypes.length === 16 && comicPageTypes[0].name === '' && comicPageTypes[0].section === 'story', 'the page-type vocabulary mirrors Go, story first');
+{
+  const names = new Set(comicPageTypes.map((entry) => entry.name));
+  assert(names.size === comicPageTypes.length, 'every page type is unique');
+  const orders = new Set<string>();
+  for (const entry of comicPageTypes) {
+    assert(entry.label.trim() !== '' && ['front', 'story', 'back'].includes(entry.section), `page type "${entry.name}" has a label and a section`);
+    if (entry.section !== 'story') {
+      const key = `${entry.section}:${entry.order}`;
+      assert(!orders.has(key), `page types share order ${key}`);
+      orders.add(key);
+    }
+  }
+  assert(comicPageTypeInfo('colophon').name === '', 'an unknown type reads as the story page');
+  assert(comicPageTypeInfo('dedication').section === 'front' && comicPageTypeInfo('about-creator').section === 'back', 'sections resolve');
+}
+assert(comicPageSection({role: comicRoleFrontCover}) === 'front' && comicPageSection({role: comicRoleBackCover}) === 'back', 'a cover takes the section of its end');
+assert(comicPageIsStory({}) && !comicPageIsStory({type: 'dedication'}) && !comicPageIsStory({role: comicRoleFrontCover}), 'only untyped interior pages are story');
+assert(comicPlainOutlineEm === 0.16, 'the plain outline weight matches the PDF writer');
+
+// Page types round-trip, an untyped page carries none, and the ops keep the
+// cover/type invariant Go enforces.
+{
+  let typed = addPage(seedComicDoc('Typed', []));
+  const pageID = typed.pages[1].id;
+  typed = setPageType(typed, pageID, 'dedication');
+  assert(typed.pages[1].type === 'dedication', 'setPageType names a page');
+  assert(setPageType(typed, pageID, 'colophon' as never) === typed || sameComicDoc(setPageType(typed, pageID, 'colophon' as never), typed), 'setPageType refuses an unknown type');
+  assert(JSON.stringify(toWireDoc(typed)).includes('"type":"dedication"'), 'the wire carries the type');
+  assert(!JSON.stringify(toWireDoc(seedComicDoc('Bare', []))).includes('"type"'), 'an untyped page carries no type on the wire');
+  assert(sameComicDoc(normalizeComicDoc(toWireDoc(typed)), typed), 'types round-trip through the wire');
+  assert(comicProblems(typed).length === 0, 'a typed page is clean');
+  const copy = duplicatePage(typed, pageID);
+  assert(copy.pages[2].type === 'dedication', 'a duplicated page keeps its type');
+  const asCover = setPageRole(typed, pageID, comicRoleFrontCover);
+  assert(asCover.pages[0].type === '' && asCover.pages[0].role === comicRoleFrontCover, 'becoming a cover clears the type');
+  const foreignType = normalizeComicDoc({pages: [{id: 'p', type: 'colophon', panels: []}, {id: 'q', role: 'back-cover', type: 'dedication', panels: []}]});
+  const typeProblems = comicProblems(foreignType).join('\n');
+  assert(typeProblems.includes('has unknown type "colophon"') && typeProblems.includes('takes no page type'), 'comicProblems names a mistyped page and a typed cover');
+
+  // Plain lettering: a default box, no tail, and its kind named on refusal.
+  const plainBase = seedComicDoc('Plain', []);
+  let plain = addText(plainBase, plainBase.pages[0].id, 'plain');
+  plain = setTextTail(plain, plain.pages[0].texts[0].id, 0.5, 0.9);
+  assert(plain.pages[0].texts[0].kind === 'plain' && plain.pages[0].texts[0].width === 0.6 && plain.pages[0].texts[0].tail === null, 'plain lettering stamps in its box and takes no tail');
+  assert(comicProblems(plain).length === 0, 'plain lettering is clean');
+  const reKinded = setTextKind(plain, plain.pages[0].texts[0].id, 'caption');
+  assert(reKinded.pages[0].texts[0].kind === 'caption', 'plain lettering can be re-lettered');
+}
+
+// ——— publishing pages ———
+// A finished shape: a marked front cover, two story pages, a marked back
+// cover, and every Book Details field filled.
+function publishingBook(): ComicDoc {
+  const seeded = addImagePages(seedComicDoc('Starlight Runner', []), [
+    {artifactId: 'img_c', path: '/tmp/c.png', kind: 'image', width: 1200, height: 1800},
+    {artifactId: 'img_1', path: '/tmp/1.png', kind: 'image', width: 1200, height: 1800},
+    {artifactId: 'img_2', path: '/tmp/2.png', kind: 'image', width: 1200, height: 1800},
+    {artifactId: 'img_b', path: '/tmp/b.png', kind: 'image', width: 1200, height: 1800},
+  ], 'comic', 'cover');
+  // Drop the seed's blank page, leaving cover, two story pages, back cover.
+  let book = removePage(seeded, seeded.pages[0].id);
+  book = setPageRole(book, book.pages[0].id, comicRoleFrontCover);
+  book = setPageRole(book, book.pages[3].id, comicRoleBackCover);
+  return updatePublication(book, {
+    subtitle: 'Issue One',
+    author: 'Ada Lovelace',
+    illustrator: 'Grace Hopper',
+    publisher: 'Analytical Press',
+    description: 'A courier races a solar flare across the belt.',
+    series: 'Starlight',
+    seriesNumber: '2',
+    publicationDate: '2027-03-01',
+    copyright: '© 2026 Ada Lovelace',
+    isbn: '978-0-306-40615-7',
+    keywords: 'sci-fi, space',
+  });
+}
+
+const portrait = (id: string) => ({artifactId: id, path: `/tmp/${id}.png`, kind: 'image' as const, width: 900, height: 1200});
+const profile: ComicPublishingProfile = {
+  id: 'cpr_1',
+  name: 'Fruit on the Run',
+  publisher: {name: 'Analytical Press', website: 'https://example.press', about: 'A small press.'},
+  creators: [
+    {id: 'cpc_a', name: 'Ada Lovelace', role: 'author', bio: 'Writes the books.', website: 'https://ada.example', portrait: portrait('img_ada')},
+    {id: 'cpc_g', name: 'Grace Hopper', role: 'illustrator', bio: 'Draws them.'},
+  ],
+  characters: [{id: 'cch_1', name: 'The Courier', bio: 'Fast, and never late.', portrait: portrait('img_courier')}],
+  book: {series: 'Starlight', language: 'en', readingDirection: 'ltr', copyright: '© {year} Analytical Press', keywords: 'sci-fi'},
+};
+
+// Credits: one line for one person, two for two, none for none.
+assert(comicCreditLines(updatePublication(publishingBook(), {author: 'Ada', illustrator: 'ada'})).join() === 'Written and illustrated by Ada', 'one person credited both ways is one line');
+assert(comicCreditLines(publishingBook()).join('|') === 'Written by Ada Lovelace|Illustrated by Grace Hopper', 'two people are two lines');
+assert(comicCreditLines(updatePublication(publishingBook(), {illustrator: ''})).join('|') === 'Written by Ada Lovelace', 'an empty credit adds no line');
+assert(comicCreditLines(updatePublication(publishingBook(), {author: '', illustrator: ''})).length === 0, 'no credits, no lines');
+assert(splitNames(' Ada , , Grace ') && splitNames(' Ada , , Grace ').join('|') === 'Ada|Grace', 'splitNames trims and drops empties');
+assert(comicSeriesLine(publishingBook()) === 'Starlight' && comicSeriesLine(updatePublication(publishingBook(), {subtitle: ''})) === 'Starlight · Issue 2', 'the series line carries the issue number only when the subtitle does not');
+assert(comicSeriesLine(updatePublication(publishingBook(), {series: ''})) === '', 'no series, no line');
+assert(comicTitleScale('Banana!') === 3 && comicTitleScale('The Incredibly Long Title of a Book') === 1.9 && comicTitleScale('x'.repeat(40)) === 1.5, 'a title steps down for length');
+
+// Insert positions: front matter follows the cover in canonical order, back
+// matter ends before the back cover, and a book with no covers starts at
+// its first page.
+{
+  const book = publishingBook();
+  assert(comicInsertIndex(book, 'title-copyright') === 1 && comicInsertIndex(book, 'dedication') === 1, 'front matter lands after the front cover');
+  assert(comicInsertIndex(book, 'about-creator') === 3 && comicInsertIndex(book, 'acknowledgements') === 3, 'back matter lands before the back cover');
+  const bare = seedComicDoc('Bare', []);
+  assert(comicInsertIndex(bare, 'title-page') === 0 && comicInsertIndex(bare, 'about-creator') === 1, 'a book with no covers inserts at its ends');
+  const stacked = insertPublishingPages(insertPublishingPages(book, {kind: 'dedication', text: 'For'}, null).doc, {kind: 'title-copyright', fictionDisclaimer: false}, null).doc;
+  assert(stacked.pages[1].type === 'title-copyright' && stacked.pages[2].type === 'dedication', 'a copyright page inserted after a dedication still precedes it');
+}
+
+// Title & copyright: built from Book Details, nothing invented, placed after
+// the cover, typed, unnumbered by export, clean, and never duplicated.
+{
+  const book = publishingBook();
+  const sparse = updatePublication(book, {publisher: '', isbn: '', copyright: ''});
+  const page = insertPublishingPages(sparse, {kind: 'title-copyright', fictionDisclaimer: false}, null);
+  const created = page.doc.pages[1];
+  const words = created.texts.map((text) => text.text).join('\n');
+  assert(page.pageIDs.length === 1 && page.pageIDs[0] === created.id && created.type === 'title-copyright' && created.panels.length === 0, 'one typed text page is placed');
+  assert(created.texts.every((text) => text.kind === 'plain' && text.tail === null), 'publishing lettering is plain');
+  assert(words.includes('Starlight Runner') && words.includes('Issue One') && words.includes('Written by Ada Lovelace') && words.includes('Illustrated by Grace Hopper'), 'the title page carries the title, subtitle, and credits');
+  assert(!words.includes('Published by') && !words.includes('ISBN') && !words.includes('©'), 'a missing detail is left out, never invented');
+  assert(!words.includes(comicFictionDisclaimer), 'the fiction disclaimer is off unless asked for');
+  assert(created.alt.startsWith('Starlight. Starlight Runner. Issue One.') && created.alt.includes('Written by Ada Lovelace.'), 'a text page describes itself with its own words');
+  assert(comicProblems(page.doc).length === 0 && !comicPageIsStory(created), 'the page is clean and not story');
+  assert(page.notes.some((note) => note.includes('No publisher')) && page.notes.some((note) => note.includes('No ISBN')), 'the notes name what was left out');
+
+  const full = insertPublishingPages(book, {kind: 'title-copyright', fictionDisclaimer: true}, null);
+  const fullWords = full.doc.pages[1].texts.map((text) => text.text).join('\n');
+  assert(fullWords.includes('Published by Analytical Press') && fullWords.includes('ISBN 978-0-306-40615-7') && fullWords.includes('© 2026 Ada Lovelace') && fullWords.includes(comicFictionDisclaimer), 'the colophon carries every detail the book has');
+  const ys = full.doc.pages[1].texts.map((text) => text.y);
+  assert(ys.every((y, index) => index === 0 || y > ys[index - 1]), 'the page stacks top to bottom without overlapping bands');
+
+  const again = insertPublishingPages(full.doc, {kind: 'title-copyright', fictionDisclaimer: true}, null);
+  assert(again.doc === full.doc && again.pageIDs.length === 0 && again.notes[0].includes('already has'), 're-inserting a title page changes nothing and says why');
+}
+
+// Dedication: one centered line, with a placeholder when none was typed.
+{
+  const book = publishingBook();
+  const forSomeone = insertPublishingPages(book, {kind: 'dedication', text: ' For my mother. '}, null);
+  assert(forSomeone.doc.pages[1].type === 'dedication' && forSomeone.doc.pages[1].texts.length === 1 && forSomeone.doc.pages[1].texts[0].text === 'For my mother.', 'a dedication is one typed line');
+  assert(insertPublishingPages(book, {kind: 'dedication', text: ''}, null).doc.pages[1].texts[0].text === 'For…', 'an empty dedication gets a placeholder to edit');
+}
+
+// About the creator: one page per credited person, before the back cover;
+// a profile fills the biography and the portrait, and nothing is duplicated.
+{
+  const bare = insertPublishingPages(publishingBook(), {kind: 'about-creator'}, null);
+  assert(bare.pageIDs.length === 2 && bare.doc.pages[3].type === 'about-creator' && bare.doc.pages[4].type === 'about-creator', 'two credited people make two pages');
+  assert(bare.doc.pages[bare.doc.pages.length - 1].role === comicRoleBackCover, 'the back cover stays last');
+  assert(bare.doc.pages[3].panels.length === 0 && bare.doc.pages[3].texts[0].text === 'Ada Lovelace' && bare.doc.pages[3].texts[1].text === 'Author', 'without a portrait the heading leads, with the role beneath');
+  assert(bare.doc.pages[3].texts[2].text === 'Write a short biography here.' && bare.doc.pages[4].texts[1].text === 'Illustrator', 'an empty biography gets a placeholder and the role follows the credit');
+  assert(bare.notes.length === 2 && bare.notes[0].includes('no profile was chosen'), 'the notes say no profile was chosen');
+
+  const filled = insertPublishingPages(publishingBook(), {kind: 'about-creator'}, profile);
+  const ada = filled.doc.pages[3];
+  assert(ada.panels.length === 1 && ada.panels[0].image?.ref.artifactId === 'img_ada' && ada.texts[2].text === 'Writes the books.' && ada.texts[3].text === 'https://ada.example', 'a profile fills the portrait, biography, and website');
+  assert(ada.panels[0].image!.fit === 'cover' && ada.alt.startsWith('A portrait of Ada Lovelace.'), 'the portrait fills its frame and leads the description');
+  assert(Math.abs(ada.panels[0].points[1].x - ada.panels[0].points[0].x - (0.75 * 0.4) / (6.625 / 10.25)) < 1e-9, 'the portrait frame is three-quarters as wide as tall on the page');
+  assert(filled.doc.pages[4].panels.length === 0 && filled.doc.pages[4].texts[2].text === 'Draws them.' && filled.notes.length === 0, 'a creator with a biography and no portrait gets a text page and no note');
+  assert(comicProblems(filled.doc).length === 0, 'the about pages are clean');
+
+  const again = insertPublishingPages(filled.doc, {kind: 'about-creator'}, profile);
+  assert(again.doc === filled.doc && again.notes.length === 2 && again.notes.every((note) => note.includes('already has')), 're-inserting about pages changes nothing');
+  const unnamed = insertPublishingPages(updatePublication(publishingBook(), {author: '', illustrator: ''}), {kind: 'about-creator'}, profile);
+  assert(unnamed.doc.pages.length === 4 && unnamed.notes[0].includes('names no author'), 'a book with no credits makes no about page');
+}
+
+// Character introduction: a profile's character by id, a custom one by name,
+// each with its portrait when it has one.
+{
+  const chosen = insertPublishingPages(publishingBook(), {kind: 'character-intro', characterIDs: ['cch_1'], custom: {name: ' The Dispatcher ', bio: 'Calming.', portrait: null}}, profile);
+  assert(chosen.pageIDs.length === 2 && chosen.doc.pages[3].type === 'character-intro' && chosen.doc.pages[4].texts[0].text === 'Meet The Dispatcher', 'a chosen character and a custom one each make a page');
+  const courier = chosen.doc.pages[3];
+  assert(courier.texts[0].text === 'Meet The Courier' && courier.texts[1].text === 'Fast, and never late.' && courier.panels[0].image?.ref.artifactId === 'img_courier', 'the character page carries the name, description, and portrait');
+  assert(chosen.doc.pages[4].panels.length === 0 && chosen.notes.length === 1 && chosen.notes[0].includes('No portrait for The Dispatcher'), 'a character without a portrait gets a note to add one');
+  const none = insertPublishingPages(publishingBook(), {kind: 'character-intro', characterIDs: [], custom: null}, profile);
+  assert(none.doc.pages.length === 4 && none.notes[0].includes('Choose a character'), 'choosing no character makes no page');
+}
+
+// Other adventures: a heading over four empty slots; once per book.
+{
+  const page = insertPublishingPages(publishingBook(), {kind: 'more-adventures'}, null);
+  const created = page.doc.pages[3];
+  assert(created.type === 'more-adventures' && created.panels.length === 4 && created.texts.length === 5 && created.panels.every((panel) => panel.image === null), 'four empty slots under a heading, each with a caption');
+  assert(created.panels.every((panel) => validPanelGeometry(panel.points) !== null), 'every slot is a legal panel');
+  assert(comicProblems(page.doc).length === 0 && page.notes[0].includes('art tray'), 'the page is clean and the note says how to fill it');
+  assert(insertPublishingPages(page.doc, {kind: 'more-adventures'}, null).doc === page.doc, 'a second More Adventures page is refused');
+}
+
+// Back cover: created pinned last with the synopsis and foot lines, or an
+// existing one gains only what it lacked.
+{
+  const book = publishingBook();
+  const noBack = removePage(book, book.pages[book.pages.length - 1].id);
+  const created = insertPublishingPages(noBack, {kind: 'back-cover', artwork: null}, profile);
+  const cover = created.doc.pages[created.doc.pages.length - 1];
+  assert(created.pageIDs.length === 1 && cover.role === comicRoleBackCover && cover.panels.length === 0, 'a new back cover is pinned last, with no artwork when none was chosen');
+  const words = cover.texts.map((text) => text.text).join('\n');
+  assert(words.includes('A courier races a solar flare across the belt.') && words.includes('https://example.press') && words.includes('ISBN 978-0-306-40615-7') && words.includes('Analytical Press'), 'the back cover carries the synopsis, publisher, website, and ISBN');
+  assert(comicProblems(created.doc).length === 0, 'the new back cover is clean');
+  assert(insertPublishingPages(created.doc, {kind: 'back-cover', artwork: portrait('img_back')}, profile).doc.pages[3].panels.length === 1, 'the existing back cover gains the chosen artwork');
+  const again = insertPublishingPages(created.doc, {kind: 'back-cover', artwork: null}, profile);
+  assert(again.doc.pages[3].texts.length === cover.texts.length && again.notes[0].includes('already has'), 're-running adds no line twice');
+  const withArt = insertPublishingPages(noBack, {kind: 'back-cover', artwork: portrait('img_back')}, profile);
+  assert(withArt.doc.pages[withArt.doc.pages.length - 1].panels[0].image?.ref.artifactId === 'img_back', 'chosen artwork fills the back cover edge to edge');
+}
+
+// Cover lettering: the title and credits land on the front cover once.
+{
+  const book = publishingBook();
+  assert(coverTexts(book).map((text) => text.text).join('|') === 'Starlight|Starlight Runner|Issue One|Written by Ada Lovelace|Illustrated by Grace Hopper|Analytical Press', 'the cover carries series, title, subtitle, credits, and publisher');
+  const foot = coverTexts(book).slice(-3);
+  assert(foot.every((text) => text.y + text.height < 0.93) && foot[2].y >= foot[1].y + foot[1].height, 'the credits and the publisher stack clear of a full-page panel’s bottom border (0.95), none on the line');
+  const oneCredit = coverTexts({...book, publication: {...book.publication, illustrator: ''}});
+  assert(oneCredit.length === 5 && oneCredit[4].text === 'Analytical Press' && oneCredit[4].y >= oneCredit[3].y + oneCredit[3].height && oneCredit[4].y + oneCredit[4].height < 0.93, 'a lone credit leaves the publisher below it, still clear of the border');
+  const first = addComicCoverText(book);
+  assert(first.added === 6 && first.note === '' && first.doc.pages[0].texts.length === 6 && first.doc.pages[0].role === comicRoleFrontCover, 'the lettering lands on the front cover');
+  const second = addComicCoverText(first.doc);
+  assert(second.doc === first.doc && second.added === 0 && second.note.includes('already carries'), 'running it again adds nothing');
+  const noCover = setPageRole(book, book.pages[0].id, '');
+  assert(addComicCoverText(noCover).doc === noCover && addComicCoverText(noCover).note.includes('front cover'), 'a book with no front cover is left alone, with the reason');
+  const retitled = addComicCoverText(renameComic(first.doc, 'Starlight Runner: The Long Way Home'));
+  assert(retitled.added === 1 && retitled.doc.pages[0].texts.some((text) => text.text === 'Starlight Runner: The Long Way Home'), 'a changed title is added beside the old one, which the user deletes');
+}
+
+// A profile's book details: credits by role, "{year}" resolved to the book's
+// own year, and the per-book fields left alone.
+{
+  assert(comicProfileCredits(profile).author === 'Ada Lovelace' && comicProfileCredits(profile).illustrator === 'Grace Hopper', 'credits follow the roles');
+  assert(comicProfileCredits({...profile, creators: [{name: 'Solo', role: 'both'}]}).author === 'Solo' && comicProfileCredits({...profile, creators: [{name: 'Solo', role: 'both'}]}).illustrator === 'Solo', 'both roles credit one person twice over');
+  const details = comicProfileDetails(profile, 2027);
+  assert(details.author === 'Ada Lovelace' && details.publisher === 'Analytical Press' && details.copyright === '© 2027 Analytical Press' && details.language === 'en' && details.readingDirection === 'ltr' && details.ageRange === undefined, 'book defaults fill, with the year resolved and an empty field left out');
+  assert(comicProfileYear(publishingBook(), new Date('2030-01-01')) === 2027 && comicProfileYear(seedComicDoc('X', []), new Date('2030-06-01')) === 2030, 'the year is the book’s publication year, else the current one');
+  const applied = applyComicProfile(publishingBook(), profile, new Date('2030-01-01'));
+  assert(applied.publication.author === 'Ada Lovelace' && applied.publication.copyright === '© 2027 Analytical Press' && applied.name === 'Starlight Runner', 'applying a profile keeps the title');
+  assert(applied.publication.isbn === '978-0-306-40615-7' && applied.publication.description === 'A courier races a solar flare across the belt.', 'the ISBN and description stay the book’s own');
+  const partial = applyComicProfile(publishingBook(), {...profile, creators: [], publisher: {}, book: {}}, new Date());
+  assert(partial.publication.author === 'Ada Lovelace' && partial.publication.publisher === 'Analytical Press', 'an empty profile changes nothing');
+}
+
+// Who a book credits, each once, with what the profile knows about them.
+{
+  const same = comicBookCreators(updatePublication(publishingBook(), {author: 'Ada Lovelace', illustrator: 'Ada Lovelace'}), profile);
+  assert(same.length === 1 && same[0].author && same[0].illustrator && same[0].bio === 'Writes the books.' && same[0].portrait?.artifactId === 'img_ada', 'one person credited both ways is one creator');
+  const known = comicBookCreators(publishingBook(), profile);
+  assert(known.length === 2 && !known[0].illustrator && known[1].illustrator && known[1].bio === 'Draws them.' && known[1].portrait === null, 'each credited person carries the roles the book gives them');
+  assert(comicBookCreators(publishingBook(), null).every((creator) => creator.bio === '' && creator.portrait === null), 'without a profile nothing is known about anyone');
+}
+
+// A text page's description is its own words as sentences: a trailing period
+// is not doubled, a lead line leads, and the result ends with one.
+assert(altFromTexts([plainText('Written by Ada', 0, 0, 1, 0.1, 1), plainText('ISBN 1.', 0, 0, 1, 0.1, 1)], 'A portrait.') === 'A portrait. Written by Ada. ISBN 1.', 'a text page reads as its lines');
+assert(altFromTexts([plainText('  ', 0, 0, 1, 0.1, 1)], '  ') === '', 'no words, no description');

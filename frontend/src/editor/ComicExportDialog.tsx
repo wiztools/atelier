@@ -25,6 +25,9 @@ export type ComicPublishOptions = {
   allowUpscale: boolean;
   pageFormat: 'jpeg' | 'png';
   includeCover: boolean;
+  // True leaves each story page's lettering out of the EPUB's image
+  // descriptions (the dialog's checkbox is "include", the request's "omit").
+  omitTranscripts: boolean;
 };
 
 type Props = {
@@ -43,6 +46,7 @@ const FORMAT_ITEMS: Array<{id: string; label: string; hint: string}> = [
   {id: 'cbz', label: 'CBZ Archive', hint: 'Numbered page images + ComicInfo.xml for comic readers'},
   {id: 'pages', label: 'Page Images Folder', hint: 'Individual numbered JPEG or PNG page files'},
   {id: 'cover', label: 'Store Cover Image', hint: 'Front cover sized to a bookstore preset'},
+  {id: 'metadata', label: 'Submission Files', hint: 'Beside the book: its bookstore metadata (JSON), a description sheet (Markdown), and a validation report'},
 ];
 
 const LAST_DIR_KEY = 'atelier.comicExport.lastDir';
@@ -73,6 +77,9 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
   const [allowUpscale, setAllowUpscale] = useState(false);
   const [pageFormat, setPageFormat] = useState<'jpeg' | 'png'>('jpeg');
   const [includeCover, setIncludeCover] = useState(true);
+  // A story page's lettering rides into the EPUB's image descriptions
+  // unless the user turns it off.
+  const [transcripts, setTranscripts] = useState(true);
   const [presets, setPresets] = useState<main.ComicCoverPreset[]>([]);
 
   useEffect(() => {
@@ -151,6 +158,7 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
       allowUpscale,
       pageFormat,
       includeCover,
+      omitTranscripts: !transcripts,
     });
   };
 
@@ -220,6 +228,18 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
               ))}
             </div>
           </div>
+
+          {formats.includes('epub') ? (
+            <label className="comic-check-inline" title="The words a screen reader would otherwise miss on a page that is one image. Your own alt text on a page always comes first; this adds what the lettering says">
+              <input
+                type="checkbox"
+                checked={transcripts}
+                disabled={isRunning}
+                onChange={(e) => setTranscripts(e.target.checked)}
+              />
+              <span>Read the lettering to screen readers — append each story page’s dialogue, captions, and sound effects, as typed, to the EPUB’s image descriptions</span>
+            </label>
+          ) : null}
 
           <div className="comic-modal-grid">
             <div className="comic-field">

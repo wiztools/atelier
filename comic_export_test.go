@@ -222,6 +222,51 @@ func TestRenderComicPDF(t *testing.T) {
 	comicAssertPDFStructure(t, rendered, 2)
 }
 
+// Plain lettering draws no shape: the text alone, its white outline laid
+// down first — stroke-only text inside its own graphics state — and the
+// black fill over it, the editor's paint-order: stroke.
+func TestRenderComicPDFPlainLettering(t *testing.T) {
+	config := editTestHome(t)
+	dir := t.TempDir()
+	base := comicExportDoc(comicExportImageFixture(t, dir, "img_png", "png"))
+	before, err := renderComicPDF(context.Background(), config, base)
+	if err != nil {
+		t.Fatalf("renderComicPDF returned error: %v", err)
+	}
+	shapeOps := func(rendered []byte) int { return strings.Count(string(rendered), " B\n") }
+
+	lettered := base
+	lettered.Pages[0].Texts = append(lettered.Pages[0].Texts,
+		ComicText{ID: "txt4", Kind: comicTextKindPlain, X: 0.1, Y: 0.8, Width: 0.8, Height: 0.05, Text: "© 2026", Size: 1},
+	)
+	rendered, err := renderComicPDF(context.Background(), config, lettered)
+	if err != nil {
+		t.Fatalf("renderComicPDF returned error: %v", err)
+	}
+	shown := strings.Join(comicPDFShownText(t, rendered), "\n")
+	if !strings.Contains(shown, "© 2026") {
+		t.Fatalf("the shown text %q misses the plain lettering", shown)
+	}
+	// One shape per boxed or ballooned element, none for the plain one.
+	if shapeOps(rendered) != shapeOps(before) {
+		t.Fatalf("plain lettering drew a shape: %d → %d fill-and-stroke ops", shapeOps(before), shapeOps(rendered))
+	}
+	stream := string(rendered)
+	if outline := strings.Count(stream, "q 1 1 1 RG "); outline != 1 {
+		t.Fatalf("the plain lettering's outline pass ran %d times, want once per line", outline)
+	}
+	// Stroke-only text, and restored to a plain fill by the closing Q.
+	if !strings.Contains(stream, " 1 Tr BT ") {
+		t.Fatal("the outline is not drawn as stroke-only text")
+	}
+	if !regexp.MustCompile(`q 1 1 1 RG [^\n]* 1 Tr BT [^\n]* Tj ET Q\nBT /F1`).MatchString(stream) {
+		t.Fatal("the outline pass does not close before the fill pass")
+	}
+	if strings.Contains(strings.SplitN(stream, "q 1 1 1 RG ", 2)[1][:40], "0 0 0 rg") {
+		t.Fatal("the outline is not white")
+	}
+}
+
 // comicAssertPDFStructure walks a rendered PDF the way a parser does: the
 // startxref pointer lands on the table, the table's offsets resolve to their
 // numbered objects, and the Pages tree's kids are page dictionaries — a bare

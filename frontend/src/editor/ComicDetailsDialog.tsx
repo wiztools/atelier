@@ -1,4 +1,6 @@
 import {useEffect, useMemo, useState} from 'react';
+import {main} from '../../wailsjs/go/models';
+import {InfoHint} from '../ui/Hints';
 import {
   ComicDoc,
   ComicPublication,
@@ -10,30 +12,58 @@ import {
   comicReadingLTR,
   comicReadingRTL,
 } from './comicModel';
-import {InfoHint} from '../ui/Hints';
+import {comicProfileDetails, comicProfileYear} from './comicPublishing';
+import {toPublishingProfile} from './comicWire';
 
 type Props = {
   doc: ComicDoc;
+  // The saved publishing profiles, as the bindings carry them.
+  profiles: main.ComicProfile[];
+  // True while another dialog (the profile manager, the image picker) is
+  // open above this one: Escape belongs to that dialog.
+  covered?: boolean;
   onSave: (name: string, publication: ComicPublication) => void;
+  // onPatch lands a profile's own fields on the book without closing the
+  // dialog — only those fields, so whatever else was typed here is still
+  // unapplied until Apply, and still discarded by Cancel.
+  onPatch?: (details: Partial<ComicPublication>) => void;
+  onSaveAsProfile: () => void;
+  onManageProfiles: () => void;
   onClose: () => void;
 };
 
 const languagePattern = /^[a-z]{2,3}(-[a-z0-9]{2,8})*$/;
 
-export function ComicDetailsDialog({doc, onSave, onClose}: Props) {
+export function ComicDetailsDialog({doc, profiles, covered, onSave, onPatch, onSaveAsProfile, onManageProfiles, onClose}: Props) {
   const [title, setTitle] = useState(doc.name === comicDefaultName ? '' : doc.name);
   const [pub, setPub] = useState<ComicPublication>({...doc.publication});
+  const [profileID, setProfileID] = useState('');
+  // The selection falls back to the first profile, so a list that changes
+  // under this dialog (a profile saved from the manager above it) never
+  // leaves the select on a value it does not show.
+  const selectedProfile = profiles.find((profile) => profile.id === profileID) ?? profiles[0] ?? null;
+
+  // Fill in from a profile: a copy of its details lands on the book — as its
+  // own undoable edit, resolved against the book as it stands — and in the
+  // fields, so the result can be looked over before Apply. A field the
+  // profile leaves empty keeps what the book already says.
+  const fillFromProfile = () => {
+    if (!selectedProfile) return;
+    const details = comicProfileDetails(toPublishingProfile(selectedProfile), comicProfileYear(doc, new Date()));
+    setPub((current) => ({...current, ...details}));
+    onPatch?.(details);
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !covered) {
         event.preventDefault();
         onClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [covered, onClose]);
 
   const setField = <K extends keyof ComicPublication>(key: K, value: ComicPublication[K]) => {
     setPub((prev) => ({...prev, [key]: value}));
@@ -81,6 +111,31 @@ export function ComicDetailsDialog({doc, onSave, onClose}: Props) {
           <p className="hint">
             Metadata is saved with the comic and embedded into EPUB 3, PDF, and CBZ (ComicInfo.xml) exports. You can always save a draft without filling every field; bookstore exports check required fields before packaging.
           </p>
+
+          <div className="comic-modal-grid">
+            <div className="comic-field">
+              <div className="field-label-row">
+                <label htmlFor="comic-profile">Fill from a publishing profile</label>
+                <InfoHint label="Copied, never linked" text="Filling from a profile copies its details into this book. Later edits to the profile never change a book that is already finished." />
+              </div>
+              <div className="comic-folder-row">
+                <select id="comic-profile" value={selectedProfile?.id ?? ''} onChange={(event) => setProfileID(event.target.value)}>
+                  {profiles.length === 0 ? <option value="">No profiles yet</option> : null}
+                  {profiles.map((profile) => (
+                    <option key={profile.id} value={profile.id}>{profile.name || 'Untitled profile'}</option>
+                  ))}
+                </select>
+                <button type="button" disabled={!selectedProfile} onClick={fillFromProfile} title="Copy the profile’s details into this book now — the fields below show the result. A field the profile leaves empty keeps this book’s own value">Fill in</button>
+              </div>
+            </div>
+            <div className="comic-field">
+              <span>&nbsp;</span>
+              <div className="comic-folder-row">
+                <button type="button" onClick={onSaveAsProfile} title="Keep these details as a profile to fill into your next book">Save as profile…</button>
+                <button type="button" onClick={onManageProfiles} title="Edit your profiles — publisher, creators, characters, and the details each book starts from">Manage…</button>
+              </div>
+            </div>
+          </div>
 
           <div className="comic-modal-grid">
             <label className="comic-field">

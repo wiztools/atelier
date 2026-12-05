@@ -494,6 +494,35 @@
   letter-spacing: 0.06em;
 }
 
+/* Plain text — a title, a credit, a copyright line — has no shape. Its
+   letters carry a white outline drawn under the fill (the PDF writer's
+   halo, comic_export.go), so they read over any art; the outline's width is
+   per element (a share of its font size) and rides inline. */
+.comic-text-plain .comic-text-content {
+  paint-order: stroke;
+  stroke: #ffffff;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* With no box to click, a transparent rectangle over the element's bounds is
+   the pointer's target: invisible until selected, and stripped from every
+   export with the vertex handles. */
+.comic-text-hit {
+  fill: transparent;
+  stroke: none;
+  cursor: move;
+}
+
+.comic-text.selected .comic-text-hit {
+  stroke: #4a90d9;
+  stroke-width: 2;
+  stroke-dasharray: 7 5;
+  /* Chrome, never print: the outline stays two screen pixels wide however
+     small the stage shows the page. */
+  vector-effect: non-scaling-stroke;
+}
+
 .comic-tail-handle {
   fill: #f2c94c;
   stroke: #ffffff;
@@ -528,6 +557,41 @@
   background: #2e3a46;
   color: #9dc8f2;
   vertical-align: middle;
+}
+
+/* A publishing page's tab names its type, and every tab carries the color
+   of the third of the book it sits in — so a title page that drifted into
+   the story, or a back-cover in the middle, is visible at a glance. */
+.comic-type-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 0 5px;
+  border: 1px solid #4a3f5c;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 500;
+  color: #cdb6e6;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.comic-page-tab.section-front {
+  box-shadow: inset 3px 0 0 #6a8fb5;
+}
+
+.comic-page-tab.section-back {
+  box-shadow: inset 3px 0 0 #9a7fb8;
+}
+
+/* Stacked modals: the profile manager opens above the dialog that asked for
+   it (an unsaved Book Details form or a half-built page keeps its state
+   underneath), and the image picker above both. */
+.comic-modal-backdrop.comic-modal-above {
+  z-index: 1210;
+}
+
+.comic-modal-backdrop.comic-modal-top {
+  z-index: 1220;
 }
 
 /* Modals: Book Details & Publishing Export. */
@@ -698,9 +762,17 @@
   gap: 6px;
 }
 
-.comic-folder-row input {
+.comic-folder-row input,
+.comic-folder-row select {
   flex: 1;
   min-width: 0;
+}
+
+/* The row's button keeps its one line: a long folder path or profile name
+   squeezes the field, never wraps the verb onto two. */
+.comic-folder-row button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .comic-export-box {
@@ -808,4 +880,220 @@
 
 .comic-published-size {
   color: #8f969b;
+}
+
+/* --- Insert publishing page ------------------------------------------------ */
+
+/* The kinds sit in two columns — front matter and back matter — each a radio
+   row in the export dialog's shape that lights up when chosen. */
+.comic-insert-kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.comic-insert-kinds .comic-check-row input[type="radio"] {
+  margin-top: 2px;
+}
+
+.comic-check-row.chosen {
+  border-color: #4a90d9;
+  background: #1f2a36;
+}
+
+@media (max-width: 560px) {
+  .comic-insert-kinds {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --- the image picker ------------------------------------------------------ */
+
+/* A grid of thumbnails: the art tray first, then the conversation's and the
+   library's images, newest first. A grid rather than the shared media
+   picker because its rows are ids, and a portrait has to be seen to be
+   chosen. The tile is its own height — the global button's would clip it. */
+.comic-modal-picker {
+  width: min(760px, 100%);
+}
+
+.comic-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+
+.comic-pick-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  height: auto;
+  padding: 4px;
+  border: 1px solid #3b3f42;
+  background: #1e2225;
+  overflow: hidden;
+}
+
+.comic-pick-item:hover:not(:disabled) {
+  border-color: #4a90d9;
+  background: #1f2a36;
+}
+
+.comic-pick-item img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.comic-pick-item span {
+  font-size: 10px;
+  color: #8f969b;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- the front cover at bookstore size (Page inspector) -------------------- */
+
+.comic-cover-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px;
+  border: 1px solid #3b3f42;
+  border-radius: 6px;
+  background: #1b1f22;
+}
+
+/* 120 CSS pixels wide from a 360-pixel render: the size of a store listing,
+   crisp on a retina screen. The stage can never show the cover this small. */
+.comic-cover-thumb {
+  display: block;
+  flex: none;
+  width: 120px;
+  height: auto;
+  border: 1px solid #3b3f42;
+  border-radius: 2px;
+  background: #ffffff;
+}
+
+.comic-cover-thumb-empty {
+  aspect-ratio: 2 / 3;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #23272a;
+  color: #7d8488;
+  font-size: 11px;
+}
+
+.comic-cover-check-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.comic-cover-check-body .hint {
+  margin: 0;
+}
+
+/* --- the profile manager --------------------------------------------------- */
+
+/* Two columns: who is publishing and what its books start from, beside the
+   people and the characters it keeps. */
+.comic-modal-profiles {
+  width: min(920px, 100%);
+}
+
+.comic-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.comic-profile-column {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* One creator or character: a titled card, so a list of people reads as a
+   list and "Remove" is unambiguous about whom it removes. */
+.comic-profile-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #34383b;
+  border-radius: 6px;
+  background: #1e2225;
+}
+
+.comic-profile-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: #e6ebee;
+}
+
+.comic-profile-row-head .comic-danger {
+  height: auto;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.comic-profile-image {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.comic-profile-image button {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11px;
+}
+
+.comic-profile-thumb {
+  display: block;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  object-fit: cover;
+  border: 1px solid #3b3f42;
+  border-radius: 4px;
+  background: #15181a;
+}
+
+.comic-profile-image-empty {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 7px;
+  border: 1px dashed #3b3f42;
+  border-radius: 4px;
+  font-size: 10px;
+  color: #7d8488;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .comic-profile-grid {
+    grid-template-columns: 1fr;
+  }
 }

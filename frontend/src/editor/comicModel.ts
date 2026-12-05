@@ -36,6 +36,38 @@ export type ComicPanel = {
 
 export type ComicPageRole = '' | 'front-cover' | 'back-cover';
 
+// ComicPageType says what an interior page IS — a story page (the empty
+// type) or one of the publishing pages a book wraps around its story. It is
+// independent of how the page looks, and an export reads it: only story pages
+// take a page number, and the EPUB's table of contents calls a publishing
+// page by its label. A cover carries no type — its role already says what it
+// is.
+export type ComicPageType =
+  | ''
+  | 'title-page'
+  | 'title-copyright'
+  | 'copyright-page'
+  | 'dedication'
+  | 'series-intro'
+  | 'toc'
+  | 'about-creator'
+  | 'about-publisher'
+  | 'character-intro'
+  | 'more-adventures'
+  | 'promo'
+  | 'activity'
+  | 'acknowledgements'
+  | 'transcript'
+  | 'custom';
+
+// The three sections of a book, in reading order.
+export type ComicPageSection = 'front' | 'story' | 'back';
+
+// ComicPageTypeEntry is one page type: its label in a table of contents, the
+// section it belongs to, and its canonical position within that section —
+// where Insert places a new one.
+export type ComicPageTypeEntry = {name: ComicPageType; label: string; section: ComicPageSection; order: number};
+
 export type ComicReadingDirection = 'ltr' | 'rtl';
 
 export type ComicPublication = {
@@ -62,12 +94,16 @@ export type ComicPage = {
   aspect: string;
   customAspect: number;
   role: ComicPageRole;
+  type: ComicPageType;
   alt: string;
   panels: ComicPanel[];
   texts: ComicText[];
 };
 
-export type ComicTextKind = 'balloon' | 'caption' | 'sfx';
+// ComicTextKind is how an element is lettered: a speech balloon, a narration
+// box, a sound-effect burst, or plain text — borderless, drawn with an
+// outline so it reads over art, for a title, a credit, or a copyright line.
+export type ComicTextKind = 'balloon' | 'caption' | 'sfx' | 'plain';
 
 // ComicTail aims a balloon at its speaker: one normalized point on the PAGE
 // (not the box — a dragged balloon keeps its aim).
@@ -100,7 +136,7 @@ export type ComicDoc = {
 };
 
 // Mirrors comic.go's constants; keep both sides in step.
-export const comicSchemaVersion = 2;
+export const comicSchemaVersion = 3;
 export const comicMaxPages = 200;
 export const comicRoleFrontCover: ComicPageRole = 'front-cover';
 export const comicRoleBackCover: ComicPageRole = 'back-cover';
@@ -130,15 +166,70 @@ export const comicDefaultAspect = 'comic';
 export const comicDefaultName = 'Untitled comic';
 
 // comicTextKinds orders the lettering vocabulary for pickers.
-export const comicTextKinds: ComicTextKind[] = ['balloon', 'caption', 'sfx'];
+export const comicTextKinds: ComicTextKind[] = ['balloon', 'caption', 'sfx', 'plain'];
 
 // comicTextDefaults is the creation box per kind — balloon, caption box,
-// burst — in normalized page units, with the burst's louder font scale.
+// burst, a line of plain text — in normalized page units, with the burst's
+// louder font scale.
 export const comicTextDefaults: Record<ComicTextKind, {w: number; h: number; size: number}> = {
   balloon: {w: 0.16, h: 0.1, size: 1},
   caption: {w: 0.2, h: 0.07, size: 1},
   sfx: {w: 0.16, h: 0.12, size: 1.8},
+  plain: {w: 0.6, h: 0.08, size: 1},
 };
+
+// comicPlainOutlineEm is the outline's weight around plain lettering, as a
+// share of the font size — the PDF writer's own (comicPlainOutlineEm), so a
+// title reads over art the same way on the stage and on paper.
+export const comicPlainOutlineEm = 0.16;
+
+// comicPageTypes is the page-type vocabulary in reading order, Go's table.
+// The story page is the empty type and stands first; every other name is
+// unique, and orders are unique within a section.
+export const comicPageTypes: ComicPageTypeEntry[] = [
+  {name: '', label: 'Story page', section: 'story', order: 0},
+  {name: 'title-page', label: 'Title page', section: 'front', order: 1},
+  {name: 'title-copyright', label: 'Title & copyright', section: 'front', order: 2},
+  {name: 'copyright-page', label: 'Copyright', section: 'front', order: 3},
+  {name: 'dedication', label: 'Dedication', section: 'front', order: 4},
+  {name: 'series-intro', label: 'About the series', section: 'front', order: 5},
+  {name: 'toc', label: 'Contents', section: 'front', order: 6},
+  {name: 'about-creator', label: 'About the creator', section: 'back', order: 1},
+  {name: 'about-publisher', label: 'About the publisher', section: 'back', order: 2},
+  {name: 'character-intro', label: 'Character introduction', section: 'back', order: 3},
+  {name: 'more-adventures', label: 'More adventures', section: 'back', order: 4},
+  {name: 'promo', label: 'Also available', section: 'back', order: 5},
+  {name: 'activity', label: 'Activity', section: 'back', order: 6},
+  {name: 'acknowledgements', label: 'Acknowledgements', section: 'back', order: 7},
+  {name: 'transcript', label: 'Story transcript', section: 'back', order: 8},
+  {name: 'custom', label: 'Extras', section: 'back', order: 9},
+];
+
+// comicPageTypeKnown reports whether name is in the vocabulary.
+export function comicPageTypeKnown(name: string): boolean {
+  return comicPageTypes.some((entry) => entry.name === name);
+}
+
+// comicPageTypeInfo resolves a type's entry — its own, or the story page's
+// for an untyped or mistyped one (comicProblems names the latter; this is
+// the display-sane reading).
+export function comicPageTypeInfo(type: string): ComicPageTypeEntry {
+  return comicPageTypes.find((entry) => entry.name === type) ?? comicPageTypes[0];
+}
+
+// comicPageSection names a page's section. A cover takes the section of the
+// end it sits at, which keeps it out of the page list with the story.
+export function comicPageSection(page: {role?: ComicPageRole; type?: string}): ComicPageSection {
+  if (page.role === comicRoleFrontCover) return 'front';
+  if (page.role === comicRoleBackCover) return 'back';
+  return comicPageTypeInfo(page.type ?? '').section;
+}
+
+// comicPageIsStory reports whether a page is story content: an interior page
+// of the story type. Only story pages take a printed page number.
+export function comicPageIsStory(page: {role?: ComicPageRole; type?: string}): boolean {
+  return !page.role && comicPageSection(page) === 'story';
+}
 
 // comicAspectPresets names the page shapes, width ÷ height — Go's map with a
 // stable order for pickers. A label shows its format in the unit that
@@ -404,6 +495,8 @@ export function normalizeComicDoc(wire: any): ComicDoc {
       aspect: typeof page?.aspect === 'string' && page.aspect ? page.aspect : comicDefaultAspect,
       customAspect: finite(page?.customAspect) ? page.customAspect : 0,
       role: (typeof page?.role === 'string' ? page.role.trim() : '') as ComicPageRole,
+      // A foreign type rides through so comicProblems names it — the role's rule.
+      type: (typeof page?.type === 'string' ? page.type.trim() : '') as ComicPageType,
       alt: typeof page?.alt === 'string' ? page.alt : '',
       panels: (Array.isArray(page?.panels) ? page.panels : []).map((panel: any) => ({
         id: panel?.id ?? '',
@@ -436,6 +529,7 @@ export function toWireDoc(doc: ComicDoc): any {
       ...(page.aspect === comicDefaultAspect ? {} : {aspect: page.aspect}),
       ...(page.aspect === 'custom' ? {customAspect: page.customAspect} : {}),
       ...(page.role ? {role: page.role} : {}),
+      ...(page.type ? {type: page.type} : {}),
       ...(page.alt.trim() ? {alt: page.alt} : {}),
       panels: page.panels.map((panel) => ({
         id: panel.id,
@@ -529,7 +623,7 @@ export function comicCoverIndex(doc: ComicDoc, role: ComicPageRole): number {
 
 export function addPage(doc: ComicDoc, aspect = comicDefaultAspect): ComicDoc {
   if (doc.pages.length >= comicMaxPages) return cloneComicDoc(doc);
-  const page: ComicPage = {id: newComicID('cpg'), aspect, customAspect: 0, role: '', alt: '', panels: [], texts: []};
+  const page: ComicPage = {id: newComicID('cpg'), aspect, customAspect: 0, role: '', type: '', alt: '', panels: [], texts: []};
   const backIndex = comicCoverIndex(doc, comicRoleBackCover);
   if (backIndex >= 0) {
     return {...doc, pages: [...doc.pages.slice(0, backIndex), page, ...doc.pages.slice(backIndex)]};
@@ -555,6 +649,7 @@ export function addImagePages(doc: ComicDoc, refs: ComicMediaRef[], pageAspect =
       aspect,
       customAspect,
       role: '',
+      type: '',
       alt: '',
       panels: [
         {
@@ -582,6 +677,9 @@ export function duplicatePage(doc: ComicDoc, pageID: string): ComicDoc {
     aspect: source.aspect,
     customAspect: source.customAspect,
     role: '',
+    // The copy is the same kind of page — a duplicated character
+    // introduction is still one.
+    type: source.type,
     alt: source.alt,
     panels: source.panels.map((panel) => ({
       id: newComicID('pnl'),
@@ -620,12 +718,14 @@ export function reorderPage(doc: ComicDoc, fromIndex: number, toIndex: number): 
 
 // setPageRole sets or clears a page's cover role and keeps cover invariants
 // intact: a front cover moves to page 1 and clears any previous front cover; a
-// back cover moves to the last page and clears any previous back cover.
+// back cover moves to the last page and clears any previous back cover. A
+// cover takes no page type — the role says what it is — so becoming one
+// clears the type.
 export function setPageRole(doc: ComicDoc, pageID: string, role: ComicPageRole): ComicDoc {
   const index = doc.pages.findIndex((page) => page.id === pageID);
   if (index < 0) return cloneComicDoc(doc);
   const pages = doc.pages.map((page) => {
-    if (page.id === pageID) return {...page, role};
+    if (page.id === pageID) return {...page, role, ...(role ? {type: '' as ComicPageType} : {})};
     if (role !== '' && page.role === role) return {...page, role: '' as ComicPageRole};
     return page;
   });
@@ -637,6 +737,14 @@ export function setPageRole(doc: ComicDoc, pageID: string, role: ComicPageRole):
     pages.push(picked);
   }
   return {...doc, pages};
+}
+
+// setPageType names what an interior page is. An unknown type and a cover
+// are refused (no-ops) — Go refuses both on save.
+export function setPageType(doc: ComicDoc, pageID: string, type: ComicPageType): ComicDoc {
+  const page = doc.pages.find((candidate) => candidate.id === pageID);
+  if (!page || page.role || !comicPageTypeKnown(type)) return cloneComicDoc(doc);
+  return updatePage(doc, pageID, (current) => ({...current, type}));
 }
 
 export function setPageAlt(doc: ComicDoc, pageID: string, alt: string): ComicDoc {
@@ -973,6 +1081,12 @@ export function comicProblems(doc: ComicDoc): string[] {
         problems.push(`${label} is marked as the back cover; the back cover must be the last page`);
       }
     }
+    if (page.type && !comicPageTypeKnown(page.type)) {
+      problems.push(`${label} has unknown type "${page.type}"`);
+    }
+    if (page.type && page.role) {
+      problems.push(`${label} is a cover, which takes no page type, but carries "${page.type}"`);
+    }
     if (page.aspect !== 'custom' && !comicAspectPresets.some((preset) => preset.name === page.aspect)) {
       problems.push(`${label} has unknown aspect ${page.aspect}`);
     }
@@ -989,7 +1103,7 @@ export function comicProblems(doc: ComicDoc): string[] {
       const textLabel = `${label} text ${textIndex + 1}`;
       claim(text.id, textLabel);
       if (!comicTextKinds.includes(text.kind)) {
-        problems.push(`${textLabel}'s kind must be "balloon", "caption", or "sfx"`);
+        problems.push(`${textLabel}'s kind must be "balloon", "caption", "sfx", or "plain"`);
       }
       if (text.width < comicTextMinDimension || text.height < comicTextMinDimension) {
         problems.push(`${textLabel}'s box is too small (the minimum is ${comicTextMinDimension} of the page per side)`);

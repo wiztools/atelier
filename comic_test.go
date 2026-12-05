@@ -196,6 +196,9 @@ func TestValidateComicDocRefusals(t *testing.T) {
 			ComicDoc{Pages: []ComicPage{page("p1")}, Publication: &ComicPublication{ReadingDirection: "vertical"}},
 			"reading direction must be",
 		},
+		{"unknown page type", ComicDoc{Pages: []ComicPage{{ID: "p1", Type: "colophon"}}}, "unknown type"},
+		{"typed cover", ComicDoc{Pages: []ComicPage{{ID: "p1", Role: comicRoleFrontCover, Type: "title-page"}}}, "takes no page type"},
+		{"typed back cover", ComicDoc{Pages: []ComicPage{{ID: "p1", Role: comicRoleBackCover, Type: "dedication"}}}, "takes no page type"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -260,6 +263,7 @@ func TestValidateComicDocTexts(t *testing.T) {
 			{ID: "txt2", Kind: comicTextKindCaption, X: 0.05, Y: 0.02, Width: 0.3, Height: 0.05, Text: "Meanwhile…", Size: 9,
 				Tail: &ComicTail{X: 0.5, Y: 0.5}},
 			{ID: "txt3", Kind: comicTextKindSFX, X: 0.6, Y: 0.1, Width: 0.15, Height: 0.12, Text: "POW!"},
+			{ID: "txt4", Kind: comicTextKindPlain, X: 0.1, Y: 0.8, Width: 0.8, Height: 0.05, Text: "© 2026", Tail: &ComicTail{X: 0.5, Y: 0.5}},
 		},
 	}}}
 	if err := validateComicDoc(&doc); err != nil {
@@ -281,6 +285,9 @@ func TestValidateComicDocTexts(t *testing.T) {
 	}
 	if doc.Pages[0].Texts[2].Kind != comicTextKindSFX {
 		t.Fatalf("sfx = %+v", doc.Pages[0].Texts[2])
+	}
+	if plain := doc.Pages[0].Texts[3]; plain.Kind != comicTextKindPlain || plain.Tail != nil || plain.Size != 1 {
+		t.Fatalf("plain = %+v, want kept, tailless, defaulted size", plain)
 	}
 
 	tooMany := make([]ComicText, comicMaxTextsPerPage+1)
@@ -311,6 +318,84 @@ func TestValidateComicDocTexts(t *testing.T) {
 	overflow := ComicDoc{Pages: []ComicPage{{ID: "px", Texts: tooMany}}}
 	if err := validateComicDoc(&overflow); err == nil || !strings.Contains(err.Error(), "at most 20 text elements") {
 		t.Fatalf("overflow error = %v", err)
+	}
+}
+
+// The page-type vocabulary is the contract three exports read (numbering,
+// the table of contents, landmarks), so its shape is pinned: unique names,
+// a label and a known section for every entry, the story page first, and
+// orders that are unique within a section — Insert relies on the order to
+// place a new page, and two entries sharing one would make that ambiguous.
+func TestComicPageTypes(t *testing.T) {
+	names := map[string]bool{}
+	orders := map[string]map[int]string{}
+	for index, entry := range comicPageTypes {
+		if names[entry.Name] {
+			t.Fatalf("page type %q is listed twice", entry.Name)
+		}
+		names[entry.Name] = true
+		if strings.TrimSpace(entry.Label) == "" {
+			t.Fatalf("page type %q has no label", entry.Name)
+		}
+		if entry.Section != comicSectionFront && entry.Section != comicSectionStory && entry.Section != comicSectionBack {
+			t.Fatalf("page type %q has unknown section %q", entry.Name, entry.Section)
+		}
+		if index == 0 && (entry.Name != "" || entry.Section != comicSectionStory) {
+			t.Fatalf("the first page type must be the story page, got %+v", entry)
+		}
+		if entry.Section == comicSectionStory && entry.Name != "" {
+			t.Fatalf("page type %q is a typed story page; only the empty type is story content", entry.Name)
+		}
+		if orders[entry.Section] == nil {
+			orders[entry.Section] = map[int]string{}
+		}
+		if other, taken := orders[entry.Section][entry.Order]; taken {
+			t.Fatalf("page types %q and %q share order %d in section %q", other, entry.Name, entry.Order, entry.Section)
+		}
+		orders[entry.Section][entry.Order] = entry.Name
+	}
+	if got := comicPageTypeNames(); len(got) != len(comicPageTypes)-1 || got[0] != "title-page" {
+		t.Fatalf("comicPageTypeNames() = %v, want every non-story type in order", got)
+	}
+
+	// A cover takes the section of the end it sits at; an untyped interior
+	// page is story; a typed one belongs to its type's section.
+	if comicPageSection(ComicPage{Role: comicRoleFrontCover}) != comicSectionFront {
+		t.Fatal("the front cover is front matter")
+	}
+	if comicPageSection(ComicPage{Role: comicRoleBackCover}) != comicSectionBack {
+		t.Fatal("the back cover is back matter")
+	}
+	if !comicPageIsStory(ComicPage{}) {
+		t.Fatal("an untyped interior page is a story page")
+	}
+	if comicPageIsStory(ComicPage{Type: "dedication"}) || comicPageSection(ComicPage{Type: "dedication"}) != comicSectionFront {
+		t.Fatal("a dedication is front matter, not story")
+	}
+	if comicPageIsStory(ComicPage{Role: comicRoleFrontCover}) {
+		t.Fatal("the front cover is not story content")
+	}
+	// A mistyped page reads as a story page rather than panicking a display.
+	if entry := comicPageTypeOf(ComicPage{Type: "colophon"}); entry.Name != "" {
+		t.Fatalf("an unknown type resolved to %+v, want the story page", entry)
+	}
+
+	// Validation trims the type and keeps it; an older document's untyped
+	// pages round-trip.
+	typed := validComicDoc()
+	typed.Pages[0].Type = "  dedication "
+	if err := validateComicDoc(&typed); err != nil {
+		t.Fatalf("typed page refused: %v", err)
+	}
+	if typed.Pages[0].Type != "dedication" || typed.SchemaVersion != comicSchemaVersion {
+		t.Fatalf("type/schema = %q/%d, want trimmed type and the current schema", typed.Pages[0].Type, typed.SchemaVersion)
+	}
+	legacy, err := json.Marshal(validComicDoc())
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(legacy), `"type"`) {
+		t.Fatalf("an untyped page must not carry a type on the wire: %s", legacy)
 	}
 }
 

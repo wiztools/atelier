@@ -5,6 +5,7 @@ import {
   ExportComicPDF,
   ImportComicImages,
   ListComicExports,
+  ListComicProfiles,
   SaveComic,
   SaveComicEdit,
   SaveComicPDF,
@@ -18,6 +19,8 @@ import comicFontURL from '../assets/fonts/ComicNeue-Bold.ttf?url';
 import {notifyError, notifySuccess, trackSave} from '../notifications';
 import {ComicDetailsDialog} from './ComicDetailsDialog';
 import {ComicExportDialog, ComicPublishOptions} from './ComicExportDialog';
+import {ComicInsertPageDialog} from './ComicInsertPageDialog';
+import {ComicProfilesDialog} from './ComicProfilesDialog';
 import {EditsPanel} from './EditsPanel';
 import {EditorHeader} from './EditorHeader';
 import {MediaPicker} from './MediaPicker';
@@ -25,6 +28,7 @@ import {
   ComicDoc,
   ComicMediaRef,
   ComicPageRole,
+  ComicPageType,
   ComicPoint,
   ComicPublication,
   ComicText,
@@ -44,7 +48,12 @@ import {
   comicMaxPages,
   comicMaxPanelVertices,
   comicPageAspect,
+  comicPageSection,
   comicPageSize,
+  comicPageTypeInfo,
+  comicPageTypeKnown,
+  comicPageTypes,
+  comicPlainOutlineEm,
   comicPointInPolygon,
   comicPolygonPointsString,
   comicBalloonTailBase,
@@ -70,6 +79,7 @@ import {
   setPageAlt,
   setPageAspect,
   setPageRole,
+  setPageType,
   setPanelFit,
   setPanelFocus,
   setPanelImage,
@@ -85,6 +95,8 @@ import {
   updatePublication,
   validPanelGeometry,
 } from './comicModel';
+import {ComicPublishingProfile, addComicCoverText} from './comicPublishing';
+import {artifactImageURL, formatEditorError, profileFromBook} from './comicWire';
 import './comicEditor.css';
 import {DetachedDraft, detachedDraftLifecycle} from './detachedDraft';
 
@@ -146,16 +158,6 @@ const undoLimit = 100;
 // The canvas viewBox width; the height follows the page's aspect ratio.
 const pageViewWidth = 1000;
 
-function formatEditorError(error: unknown): string {
-  if (typeof error === 'string') return error;
-  if (error instanceof Error) return error.message;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
-
 function asArray<T>(value: T[] | null | undefined): T[] {
   return Array.isArray(value) ? value : [];
 }
@@ -169,18 +171,30 @@ function firstAddedPageID(previous: ComicDoc, next: ComicDoc): string | undefine
   return next.pages.find((candidate) => !previous.pages.some((old) => old.id === candidate.id))?.id;
 }
 
-// artifactImageURL is the display URL for a ref — the hydration convention:
-// the binding hands back an ABSOLUTE path, and the asset handler serves
-// "/atelier-artifact" + absolute path (the library-asset shape), so a 404
-// degrades to an empty panel the same way a missing poster does.
-function artifactImageURL(ref: ComicMediaRef): string {
-  if (!ref.path) return '';
-  if (ref.path.startsWith('/atelier-artifact/')) return ref.path;
-  return '/atelier-artifact' + ref.path;
-}
+// The lettering kinds as the toolbar and the inspector name them: the hover
+// title carries what the button adds, the label the kind's name.
+const textKindTitles: Record<ComicTextKind, string> = {
+  balloon: 'Add a speech balloon (drag its tail at a speaker)',
+  caption: "Add a caption box (the narrator's voice)",
+  sfx: 'Add a sound-effect burst',
+  plain: 'Add plain text — a title, a credit line, a copyright notice: letters with a white outline and no box',
+};
+const textKindLabels: Record<ComicTextKind, string> = {
+  balloon: 'Speech balloon',
+  caption: 'Caption box',
+  sfx: 'Sound burst',
+  plain: 'Plain text',
+};
+// The empty-element hover text names the kind until something is typed.
+const textKindEmptyTitles: Record<ComicTextKind, string> = {
+  balloon: 'Speech balloon — select to edit',
+  caption: 'Caption — select to edit',
+  sfx: 'Sound effect — select to edit',
+  plain: 'Plain text — select to edit',
+};
 
-// BalloonIcon/CaptionIcon/SFXIcon — the app's 24-viewBox stroke glyphs; the
-// hover title carries the verb, the aria-label the name.
+// BalloonIcon/CaptionIcon/SFXIcon/PlainIcon — the app's 24-viewBox stroke
+// glyphs; the hover title carries the verb, the aria-label the name.
 function BalloonIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -205,6 +219,32 @@ function SFXIcon() {
       <polygon points="12,2 14.37,6.27 19.07,4.93 17.73,9.63 22,12 17.73,14.37 19.07,19.07 14.37,17.73 12,22 9.63,17.73 4.93,19.07 6.27,14.37 2,12 6.27,9.63 4.93,4.93 9.63,6.27" />
     </svg>
   );
+}
+
+// PlainIcon is a capital T over a baseline — letters with nothing around them.
+function PlainIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 6V4h14v2M12 4v16M9 20h6" />
+    </svg>
+  );
+}
+
+const textKindIcons: Record<ComicTextKind, () => React.JSX.Element> = {
+  balloon: BalloonIcon,
+  caption: CaptionIcon,
+  sfx: SFXIcon,
+  plain: PlainIcon,
+};
+
+// pageTabTitle is a page tab's hover text: what pins a cover, what a typed
+// page is, or the reorder hint.
+function pageTabTitle(page: {role?: string; type?: string}): string {
+  if (page.role) return `Pinned ${page.role.replace('-', ' ')}`;
+  if (comicPageTypeKnown(page.type ?? '')) {
+    return `${comicPageTypeInfo(page.type ?? '').label} — takes no page number and is named by its type in the EPUB’s table of contents. Click to view, or drag to reorder (shortcut: [ and ])`;
+  }
+  return 'Click to view, or drag to reorder (shortcut: [ and ])';
 }
 
 // ChevronIcon points a page-strip scroll arrow: back flips it left.
@@ -767,6 +807,19 @@ export function ComicEditor(props: {
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
+      // The image picker sits above every dialog: Escape closes it alone.
+      if (pickerPick) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          endPick(null);
+        }
+        return;
+      }
+      // A dialog on top owns the keyboard: its fields keep their own undo,
+      // and nothing here deletes a page under a modal.
+      if (detailsOpen || publishOpen || insertOpen || profileEditor) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
@@ -778,7 +831,7 @@ export function ComicEditor(props: {
         }
         return;
       }
-      if (typing || detailsOpen || publishOpen) {
+      if (typing) {
         return;
       }
       if (event.key === '[' || ((event.metaKey || event.ctrlKey) && event.key === 'ArrowLeft')) {
@@ -935,6 +988,85 @@ export function ComicEditor(props: {
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  // "Insert publishing page", and the profile manager. The manager opens
+  // ABOVE the dialog that asked for it — an unsaved Book Details form or a
+  // half-built page keeps its state underneath — so a dialog below it is
+  // covered, never closed, and ignores Escape while it is.
+  const [insertOpen, setInsertOpen] = useState(false);
+  const [profileEditor, setProfileEditor] = useState<{seed: ComicPublishingProfile | null} | null>(null);
+
+  // ——— publishing profiles ———
+
+  const [profiles, setProfiles] = useState<main.ComicProfile[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    ListComicProfiles()
+      .then((list) => {
+        if (!cancelled) setProfiles(asArray(list));
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError(`Loading the publishing profiles failed: ${formatEditorError(error)}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ——— choosing one image for a dialog ———
+  //
+  // The dialogs that take an image (a portrait, back-cover artwork, a logo)
+  // ask for it through startPick: the editor opens a thumbnail grid above
+  // every dialog and resolves with the measured ref — or null when the grid
+  // is closed without a choice. The grid is its own small dialog rather than
+  // the shared MediaPicker: its rows are ids, and the app-level preview it
+  // offers stacks BENEATH a comic modal, so neither would be any use here.
+  const [pickerPick, setPickerPick] = useState(false);
+  const [pickQuery, setPickQuery] = useState('');
+  // The pending chooser's resolver. A ref, not state: the dialog awaiting
+  // it holds the promise, and that dialog may unmount before the choice.
+  const pickerPickRef = useRef<((ref: ComicMediaRef | null) => void) | null>(null);
+  const startPick = (): Promise<ComicMediaRef | null> =>
+    new Promise((resolve) => {
+      setPickerError('');
+      setPickQuery('');
+      pickerPickRef.current = resolve;
+      setPickerPick(true);
+    });
+  const endPick = (ref: ComicMediaRef | null) => {
+    const resolve = pickerPickRef.current;
+    pickerPickRef.current = null;
+    setPickerPick(false);
+    resolve?.(ref);
+  };
+  const pickImageAsset = async (asset: main.ConversationAsset) => {
+    setPickerError('');
+    setAddingIDs((ids) => [...ids, asset.id]);
+    try {
+      const wireRef = await AppBindings.ResolveComicMedia(conversationID, asset.id, props.libraryID ?? '');
+      endPick(normalizeComicRef(wireRef));
+    } catch (error) {
+      setPickerError(formatEditorError(error));
+    } finally {
+      setAddingIDs((ids) => ids.filter((id) => id !== asset.id));
+    }
+  };
+  // The grid's candidates: the art tray's images (already measured — they
+  // resolve on the spot), then the picker's dual-scope images, newest first,
+  // both narrowed by the filter box.
+  const pickNeedle = pickQuery.trim().toLowerCase();
+  const pickAssets = useMemo(() => {
+    const needle = pickQuery.trim().toLowerCase();
+    return imageAssets
+      .filter((asset) => asset.url && (!needle || [asset.id, asset.conversationTitle ?? '', asset.projectName ?? ''].some((field) => field.toLowerCase().includes(needle))))
+      .sort((a, b) => ((a.createdAt ?? '') === (b.createdAt ?? '') ? (a.id < b.id ? 1 : -1) : (a.createdAt ?? '') < (b.createdAt ?? '') ? 1 : -1));
+  }, [imageAssets, pickQuery]);
+  const pickTray = doc.unplaced.filter((ref) => !pickNeedle || ref.artifactId.toLowerCase().includes(pickNeedle));
+  const openProfileEditor = (seed: ComicPublishingProfile | null) => {
+    // The covered dialog's control that opened this keeps the focus — hand
+    // it back so Enter or Space there does nothing behind the manager.
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    setProfileEditor({seed});
+  };
   const [importingImages, setImportingImages] = useState(false);
   const [dragPageIndex, setDragPageIndex] = useState<number | null>(null);
   const [dragOverPageIndex, setDragOverPageIndex] = useState<number | null>(null);
@@ -1084,12 +1216,14 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
 .comic-panel-border{fill:none;stroke:#111111;stroke-linejoin:miter}
 .comic-text-shape{fill:#ffffff;stroke:#111111;stroke-width:3;stroke-linejoin:round}
 .comic-text-content{font-family:"Comic Neue","Helvetica Neue",Arial,sans-serif;font-weight:700;fill:#111111;text-anchor:middle;dominant-baseline:central}
+.comic-text-plain .comic-text-content{paint-order:stroke;stroke:#ffffff;stroke-linejoin:round;stroke-linecap:round}
 `;
 
   // rasterizePagePNG serializes the live page SVG (editing chrome stripped,
   // panel art and the bundled lettering font inlined as data URLs) and
   // rasterizes it through a canvas at the requested pixel dimensions (or 2×
-  // page width by default).
+  // page width by default). The plain-text hit box is chrome like the handles:
+  // invisible on the page, and never in an export.
   const panelArtDataURLCache = useRef(new Map<string, string>());
   const rasterizePagePNG = async (targetWidth?: number, targetHeight?: number): Promise<string> => {
     const svg = svgRef.current;
@@ -1097,7 +1231,7 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
       throw new Error('no page is on the stage');
     }
     const clone = svg.cloneNode(true) as SVGSVGElement;
-    clone.querySelectorAll('.comic-vertex, .comic-edge-midpoint, .comic-tail-handle, .comic-rect-preview, .comic-polygon-preview').forEach((node) => node.remove());
+    clone.querySelectorAll('.comic-vertex, .comic-edge-midpoint, .comic-tail-handle, .comic-rect-preview, .comic-polygon-preview, .comic-text-hit').forEach((node) => node.remove());
     const imageNodes = Array.from(clone.querySelectorAll('image'));
     const [fontDataURL] = await Promise.all([
       loadComicFontDataURL().catch(() => ''),
@@ -1168,6 +1302,38 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
     throw new Error(`stage did not switch to page ${pageID}`);
   };
 
+  // ——— the front cover at bookstore size ———
+  //
+  // The thumbnail a store listing shows. The stage is always page-sized, so
+  // "does the title still read when the cover is two centimetres tall?" has
+  // no answer on it; this answers. Re-rendered a moment after each edit to
+  // the cover settles (three pixels per displayed pixel, for a retina screen).
+  const coverThumbWidth = 360;
+  const coverIsOnStage = page?.role === comicRoleFrontCover;
+  const [coverThumb, setCoverThumb] = useState('');
+  useEffect(() => {
+    if (!coverIsOnStage) {
+      setCoverThumb('');
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      rasterizePagePNG(coverThumbWidth, Math.round((coverThumbWidth * pageSize.height) / pageSize.width))
+        .then((png) => {
+          if (!cancelled) setCoverThumb(`data:image/png;base64,${png}`);
+        })
+        .catch(() => {
+          if (!cancelled) setCoverThumb('');
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // page is the dependency: an edit to the cover on stage is a new page
+    // object, an edit anywhere else leaves this one's identity alone.
+  }, [coverIsOnStage, page]);
+
   const importDiskImages = async (asPages: boolean) => {
     if (importingImages) return;
     setImportingImages(true);
@@ -1234,6 +1400,7 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
         allowUpscale: options.allowUpscale,
         pageFormat: options.pageFormat,
         includeCover: options.includeCover,
+        omitTranscripts: options.omitTranscripts,
       }));
       publishOpStatusRef.current = op.status;
       setPublishOp(op);
@@ -1361,6 +1528,11 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
 
   const missingInPanel = selectedPanel?.image ? missingRefs.has(selectedPanel.image.ref.artifactId) : false;
 
+  // What "Add title & credits" would lay on the front cover right now,
+  // computed before the click: the button shows only while something is
+  // missing, and the note in its place says why there is nothing to add.
+  const coverPreview = useMemo(() => (page?.role === comicRoleFrontCover ? addComicCoverText(doc) : null), [doc, page]);
+
   // renderText draws one lettering element — shape (balloon ellipse,
   // caption rect, burst star) under wrapped centered text; a selected
   // element shows corner resize handles and, for a balloon, the draggable
@@ -1379,7 +1551,8 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
     const lineHeight = fontPx * 1.15;
     const burstPoints = text.kind === 'sfx' ? comicSFXPoints(text).map((point) => `${(point.x * W).toFixed(2)},${(point.y * H).toFixed(2)}`).join(' ') : '';
     const tailBase = text.kind === 'balloon' && text.tail ? comicBalloonTailBase(text) : null;
-    const title = text.text || (text.kind === 'balloon' ? 'Speech balloon — select to edit' : text.kind === 'caption' ? 'Caption — select to edit' : 'Sound effect — select to edit');
+    const title = text.text || textKindEmptyTitles[text.kind];
+    const plain = text.kind === 'plain';
     return (
       <g key={text.id} className={`comic-text comic-text-${text.kind}${selected ? ' selected' : ''}`}>
         {tailBase && text.tail ? (
@@ -1389,7 +1562,14 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
             style={{pointerEvents: 'none'}}
           />
         ) : null}
-        {text.kind === 'caption' ? (
+        {plain ? (
+          // Plain text has no box to catch a click: a transparent rectangle
+          // over its bounds is the pointer's target (a dashed outline once
+          // selected) — editing chrome, dropped from every export.
+          <rect x={bx} y={by} width={bw} height={bh} className="comic-text-hit" onPointerDown={(event) => beginTextDrag(event, text)}>
+            <title>{title}</title>
+          </rect>
+        ) : text.kind === 'caption' ? (
           <rect x={bx} y={by} width={bw} height={bh} className="comic-text-shape" onPointerDown={(event) => beginTextDrag(event, text)}>
             <title>{title}</title>
           </rect>
@@ -1402,7 +1582,19 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
             <title>{title}</title>
           </ellipse>
         )}
-        <text x={bx + bw / 2} y={by + bh / 2} className="comic-text-content" style={{fontSize: fontPx, pointerEvents: 'none'}}>
+        <text
+          x={bx + bw / 2}
+          y={by + bh / 2}
+          className="comic-text-content"
+          style={{
+            fontSize: fontPx,
+            pointerEvents: 'none',
+            // Plain text reads over any art through a white outline drawn
+            // under the fill — the PDF writer's halo (comic_export.go), in
+            // its SVG spelling.
+            ...(plain ? {paintOrder: 'stroke', stroke: '#ffffff', strokeWidth: fontPx * comicPlainOutlineEm, strokeLinejoin: 'round', strokeLinecap: 'round'} : {}),
+          }}
+        >
           {lines.map((line, index) => (
             <tspan key={index} x={bx + bw / 2} dy={index === 0 ? (-(lines.length - 1) / 2) * lineHeight : lineHeight}>{line || ' '}</tspan>
           ))}
@@ -1579,7 +1771,8 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
         </div>
         <div className="comic-tools" role="group" aria-label="Lettering">
           {comicTextKinds.map((kind) => {
-            const label = kind === 'balloon' ? 'Add a speech balloon (drag its tail at a speaker)' : kind === 'caption' ? 'Add a caption box (the narrator\'s voice)' : 'Add a sound-effect burst';
+            const label = textKindTitles[kind];
+            const Icon = textKindIcons[kind];
             return (
               <button
                 key={kind}
@@ -1590,7 +1783,7 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
                 aria-label={label}
                 onClick={() => addLettering(kind)}
               >
-                {kind === 'balloon' ? <BalloonIcon /> : kind === 'caption' ? <CaptionIcon /> : <SFXIcon />}
+                <Icon />
               </button>
             );
           })}
@@ -1663,12 +1856,13 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
                     setDragPageIndex(null);
                     setDragOverPageIndex(null);
                   }}
-                  className={`comic-page-tab${candidate.id === page?.id ? ' active' : ''}${dragOverPageIndex === index ? ' drag-over' : ''}`}
+                  className={`comic-page-tab section-${comicPageSection(candidate)}${candidate.id === page?.id ? ' active' : ''}${dragOverPageIndex === index ? ' drag-over' : ''}`}
                 >
-                  <button type="button" role="tab" aria-selected={candidate.id === page?.id} title={candidate.role ? `Pinned ${candidate.role.replace('-', ' ')}` : 'Click to view, or drag to reorder (shortcut: [ and ])'} onClick={() => {setActivePageID(candidate.id); setSelection({kind: 'doc'}); setDraftPoints([]);}}>
+                  <button type="button" role="tab" aria-selected={candidate.id === page?.id} title={pageTabTitle(candidate)} onClick={() => {setActivePageID(candidate.id); setSelection({kind: 'doc'}); setDraftPoints([]);}}>
                     {index + 1} · {comicPageAspect(candidate).name === 'custom' ? `${comicPageAspect(candidate).ratio.toFixed(2)}` : comicPageAspect(candidate).name}
                     {candidate.role === comicRoleFrontCover ? <span className="comic-role-badge">Front</span> : null}
                     {candidate.role === comicRoleBackCover ? <span className="comic-role-badge">Back</span> : null}
+                    {!candidate.role && comicPageTypeKnown(candidate.type) ? <span className="comic-type-badge">{comicPageTypeInfo(candidate.type).label}</span> : null}
                   </button>
                   {doc.pages.length > 1 ? (
                     <button type="button" className="comic-page-tab-remove" title={`Delete page ${index + 1}`} onClick={() => {commit(removePage(docRef.current, candidate.id)); if (activePageID === candidate.id) setActivePageID(docRef.current.pages[0]?.id ?? '');}}>×</button>
@@ -1685,6 +1879,9 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
             <button type="button" className="comic-page-add" title="Duplicate this page" disabled={!page || doc.pages.length >= comicMaxPages} onClick={() => {if (page) {const previous = docRef.current; const next = duplicatePage(previous, page.id); commit(next); setActivePageID(firstAddedPageID(previous, next) ?? page.id);}}}>⧉</button>
             <button type="button" className="comic-page-add" title="Import images from disk as one page per image" disabled={importingImages || doc.pages.length >= comicMaxPages} onClick={() => void importDiskImages(true)}>
               {importingImages ? 'Importing…' : 'Import pages…'}
+            </button>
+            <button type="button" className="comic-page-add" title="Insert a title & copyright page, a dedication, about the creator, a character introduction, more adventures, or a back cover — laid out from Book Details and placed where the book keeps that kind of page" onClick={() => setInsertOpen(true)}>
+              Publishing page…
             </button>
           </div>
           <div className="comic-stage">
@@ -1793,11 +1990,11 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
             <>
               <strong>Lettering</strong>
               <div className="comic-field-row">
-                <label className="comic-field" title="Balloon = speech, caption = narration, burst = a sound effect">
+                <label className="comic-field" title="Balloon = speech, caption = narration, burst = a sound effect, plain = letters with a white outline and no box (a title, a credit, a copyright line)">
                   <span>Kind</span>
                   <select value={comicTextKinds.includes(selectedText.kind) ? selectedText.kind : 'balloon'} onChange={(event) => commit(setTextKind(docRef.current, selectedText.id, event.target.value as ComicTextKind))}>
                     {comicTextKinds.map((kind) => (
-                      <option key={kind} value={kind}>{kind === 'balloon' ? 'Speech balloon' : kind === 'caption' ? 'Caption box' : 'Sound burst'}</option>
+                      <option key={kind} value={kind}>{textKindLabels[kind]}</option>
                     ))}
                   </select>
                 </label>
@@ -1929,7 +2126,26 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
                   <option value={comicRoleBackCover}>Back cover (last page)</option>
                 </select>
               </label>
-              <label className="comic-field" title="Screen-reader description embedded in EPUB 3 exports">
+              <label className="comic-field" title="A typed page takes no page number and is named by its type in the EPUB’s table of contents and landmarks; a story page is numbered">
+                <span>Page type</span>
+                <select
+                  value={page?.role ? '__cover__' : comicPageTypeKnown(page?.type ?? '') ? page?.type : ''}
+                  disabled={!page || !!page.role}
+                  onChange={(event) => {
+                    if (page) commit(setPageType(docRef.current, page.id, event.target.value as ComicPageType));
+                  }}
+                >
+                  {page?.role ? <option value="__cover__">— a cover takes no page type</option> : null}
+                  {(['story', 'front', 'back'] as const).map((section) => (
+                    <optgroup key={section} label={section === 'story' ? 'Story' : section === 'front' ? 'Front matter' : 'Back matter'}>
+                      {comicPageTypes.filter((entry) => entry.section === section).map((entry) => (
+                        <option key={entry.name || 'story'} value={entry.name}>{entry.label}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+              <label className="comic-field" title="A screen-reader description of the page, embedded in EPUB 3 exports. On a story page the EPUB also appends the dialogue, captions and sound effects as typed — Publish’s options turn that off">
                 <span>Alt text (accessibility)</span>
                 <textarea
                   rows={2}
@@ -1942,6 +2158,32 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
                   onBlur={() => {dragChangedRef.current = false;}}
                 />
               </label>
+              {coverPreview ? (
+                <>
+                  <strong>Cover</strong>
+                  <div className="comic-cover-check">
+                    {coverThumb ? (
+                      <img className="comic-cover-thumb" src={coverThumb} alt="The front cover at the size of a bookstore listing" />
+                    ) : (
+                      <span className="comic-cover-thumb comic-cover-thumb-empty">Rendering…</span>
+                    )}
+                    <div className="comic-cover-check-body">
+                      <p className="hint">Bookstore size — the cover as a store listing shows it. If the title doesn’t read here, select it on the page and raise its Size.</p>
+                      {coverPreview.added > 0 ? (
+                        <button
+                          type="button"
+                          title="Lay the series, title, subtitle, credits and publisher from Book Details onto the cover as plain text"
+                          onClick={() => commit(coverPreview.doc)}
+                        >
+                          Add title &amp; credits
+                        </button>
+                      ) : (
+                        <p className="hint">{coverPreview.note}</p>
+                      )}
+                    </div>
+                  </div>
+                </>
+              ) : null}
               <strong>Book</strong>
               <label className="comic-range" title="The whitespace the grid stamps leave between panels">
                 <span>Gutter</span>
@@ -2051,13 +2293,127 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
       {detailsOpen ? (
         <ComicDetailsDialog
           doc={doc}
+          profiles={profiles}
+          covered={!!profileEditor || pickerPick}
           onSave={(nextName, nextPub: ComicPublication) => {
             const renamed = renameComic(docRef.current, nextName);
             commit(updatePublication(renamed, nextPub));
             setNameDraft(renamed.name);
           }}
+          // A profile fill lands on the book at once, not at Apply: it is its
+          // own undoable edit, only of the fields the profile fills in, and
+          // the page builders and the cover lettering read Book Details from
+          // the book.
+          onPatch={(details) => commit(updatePublication(docRef.current, details))}
+          onSaveAsProfile={() => openProfileEditor(profileFromBook(doc))}
+          onManageProfiles={() => openProfileEditor(null)}
           onClose={() => setDetailsOpen(false)}
         />
+      ) : null}
+      {insertOpen ? (
+        <ComicInsertPageDialog
+          doc={doc}
+          profiles={profiles}
+          covered={!!profileEditor || pickerPick}
+          onPickImage={startPick}
+          onInsert={(result) => {
+            commit(result.doc);
+            endPick(null);
+            setInsertOpen(false);
+            const first = result.pageIDs[0];
+            if (first) {
+              setActivePageID(first);
+              setSelection({kind: 'doc'});
+              setDraftPoints([]);
+            }
+            const inserted = result.doc.pages.filter((candidate) => result.pageIDs.includes(candidate.id));
+            const fresh = inserted.filter((candidate) => !doc.pages.some((old) => old.id === candidate.id));
+            const label = (candidate: (typeof inserted)[number]) => (candidate.role === comicRoleBackCover ? 'Back cover' : comicPageTypeInfo(candidate.type).label);
+            notifySuccess(
+              fresh.length === 0 ? 'Back cover updated' : fresh.length === 1 ? `${label(fresh[0])} inserted` : `${fresh.length} publishing pages inserted`,
+              {message: inserted.map(label).join(' · ')},
+            );
+          }}
+          onManageProfiles={() => openProfileEditor(null)}
+          onClose={() => {
+            endPick(null);
+            setInsertOpen(false);
+          }}
+        />
+      ) : null}
+      {profileEditor ? (
+        <ComicProfilesDialog
+          profiles={profiles}
+          seed={profileEditor.seed}
+          onSaved={(profile) => {
+            // The saved profile as the binding normalized it replaces its
+            // entry, or starts the list.
+            setProfiles((current) => (current.some((candidate) => candidate.id === profile.id) ? current.map((candidate) => (candidate.id === profile.id ? profile : candidate)) : [...current, profile]));
+          }}
+          onDeleted={(id) => setProfiles((current) => current.filter((candidate) => candidate.id !== id))}
+          onPickImage={startPick}
+          onClose={() => {
+            endPick(null);
+            setProfileEditor(null);
+          }}
+        />
+      ) : null}
+      {pickerPick ? (
+        <div className="comic-modal-backdrop comic-modal-top" role="dialog" aria-modal="true" aria-label="Choose an image" onClick={() => endPick(null)}>
+          <div className="comic-modal comic-modal-picker" onClick={(event) => event.stopPropagation()}>
+            <div className="comic-modal-head">
+              <h3>Choose an image</h3>
+              <button type="button" className="comic-modal-close" onClick={() => endPick(null)} aria-label="Close">×</button>
+            </div>
+            <div className="comic-modal-body">
+              <input
+                type="text"
+                value={pickQuery}
+                placeholder="Filter by id or conversation…"
+                aria-label="Filter images"
+                onChange={(event) => setPickQuery(event.target.value)}
+              />
+              {pickTray.length === 0 && pickAssets.length === 0 ? (
+                <p className="hint">
+                  {imageAssets.length === 0 && doc.unplaced.length === 0
+                    ? 'No images found — attach or generate art in the conversation first, or import image files into the art tray.'
+                    : 'No image matches that filter.'}
+                </p>
+              ) : null}
+              {pickTray.length > 0 ? (
+                <>
+                  <p className="hint">From the art tray:</p>
+                  <div className="comic-pick-grid">
+                    {pickTray.map((ref) => (
+                      <button type="button" key={ref.artifactId} className="comic-pick-item" title={`${ref.artifactId} · art tray`} onClick={() => endPick(ref)}>
+                        <img src={artifactImageURL(ref)} alt="" loading="lazy" draggable={false} />
+                        <span>{ref.artifactId.slice(0, 14)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+              {pickAssets.length > 0 ? (
+                <div className="comic-pick-grid">
+                  {pickAssets.map((asset) => (
+                    <button
+                      key={`${asset.id}-${asset.conversationId}`}
+                      type="button"
+                      className="comic-pick-item"
+                      disabled={addingIDs.includes(asset.id)}
+                      title={`${asset.id}${asset.conversationTitle ? ` · ${asset.conversationTitle}` : ''}`}
+                      onClick={() => void pickImageAsset(asset)}
+                    >
+                      <img src={asset.url} alt="" loading="lazy" draggable={false} />
+                      <span>{addingIDs.includes(asset.id) ? 'measuring…' : asset.id.slice(0, 14)}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+              {pickerError ? <div className="editor-error">{pickerError}</div> : null}
+            </div>
+          </div>
+        </div>
       ) : null}
       {publishOpen ? (
         <ComicExportDialog

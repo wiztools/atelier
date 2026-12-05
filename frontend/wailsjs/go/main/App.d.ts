@@ -50,6 +50,8 @@ export function CreateProject(arg1:string,arg2:string):Promise<main.ProjectSumma
 
 export function DefaultDocumentPaperSize():Promise<string>;
 
+export function DeleteComicProfile(arg1:string):Promise<void>;
+
 export function DeleteConversation(arg1:string):Promise<void>;
 
 export function DeleteEditOperation(arg1:string,arg2:string):Promise<void>;
@@ -103,6 +105,8 @@ export function InstallUpdate():Promise<void>;
 export function ListComicCoverPresets():Promise<Array<main.ComicCoverPreset>>;
 
 export function ListComicExports(arg1:string):Promise<Array<main.ComicExportOperation>>;
+
+export function ListComicProfiles():Promise<Array<main.ComicProfile>>;
 
 export function ListCompositionRenders(arg1:string):Promise<Array<main.CompositionRenderOperation>>;
 
@@ -297,6 +301,8 @@ export function SaveComic(arg1:main.SaveTranscriptRequest):Promise<string>;
 export function SaveComicEdit(arg1:main.SaveComicEditRequest):Promise<main.SaveComicEditResult>;
 
 export function SaveComicPDF(arg1:main.SaveTranscriptRequest):Promise<string>;
+
+export function SaveComicProfile(arg1:main.ComicProfile):Promise<main.ComicProfile>;
 
 export function SaveComposition(arg1:main.SaveTranscriptRequest):Promise<string>;
 

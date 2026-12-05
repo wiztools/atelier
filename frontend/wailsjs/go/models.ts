@@ -1535,6 +1535,7 @@ export namespace main {
 	    aspect?: string;
 	    customAspect?: number;
 	    role?: string;
+	    type?: string;
 	    alt?: string;
 	    panels: ComicPanel[];
 	    texts: ComicText[];
@@ -1549,6 +1550,7 @@ export namespace main {
 	        this.aspect = source["aspect"];
 	        this.customAspect = source["customAspect"];
 	        this.role = source["role"];
+	        this.type = source["type"];
 	        this.alt = source["alt"];
 	        this.panels = this.convertValues(source["panels"], ComicPanel);
 	        this.texts = this.convertValues(source["texts"], ComicText);
@@ -1728,6 +1730,7 @@ export namespace main {
 	    pageFormat?: string;
 	    pagePrefix?: string;
 	    includeCover: boolean;
+	    omitTranscripts?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ComicExportRequest(source);
@@ -1749,9 +1752,192 @@ export namespace main {
 	        this.pageFormat = source["pageFormat"];
 	        this.pagePrefix = source["pagePrefix"];
 	        this.includeCover = source["includeCover"];
+	        this.omitTranscripts = source["omitTranscripts"];
 	    }
 	}
 	
+	
+	
+	
+	
+	export class ComicProfileBook {
+	    series?: string;
+	    language?: string;
+	    readingDirection?: string;
+	    ageRange?: string;
+	    copyright?: string;
+	    keywords?: string;
+	    aiContent?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicProfileBook(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.series = source["series"];
+	        this.language = source["language"];
+	        this.readingDirection = source["readingDirection"];
+	        this.ageRange = source["ageRange"];
+	        this.copyright = source["copyright"];
+	        this.keywords = source["keywords"];
+	        this.aiContent = source["aiContent"];
+	    }
+	}
+	export class ComicProfileCharacter {
+	    id: string;
+	    name: string;
+	    bio?: string;
+	    portrait?: ComicMediaRef;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicProfileCharacter(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.bio = source["bio"];
+	        this.portrait = this.convertValues(source["portrait"], ComicMediaRef);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ComicProfileCreator {
+	    id: string;
+	    name: string;
+	    role: string;
+	    bio?: string;
+	    website?: string;
+	    portrait?: ComicMediaRef;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicProfileCreator(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.role = source["role"];
+	        this.bio = source["bio"];
+	        this.website = source["website"];
+	        this.portrait = this.convertValues(source["portrait"], ComicMediaRef);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ComicProfilePublisher {
+	    name: string;
+	    website?: string;
+	    about?: string;
+	    logo?: ComicMediaRef;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicProfilePublisher(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.website = source["website"];
+	        this.about = source["about"];
+	        this.logo = this.convertValues(source["logo"], ComicMediaRef);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ComicProfile {
+	    id: string;
+	    name: string;
+	    publisher: ComicProfilePublisher;
+	    creators: ComicProfileCreator[];
+	    characters: ComicProfileCharacter[];
+	    book: ComicProfileBook;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicProfile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.publisher = this.convertValues(source["publisher"], ComicProfilePublisher);
+	        this.creators = this.convertValues(source["creators"], ComicProfileCreator);
+	        this.characters = this.convertValues(source["characters"], ComicProfileCharacter);
+	        this.book = this.convertValues(source["book"], ComicProfileBook);
+	        this.updatedAt = source["updatedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	
 	
 	
