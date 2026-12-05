@@ -472,7 +472,7 @@ func comicPDFInfoFields(doc ComicDoc, now time.Time) string {
 		"/Title " + comicPDFTextString(doc.Name),
 		"/Author " + comicPDFTextString(publication.Author),
 		"/Subject " + comicPDFTextString(subject),
-		"/Keywords " + comicPDFTextString(strings.Join(comicKeywords(publication.Keywords), ", ")),
+		"/Keywords " + comicPDFTextString(strings.Join(comicCommaList(publication.Keywords), ", ")),
 		"/Creator (Atelier)",
 		"/Producer " + comicPDFTextString("Atelier "+version),
 		"/CreationDate (" + stamp + ")",

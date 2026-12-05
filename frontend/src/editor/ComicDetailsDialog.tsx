@@ -10,6 +10,7 @@ import {
   comicReadingLTR,
   comicReadingRTL,
 } from './comicModel';
+import {InfoHint} from '../ui/Hints';
 
 type Props = {
   doc: ComicDoc;
@@ -92,15 +93,37 @@ export function ComicDetailsDialog({doc, onSave, onClose}: Props) {
               <input value={pub.subtitle} onChange={(e) => setField('subtitle', e.target.value)} placeholder="e.g. Issue One" />
             </label>
 
-            <label className="comic-field">
-              <span>Author / Writer *</span>
-              <input value={pub.author} onChange={(e) => setField('author', e.target.value)} placeholder="Creator name" />
+            <div className="comic-field">
+              <div className="field-label-row">
+                <label htmlFor="comic-author">Author / Writer *</label>
+                <InfoHint
+                  label="Several authors"
+                  text="For more than one writer, separate the names with commas, as in 'Ada Lovelace, Grace Hopper'. The EPUB export lists each name as its own author; the PDF and CBZ exports keep the names as typed. Write each name as First Last — the EPUB would split 'Lovelace, Ada' into two authors."
+                />
+              </div>
+              <input
+                id="comic-author"
+                value={pub.author}
+                onChange={(e) => setField('author', e.target.value)}
+                placeholder="Creator name"
+              />
               {errors.author ? <span className="comic-field-note">{errors.author}</span> : null}
-            </label>
-            <label className="comic-field">
-              <span>Illustrator / Artist</span>
-              <input value={pub.illustrator} onChange={(e) => setField('illustrator', e.target.value)} placeholder="Optional" />
-            </label>
+            </div>
+            <div className="comic-field">
+              <div className="field-label-row">
+                <label htmlFor="comic-illustrator">Illustrator / Artist</label>
+                <InfoHint
+                  label="Several illustrators"
+                  text="For more than one illustrator, separate the names with commas, as in 'Quentin Blake, Posy Simmonds'. The EPUB export lists each name separately; the CBZ export keeps the names as typed."
+                />
+              </div>
+              <input
+                id="comic-illustrator"
+                value={pub.illustrator}
+                onChange={(e) => setField('illustrator', e.target.value)}
+                placeholder="Optional"
+              />
+            </div>
 
             <label className="comic-field">
               <span>Publisher</span>

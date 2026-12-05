@@ -1,12 +1,14 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,6 +175,85 @@ func TestComicExportProblems(t *testing.T) {
 			t.Errorf("problems missing %q:\n%s", want, joined)
 		}
 	}
+}
+
+// Author and Illustrator are comma-separated fields, and the EPUB is the one
+// format that can credit several people: each name becomes its own element
+// there, while the CBZ's single Writer and Penciller elements and the PDF's
+// /Author string keep the names as typed.
+func TestComicExportCreditsSeveralCreators(t *testing.T) {
+	doc := comicPublishReadyDoc(t, "")
+	doc.Publication.Author = "Ada Lovelace, Grace Hopper"
+	doc.Publication.Illustrator = "Quentin Blake, Posy Simmonds"
+	// A saved revision carries the identifier its first save minted.
+	if err := validateComicDoc(&doc); err != nil {
+		t.Fatalf("validateComicDoc: %v", err)
+	}
+	// Neither pack builder decodes a page; the EPUB only measures it.
+	pages := make([]comicEncodedPage, len(doc.Pages))
+	for index := range pages {
+		pages[index] = comicEncodedPage{data: []byte{0xff, 0xd8, 0xff}, width: 800, height: 1200}
+	}
+
+	epub, err := buildComicEPUB(doc, pages, time.Now())
+	if err != nil {
+		t.Fatalf("buildComicEPUB: %v", err)
+	}
+	if report := epubfxl.Check(epub); !report.Valid() {
+		t.Fatalf("epubfxl.Check errors: %v", report.Errors)
+	}
+	pkg := zipEntryText(t, epub, epubfxl.PackageEntry)
+	for _, want := range []string{
+		`<dc:creator id="author">Ada Lovelace</dc:creator>`,
+		`<dc:creator id="author-2">Grace Hopper</dc:creator>`,
+		`<dc:contributor id="illustrator">Quentin Blake</dc:contributor>`,
+		`<dc:contributor id="illustrator-2">Posy Simmonds</dc:contributor>`,
+	} {
+		if !strings.Contains(pkg, want) {
+			t.Fatalf("the package document misses %q:\n%s", want, pkg)
+		}
+	}
+
+	archive, err := buildComicCBZ(doc, pages, time.Now())
+	if err != nil {
+		t.Fatalf("buildComicCBZ: %v", err)
+	}
+	info := zipEntryText(t, archive, cbz.InfoEntry)
+	for _, want := range []string{`<Writer>Ada Lovelace, Grace Hopper</Writer>`, `<Penciller>Quentin Blake, Posy Simmonds</Penciller>`} {
+		if !strings.Contains(info, want) {
+			t.Fatalf("ComicInfo.xml misses %q:\n%s", want, info)
+		}
+	}
+
+	if fields := comicPDFInfoFields(doc, time.Now()); !strings.Contains(fields, "/Author (Ada Lovelace, Grace Hopper)") {
+		t.Fatalf("the PDF does not keep the names as typed: %s", fields)
+	}
+}
+
+// zipEntryText reads one text entry out of an in-memory archive.
+func zipEntryText(t *testing.T, archive []byte, name string) string {
+	t.Helper()
+	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		t.Fatalf("%s: the output is not a ZIP archive: %v", name, err)
+	}
+	for _, file := range reader.File {
+		if file.Name != name {
+			continue
+		}
+		rc, err := file.Open()
+		if err != nil {
+			t.Fatalf("open %s: %v", name, err)
+		}
+		defer rc.Close()
+		data, err := io.ReadAll(rc)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(data)
+	}
+	t.Fatalf("%s is not in the archive", name)
+	return ""
 }
 
 func TestComicPublishFullHandshake(t *testing.T) {

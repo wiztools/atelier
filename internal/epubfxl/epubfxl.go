@@ -54,14 +54,20 @@ const (
 // book's title is Title; Identifier is the dc:identifier the package's
 // unique-identifier attribute points at (a URN such as "urn:uuid:…").
 // Everything optional is simply omitted from the package when empty.
+//
+// Authors and Illustrators carry one name each: EPUB credits several people
+// as several elements, so a book written by two people is two entries, never
+// one joined string ("Ada Lovelace, Grace Hopper" would be a single author
+// with a comma in the name — the way every reading system would list the
+// book). The caller splits whatever combined credit it holds.
 type Metadata struct {
 	Identifier       string
 	ISBN             string // written as a second identifier, urn:isbn:<digits>
 	Title            string
 	Subtitle         string
-	Language         string // BCP 47 language tag
-	Author           string // dc:creator, role "aut"
-	Illustrator      string // dc:contributor, role "ill"
+	Language         string   // BCP 47 language tag
+	Authors          []string // one dc:creator each, role "aut"
+	Illustrators     []string // one dc:contributor each, role "ill"
 	Publisher        string
 	Description      string
 	Copyright        string // dc:rights
@@ -167,12 +173,14 @@ func (book Book) normalized() (Metadata, error) {
 	metadata := book.Metadata
 	for _, field := range []*string{
 		&metadata.Identifier, &metadata.ISBN, &metadata.Title, &metadata.Subtitle, &metadata.Language,
-		&metadata.Author, &metadata.Illustrator, &metadata.Publisher, &metadata.Description,
+		&metadata.Publisher, &metadata.Description,
 		&metadata.Copyright, &metadata.PublicationDate, &metadata.Series, &metadata.SeriesNumber,
 		&metadata.ReadingDirection,
 	} {
 		*field = strings.TrimSpace(*field)
 	}
+	metadata.Authors = trimmedNames(metadata.Authors)
+	metadata.Illustrators = trimmedNames(metadata.Illustrators)
 	switch {
 	case metadata.Identifier == "":
 		return metadata, errors.New("the EPUB needs an identifier (a urn:uuid: or urn:isbn: value)")
@@ -204,6 +212,19 @@ func (book Book) normalized() (Metadata, error) {
 		}
 	}
 	return metadata, nil
+}
+
+// trimmedNames trims each name and drops the empty ones: a blank entry — the
+// trailing comma of a hand-typed credit — must not reach the package as an
+// empty element.
+func trimmedNames(names []string) []string {
+	result := make([]string, 0, len(names))
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" {
+			result = append(result, name)
+		}
+	}
+	return result
 }
 
 // pageFile and imageFile name a page's two container files. Four digits hold
@@ -278,6 +299,16 @@ const renditionSpread = "auto"
 // EPUB 3.3 defines; Check holds a stated spread to them.
 var renditionSpreadValues = []string{"none", "landscape", "portrait", "both", "auto"}
 
+// metadataID is the id of the index-th element in a repeatable credit: the
+// bare name for the first, "base-2", "base-3"… from the second on. A
+// single-creator package therefore keeps the ids it has always carried.
+func metadataID(base string, index int) string {
+	if index == 0 {
+		return base
+	}
+	return base + "-" + strconv.Itoa(index+1)
+}
+
 // packageOPF is the package document: metadata, manifest, and spine.
 func (book Book) packageOPF() []byte {
 	metadata := book.Metadata
@@ -308,15 +339,22 @@ func (book Book) packageOPF() []byte {
 	}
 	b.WriteString(`    <dc:language>` + escapeAttr(metadata.Language) + `</dc:language>
 `)
-	if author := strings.TrimSpace(metadata.Author); author != "" {
-		b.WriteString(`    <dc:creator id="author">` + escapeText(author) + `</dc:creator>
-    <meta refines="#author" property="role" scheme="marc:relators">aut</meta>
+	// One element per name, each carrying its own id so its role refinement
+	// names that person alone — a refinement of the second author cannot point
+	// at the first one's element.
+	for _, credit := range []struct {
+		tag, role, base string
+		names           []string
+	}{
+		{"dc:creator", "aut", "author", metadata.Authors},
+		{"dc:contributor", "ill", "illustrator", metadata.Illustrators},
+	} {
+		for index, name := range credit.names {
+			id := metadataID(credit.base, index)
+			b.WriteString(`    <` + credit.tag + ` id="` + id + `">` + escapeText(name) + `</` + credit.tag + `>
+    <meta refines="#` + id + `" property="role" scheme="marc:relators">` + credit.role + `</meta>
 `)
-	}
-	if illustrator := strings.TrimSpace(metadata.Illustrator); illustrator != "" {
-		b.WriteString(`    <dc:contributor id="illustrator">` + escapeText(illustrator) + `</dc:contributor>
-    <meta refines="#illustrator" property="role" scheme="marc:relators">ill</meta>
-`)
+		}
 	}
 	for _, field := range []struct{ tag, value string }{
 		{"dc:publisher", metadata.Publisher},

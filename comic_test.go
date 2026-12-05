@@ -561,7 +561,7 @@ func TestComicCoverRolesValidate(t *testing.T) {
 	if comicCoverPage(doc, comicRoleFrontCover) != 0 || comicCoverPage(doc, comicRoleBackCover) != 1 || comicCoverPage(doc, "insert") != -1 {
 		t.Fatal("comicCoverPage did not find the covers")
 	}
-	if got := comicKeywords(" robots, space ,, "); len(got) != 2 || got[0] != "robots" || got[1] != "space" {
-		t.Fatalf("comicKeywords = %q", got)
+	if got := comicCommaList(" robots, space ,, "); len(got) != 2 || got[0] != "robots" || got[1] != "space" {
+		t.Fatalf("comicCommaList = %q", got)
 	}
 }

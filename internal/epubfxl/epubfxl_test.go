@@ -24,7 +24,8 @@ import (
 )
 
 // testBook is a three-page right-to-right comic: a cover and two numbered
-// pages, with every optional metadata field set.
+// pages, with every optional metadata field set and two names in each credit
+// — the shape CI's golden books hand to EPUBCheck.
 func testBook(direction string) Book {
 	return Book{
 		Metadata: Metadata{
@@ -33,8 +34,8 @@ func testBook(direction string) Book {
 			Title:            "No Escaping the Banana",
 			Subtitle:         "A Slippery Tale",
 			Language:         "en",
-			Author:           "Ada Lovelace",
-			Illustrator:      "Grace Hopper",
+			Authors:          []string{"Ada Lovelace", "Grace Hopper"},
+			Illustrators:     []string{"Quentin Blake", "Posy Simmonds"},
 			Publisher:        "Analytical Press",
 			Description:      "A banana escapes the bunch.\nNothing is ever simple again.",
 			Copyright:        "Copyright © 2026 Analytical Press",
@@ -266,6 +267,77 @@ func TestWriteEscapesAndDefaults(t *testing.T) {
 	if !strings.Contains(pkg, `page-progression-direction="ltr"`) || !strings.Contains(pkg, `<meta name="primary-writing-mode" content="horizontal-lr"/>`) {
 		t.Fatalf("the default direction is not ltr:\n%s", pkg)
 	}
+}
+
+// A book credited to several people carries one element per name, each with
+// its own id so its role refinement names that person alone. dc:creator is
+// repeatable for exactly this; one joined element would be a single author
+// with a comma in the name, which is how reading systems would list the book.
+func TestPackageWritesOneElementPerCreator(t *testing.T) {
+	pkg := packageDocument(t, testBook("ltr"))
+	want := `    <dc:creator id="author">Ada Lovelace</dc:creator>
+    <meta refines="#author" property="role" scheme="marc:relators">aut</meta>
+    <dc:creator id="author-2">Grace Hopper</dc:creator>
+    <meta refines="#author-2" property="role" scheme="marc:relators">aut</meta>
+    <dc:contributor id="illustrator">Quentin Blake</dc:contributor>
+    <meta refines="#illustrator" property="role" scheme="marc:relators">ill</meta>
+    <dc:contributor id="illustrator-2">Posy Simmonds</dc:contributor>
+    <meta refines="#illustrator-2" property="role" scheme="marc:relators">ill</meta>
+`
+	if !strings.Contains(pkg, want) {
+		t.Fatalf("the package does not list each name as its own element:\n%s", pkg)
+	}
+
+	// One name keeps the bare ids the package has always carried.
+	single := testBook("ltr")
+	single.Metadata.Authors = []string{"Ada Lovelace"}
+	single.Metadata.Illustrators = []string{"Grace Hopper"}
+	pkg = packageDocument(t, single)
+	for _, want := range []string{
+		`<dc:creator id="author">Ada Lovelace</dc:creator>`,
+		`<meta refines="#author" property="role" scheme="marc:relators">aut</meta>`,
+		`<dc:contributor id="illustrator">Grace Hopper</dc:contributor>`,
+		`<meta refines="#illustrator" property="role" scheme="marc:relators">ill</meta>`,
+	} {
+		if !strings.Contains(pkg, want) {
+			t.Fatalf("a single-credit package misses %q:\n%s", want, pkg)
+		}
+	}
+	if strings.Contains(pkg, `id="author-`) || strings.Contains(pkg, `id="illustrator-`) {
+		t.Fatalf("a single credit was numbered:\n%s", pkg)
+	}
+
+	// A blank entry — the trailing comma of a hand-typed credit — is dropped
+	// rather than written as an empty element, a name is escaped like any
+	// other text, and no credit at all is no element at all.
+	messy := testBook("ltr")
+	messy.Metadata.Authors = []string{"", "  ", "Studio <Beta> & Co"}
+	messy.Metadata.Illustrators = nil
+	pkg = packageDocument(t, messy)
+	if strings.Count(pkg, "<dc:creator ") != 1 || !strings.Contains(pkg, `<dc:creator id="author">Studio &lt;Beta&gt; &amp; Co</dc:creator>`) {
+		t.Fatalf("the blank entries were not dropped, or the name was not escaped:\n%s", pkg)
+	}
+	if strings.Contains(pkg, "dc:contributor") || strings.Contains(pkg, `>ill</meta>`) {
+		t.Fatalf("an empty credit list wrote an element:\n%s", pkg)
+	}
+}
+
+// packageDocument builds the book, holds it to Check, and reads back its
+// package document.
+func packageDocument(t *testing.T, book Book) string {
+	t.Helper()
+	data, err := Bytes(book)
+	if err != nil {
+		t.Fatalf("Bytes: %v", err)
+	}
+	if report := Check(data); !report.Valid() {
+		t.Fatalf("Check rejected the output: %v", report.Errors)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("zip: %v", err)
+	}
+	return readEntry(t, reader, PackageEntry)
 }
 
 // Kindle Previewer infers original-resolution from the page viewports only

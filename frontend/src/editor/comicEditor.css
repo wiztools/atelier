@@ -602,6 +602,22 @@
   gap: 10px 12px;
 }
 
+/* A field with a hover hint (InfoHint) keeps its caption in a label row the
+   way the Settings screen does — the hint beside the label, never inside it,
+   so it is not read as part of the field's name. The bare label takes the
+   caption's color from the field around it. */
+.comic-field > .field-label-row > label {
+  color: inherit;
+}
+
+/* A hint in the grid's second column opens leftward. Opening rightward, as
+   the hints do elsewhere, it would run past the edge of the modal's scroll
+   area: clipped there, and summoning a horizontal scrollbar. */
+.comic-modal-grid > :nth-child(even) .info-hint-pop {
+  left: auto;
+  right: -4px;
+}
+
 .comic-modal-foot {
   display: flex;
   justify-content: flex-end;

@@ -340,6 +340,10 @@ func buildComicEPUB(doc ComicDoc, pages []comicEncodedPage, now time.Time) ([]by
 	if normalized, ok := comicISBNValidation(pub.ISBN); ok {
 		isbn = normalized
 	}
+	// Both credits are comma-separated in the comic — the spelling the CBZ's
+	// single Writer and Penciller elements and the PDF's /Author string carry
+	// as typed — and the EPUB is the one format that credits each person
+	// separately.
 	book := epubfxl.Book{
 		Metadata: epubfxl.Metadata{
 			Identifier:       identifier,
@@ -347,15 +351,15 @@ func buildComicEPUB(doc ComicDoc, pages []comicEncodedPage, now time.Time) ([]by
 			Title:            strings.TrimSpace(doc.Name),
 			Subtitle:         pub.Subtitle,
 			Language:         pub.Language,
-			Author:           pub.Author,
-			Illustrator:      pub.Illustrator,
+			Authors:          comicCommaList(pub.Author),
+			Illustrators:     comicCommaList(pub.Illustrator),
 			Publisher:        pub.Publisher,
 			Description:      pub.Description,
 			Copyright:        rights,
 			PublicationDate:  pub.PublicationDate,
 			Series:           pub.Series,
 			SeriesNumber:     pub.SeriesNumber,
-			Keywords:         comicKeywords(pub.Keywords),
+			Keywords:         comicCommaList(pub.Keywords),
 			Modified:         now,
 			ReadingDirection: pub.ReadingDirection,
 		},

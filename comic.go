@@ -750,12 +750,13 @@ func comicPublicationFor(doc ComicDoc) ComicPublication {
 	return ComicPublication{Language: comicDefaultLanguage, ReadingDirection: comicReadingLTR}
 }
 
-// comicKeywords splits the comma-separated keywords, trimmed and empty-free.
-func comicKeywords(keywords string) []string {
+// comicCommaList splits a comma-separated field — keywords, or the names of
+// several writers or illustrators — trimmed and empty-free.
+func comicCommaList(field string) []string {
 	result := []string{}
-	for _, keyword := range strings.Split(keywords, ",") {
-		if keyword = strings.TrimSpace(keyword); keyword != "" {
-			result = append(result, keyword)
+	for _, item := range strings.Split(field, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			result = append(result, item)
 		}
 	}
 	return result
