@@ -1401,6 +1401,7 @@ ${fontDataURL ? `@font-face{font-family:"Comic Neue";src:url("${fontDataURL}") f
         pageFormat: options.pageFormat,
         includeCover: options.includeCover,
         omitTranscripts: options.omitTranscripts,
+        print: options.print ?? undefined,
       }));
       publishOpStatusRef.current = op.status;
       setPublishOp(op);

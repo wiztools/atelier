@@ -191,6 +191,10 @@
     // editor rasterized on the stage, and the last one moves the job to
     // packaging — where it waits for the runner to replay the completion
     // (completeComicExport), as Go reports it by event.
+    PlanComicPrint: (doc, settings) => {
+      (window.__atelier.planPrintCalls = window.__atelier.planPrintCalls || []).push(settings);
+      return {sheets: ['Sheet 1 front: [4 | 1]', 'Sheet 1 back: [2 | 3]'], files: ['starlight-runner-print.pdf'], warnings: [], blanks: 0};
+    },
     ChooseComicExportFolder: () => '/Users/ana/Desktop/starlight-runner',
     SubmitComicExport: (req) => {
       const pages = (window.__atelier.lastComicSave && window.__atelier.lastComicSave.doc.pages) || [];

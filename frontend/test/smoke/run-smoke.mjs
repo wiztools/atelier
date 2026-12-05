@@ -294,7 +294,13 @@ const SCENARIO = [
   // and hands the PNGs back one by one, and the completion is replayed the
   // way Go reports it.
   ['comic-publish-open', `__smoke.click('.comic-toolbar button', 'Publish…') && __smoke.waitFor('#comic-export-title')`, 600],
-  ['comic-publish-options', `__smoke.check('Submission Files', '.comic-modal') && __smoke.check('Read the lettering to screen readers', false, '.comic-modal')`, 400],
+  ['comic-publish-options', `__smoke.check('Print PDF', true, '.comic-modal') && __smoke.check('Submission Files', true, '.comic-modal') && __smoke.check('Read the lettering to screen readers', false, '.comic-modal')`, 400],
+  ['comic-print-settings', `(async () => {
+    if (!await __smoke.waitFor('.comic-print-sheets li')) return false;
+    if (!__smoke.field('Printer', 'manual', '.comic-modal')) return false;
+    return __smoke.waitFor(() => (window.__atelier.planPrintCalls || []).some((s) => s.duplex === 'manual')
+      && document.querySelectorAll('.comic-print-sheets li').length === 2);
+  })()`, 400],
   ['comic-export-folder', `(async () => {
     if (!__smoke.click('.comic-modal button', 'Choose…')) return false;
     return __smoke.waitFor(() => __smoke.fieldValue('Output Folder', '.comic-modal') === '/Users/ana/Desktop/starlight-runner');
@@ -312,7 +318,7 @@ const SCENARIO = [
     if (!job || job.op.status !== 'completed') return false;
     const request = job.request;
     const coverPage = window.__atelier.lastComicSave.doc.pages[0].id;
-    return request.formats.join(',') === 'epub,pdf,metadata' && request.omitTranscripts === true
+    return request.formats.join(',') === 'epub,pdf,print,metadata' && request.print && request.print.duplex === 'manual' && request.omitTranscripts === true
       && job.pages.map((page) => page.renderID).join('|') === 'crend_smoke_1|crend_smoke_2|crend_smoke_3'
       && job.pages.every((page) => page.width === 1655 && page.height === 2560 && page.bytes > 1000)
       && __smoke.find('.comic-export-status strong', 'Export complete') !== null
@@ -591,6 +597,7 @@ const IN_PAGE_HELPERS = `window.__smoke = {
     const written = [
       ['epub', base + '.epub', 812345],
       ['pdf', base + '.pdf', 1204882],
+      ['print', base + '-print-fronts.pdf', 904882],
       ['metadata', base + '-metadata.json', 640],
       ['description', base + '-description.md', 412],
       ['validation', base + '-validation.json', 1208],

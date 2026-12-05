@@ -2,9 +2,12 @@ import {useEffect, useMemo, useState} from 'react';
 import {
   CancelComicExport,
   ChooseComicExportFolder,
+  DefaultDocumentPaperSize,
   ListComicCoverPresets,
+  PlanComicPrint,
   RevealFile,
 } from '../../wailsjs/go/main/App';
+import {InfoHint} from '../ui/Hints';
 import {main} from '../../wailsjs/go/models';
 import {
   ComicDoc,
@@ -28,6 +31,8 @@ export type ComicPublishOptions = {
   // True leaves each story page's lettering out of the EPUB's image
   // descriptions (the dialog's checkbox is "include", the request's "omit").
   omitTranscripts: boolean;
+  // The Print PDF settings; null when that format is unticked.
+  print: main.ComicPrintSettings | null;
 };
 
 type Props = {
@@ -43,6 +48,7 @@ type Props = {
 const FORMAT_ITEMS: Array<{id: string; label: string; hint: string}> = [
   {id: 'epub', label: 'EPUB 3 (Fixed-Layout)', hint: 'Amazon Kindle, Apple Books, Google Play Books, Kobo, standard e-readers'},
   {id: 'pdf', label: 'Digital PDF', hint: 'Vector lettering with embedded Comic Neue font and metadata'},
+  {id: 'print', label: 'Print PDF', hint: 'Booklets and single pages for a desk printer, or a print-shop file with bleed and crop marks'},
   {id: 'cbz', label: 'CBZ Archive', hint: 'Numbered page images + ComicInfo.xml for comic readers'},
   {id: 'pages', label: 'Page Images Folder', hint: 'Individual numbered JPEG or PNG page files'},
   {id: 'cover', label: 'Store Cover Image', hint: 'Front cover sized to a bookstore preset'},
@@ -50,6 +56,66 @@ const FORMAT_ITEMS: Array<{id: string; label: string; hint: string}> = [
 ];
 
 const LAST_DIR_KEY = 'atelier.comicExport.lastDir';
+const PRINT_KEY = 'atelier.comicExport.print';
+
+const PAPER_OPTIONS: Array<[string, string]> = [
+  ['letter', 'US Letter'],
+  ['a4', 'A4'],
+  ['tabloid', 'Tabloid (11 × 17″)'],
+  ['a3', 'A3'],
+];
+const BLEED_OPTIONS: Array<[string, string]> = [
+  ['none', 'None'],
+  ['eighth-inch', '⅛″ (3.175 mm)'],
+  ['3mm', '3 mm'],
+];
+const LAYOUT_OPTIONS: Array<[string, string]> = [
+  ['booklet', 'Booklet'],
+  ['single', 'Single pages'],
+  ['shop', 'Print shop'],
+];
+
+function defaultPrintSettings(paper: string): main.ComicPrintSettings {
+  return main.ComicPrintSettings.createFrom({
+    layout: 'booklet',
+    duplex: 'auto',
+    paper,
+    fit: 'fit',
+    marginInches: 0.25,
+    reverseBacks: false,
+    rotateBacks: false,
+    bleed: 'eighth-inch',
+    cropMarks: true,
+    separateCover: false,
+  });
+}
+
+// The remembered settings, read fail-soft; null when nothing usable is stored.
+function readRememberedPrint(): main.ComicPrintSettings | null {
+  try {
+    const raw = window.localStorage.getItem(PRINT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return main.ComicPrintSettings.createFrom({...defaultPrintSettings('letter'), ...parsed});
+  } catch {
+    return null;
+  }
+}
+
+function duplexHint(settings: main.ComicPrintSettings): string {
+  if (settings.duplex === 'manual') {
+    return 'Print the test sheet first: print FRONT, put the sheet back in the tray, print BACK. If BACK comes out upside down, tick "Turn the backs upside down". If the backs land in the wrong order on a longer job, tick "Reverse the backs\' order".';
+  }
+  if (settings.duplex === 'single-sided') return 'Prints one side of each sheet';
+  return settings.layout === 'booklet'
+    ? 'Choose "flip on short edge" in the print dialog'
+    : 'Choose "flip on long edge" in the print dialog';
+}
+
+function asList(value: string[] | null | undefined): string[] {
+  return Array.isArray(value) ? value : [];
+}
 
 function formatBytes(bytes: number): string {
   if (!bytes || bytes < 1024) return `${bytes || 0} B`;
@@ -81,6 +147,70 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
   // unless the user turns it off.
   const [transcripts, setTranscripts] = useState(true);
   const [presets, setPresets] = useState<main.ComicCoverPreset[]>([]);
+  const [print, setPrint] = useState<main.ComicPrintSettings>(() => readRememberedPrint() ?? defaultPrintSettings('letter'));
+  const [printPreview, setPrintPreview] = useState<main.ComicPrintPreview | null>(null);
+  const [printError, setPrintError] = useState('');
+  const printOn = formats.includes('print');
+
+  // With nothing remembered, the paper starts at the machine's region.
+  useEffect(() => {
+    let remembered = false;
+    try {
+      remembered = window.localStorage.getItem(PRINT_KEY) !== null;
+    } catch {
+      // ignore storage failure
+    }
+    if (remembered) return;
+    let live = true;
+    Promise.resolve(DefaultDocumentPaperSize())
+      .then((paper) => {
+        if (live && (paper === 'letter' || paper === 'a4')) setPrint((prev) => ({...prev, paper}) as main.ComicPrintSettings);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const updatePrint = (patch: Partial<main.ComicPrintSettings>) => {
+    setPrint((prev) => {
+      const next = {...prev, ...patch} as main.ComicPrintSettings;
+      if (next.layout === 'booklet' && next.duplex === 'single-sided') next.duplex = 'auto';
+      try {
+        window.localStorage.setItem(PRINT_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage failure
+      }
+      return next;
+    });
+  };
+
+  // The sheet-by-sheet preview, re-planned shortly after each change.
+  useEffect(() => {
+    if (!printOn) {
+      setPrintPreview(null);
+      setPrintError('');
+      return;
+    }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      Promise.resolve(PlanComicPrint(main.ComicDoc.createFrom(doc), main.ComicPrintSettings.createFrom(print)))
+        .then((preview) => {
+          if (!live) return;
+          setPrintPreview(preview);
+          setPrintError('');
+        })
+        .catch((err) => {
+          if (!live) return;
+          setPrintPreview(null);
+          setPrintError(String((err && err.message) || err));
+        });
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [printOn, doc, print]);
 
   useEffect(() => {
     ListComicCoverPresets()
@@ -137,8 +267,15 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
     if (formats.includes('cover') && comicCoverIndex(doc, comicRoleFrontCover) < 0) {
       problems.push('the cover export needs a page marked as the front cover (set it in the Page inspector)');
     }
-    return {problems, warnings: base.warnings};
-  }, [doc, formats, outputDir]);
+    if (formats.includes('print') && printError) {
+      problems.push(printError);
+    }
+    const warnings = [...base.warnings];
+    if (formats.includes('print') && printPreview) {
+      warnings.push(...asList(printPreview.warnings));
+    }
+    return {problems, warnings};
+  }, [doc, formats, outputDir, printError, printPreview]);
 
   const selectedPreset = presets.find((p) => p.name === coverPreset);
   const needsRaster = formats.includes('epub') || formats.includes('cbz') || formats.includes('pages');
@@ -159,6 +296,7 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
       pageFormat,
       includeCover,
       omitTranscripts: !transcripts,
+      print: printOn ? main.ComicPrintSettings.createFrom(print) : null,
     });
   };
 
@@ -228,6 +366,127 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
               ))}
             </div>
           </div>
+
+          {printOn ? (
+            <div className="comic-export-section">
+              <strong>Print PDF</strong>
+              <div className="comic-format-list" role="radiogroup" aria-label="Print layout">
+                {LAYOUT_OPTIONS.map(([id, label]) => (
+                  <label key={id} className="comic-check-inline">
+                    <input
+                      type="radio"
+                      name="comic-print-layout"
+                      checked={print.layout === id}
+                      disabled={isRunning}
+                      onChange={() => updatePrint({layout: id})}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="comic-modal-grid">
+                {print.layout !== 'shop' ? (
+                  <div className="comic-field">
+                    <span className="field-label-row">
+                      <label htmlFor="comic-print-duplex">Printer</label>
+                      <InfoHint label="Printer help" text={duplexHint(print)} />
+                    </span>
+                    <select
+                      id="comic-print-duplex"
+                      value={print.duplex}
+                      disabled={isRunning}
+                      onChange={(e) => updatePrint({duplex: e.target.value})}
+                    >
+                      <option value="auto">Prints both sides automatically</option>
+                      <option value="manual">Prints one side at a time (manual)</option>
+                      <option value="single-sided" disabled={print.layout === 'booklet'}>Single-sided</option>
+                    </select>
+                  </div>
+                ) : null}
+                <label className="comic-field">
+                  <span>Paper</span>
+                  <select value={print.paper} disabled={isRunning} onChange={(e) => updatePrint({paper: e.target.value})}>
+                    {PAPER_OPTIONS.map(([id, label]) => (
+                      <option key={id} value={id}>{label}</option>
+                    ))}
+                  </select>
+                </label>
+                {print.layout !== 'shop' ? (
+                  <label className="comic-field">
+                    <span>Fit</span>
+                    <select value={print.fit} disabled={isRunning} onChange={(e) => updatePrint({fit: e.target.value})}>
+                      <option value="fit">Fit</option>
+                      <option value="fill">Fill</option>
+                      <option value="actual">Actual size</option>
+                    </select>
+                  </label>
+                ) : null}
+                {print.layout !== 'shop' ? (
+                  <label className="comic-field">
+                    <span>Margin (inches)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={0.5}
+                      step={0.05}
+                      value={print.marginInches}
+                      disabled={isRunning}
+                      onChange={(e) => updatePrint({marginInches: Number(e.target.value)})}
+                    />
+                  </label>
+                ) : null}
+                {print.layout === 'shop' ? (
+                  <label className="comic-field">
+                    <span>Bleed</span>
+                    <select value={print.bleed} disabled={isRunning} onChange={(e) => updatePrint({bleed: e.target.value})}>
+                      {BLEED_OPTIONS.map(([id, label]) => (
+                        <option key={id} value={id}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+              </div>
+              {print.layout !== 'shop' && print.duplex === 'manual' ? (
+                <>
+                  <label className="comic-check-inline">
+                    <input type="checkbox" checked={Boolean(print.reverseBacks)} disabled={isRunning} onChange={(e) => updatePrint({reverseBacks: e.target.checked})} />
+                    <span>Reverse the backs’ order</span>
+                  </label>
+                  <label className="comic-check-inline">
+                    <input type="checkbox" checked={Boolean(print.rotateBacks)} disabled={isRunning} onChange={(e) => updatePrint({rotateBacks: e.target.checked})} />
+                    <span>Turn the backs upside down</span>
+                  </label>
+                </>
+              ) : null}
+              {print.layout === 'shop' ? (
+                <>
+                  <label className="comic-check-inline">
+                    <input type="checkbox" checked={print.cropMarks} disabled={isRunning} onChange={(e) => updatePrint({cropMarks: e.target.checked})} />
+                    <span>Crop marks</span>
+                  </label>
+                  <label className="comic-check-inline">
+                    <input type="checkbox" checked={Boolean(print.separateCover)} disabled={isRunning} onChange={(e) => updatePrint({separateCover: e.target.checked})} />
+                    <span>Covers as a separate file</span>
+                  </label>
+                </>
+              ) : null}
+              {printPreview ? (
+                <div className="comic-print-preview">
+                  <span>Preview</span>
+                  <ul className="comic-print-sheets">
+                    {asList(printPreview.sheets).map((line, index) => (
+                      <li key={index}>{line}</li>
+                    ))}
+                  </ul>
+                  <ul className="comic-print-files">
+                    {asList(printPreview.files).map((name) => (
+                      <li key={name}>{name}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
 
           {formats.includes('epub') ? (
             <label className="comic-check-inline" title="The words a screen reader would otherwise miss on a page that is one image. Your own alt text on a page always comes first; this adds what the lettering says">
