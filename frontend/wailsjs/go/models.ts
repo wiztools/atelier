@@ -1715,6 +1715,36 @@ export namespace main {
 		}
 	}
 	
+	export class ComicPrintSettings {
+	    layout: string;
+	    duplex: string;
+	    paper: string;
+	    fit: string;
+	    marginInches: number;
+	    reverseBacks?: boolean;
+	    rotateBacks?: boolean;
+	    bleed: string;
+	    cropMarks: boolean;
+	    separateCover?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicPrintSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.layout = source["layout"];
+	        this.duplex = source["duplex"];
+	        this.paper = source["paper"];
+	        this.fit = source["fit"];
+	        this.marginInches = source["marginInches"];
+	        this.reverseBacks = source["reverseBacks"];
+	        this.rotateBacks = source["rotateBacks"];
+	        this.bleed = source["bleed"];
+	        this.cropMarks = source["cropMarks"];
+	        this.separateCover = source["separateCover"];
+	    }
+	}
 	export class ComicExportRequest {
 	    conversationId: string;
 	    artifactId: string;
@@ -1731,6 +1761,7 @@ export namespace main {
 	    pagePrefix?: string;
 	    includeCover: boolean;
 	    omitTranscripts?: boolean;
+	    print?: ComicPrintSettings;
 	
 	    static createFrom(source: any = {}) {
 	        return new ComicExportRequest(source);
@@ -1753,12 +1784,50 @@ export namespace main {
 	        this.pagePrefix = source["pagePrefix"];
 	        this.includeCover = source["includeCover"];
 	        this.omitTranscripts = source["omitTranscripts"];
+	        this.print = this.convertValues(source["print"], ComicPrintSettings);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	
 	
 	
 	
+	
+	export class ComicPrintPreview {
+	    sheets: string[];
+	    files: string[];
+	    warnings: string[];
+	    blanks: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ComicPrintPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sheets = source["sheets"];
+	        this.files = source["files"];
+	        this.warnings = source["warnings"];
+	        this.blanks = source["blanks"];
+	    }
+	}
 	
 	export class ComicProfileBook {
 	    series?: string;

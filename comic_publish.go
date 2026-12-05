@@ -36,6 +36,7 @@ import (
 	"sync"
 	"time"
 
+	"atelier/internal/document"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -43,6 +44,7 @@ import (
 const (
 	comicFormatEPUB     = "epub"
 	comicFormatPDF      = "pdf"
+	comicFormatPrint    = "print"
 	comicFormatCBZ      = "cbz"
 	comicFormatPages    = "pages"
 	comicFormatCover    = "cover"
@@ -50,7 +52,7 @@ const (
 )
 
 // comicExportFormats orders the formats for pickers and error text.
-var comicExportFormats = []string{comicFormatEPUB, comicFormatPDF, comicFormatCBZ, comicFormatPages, comicFormatCover, comicFormatMetadata}
+var comicExportFormats = []string{comicFormatEPUB, comicFormatPDF, comicFormatPrint, comicFormatCBZ, comicFormatPages, comicFormatCover, comicFormatMetadata}
 
 // Job states. The job waits for the editor's page images, packages them,
 // publishes them, and ends in one of three ways.
@@ -121,6 +123,9 @@ type ComicExportRequest struct {
 	// descriptions. An export voices it by default: a screen reader reads the
 	// words the page shows, after the page's own description.
 	OmitTranscripts bool `json:"omitTranscripts,omitempty"`
+	// Print is the Print PDF format's layout and printer setup; nil takes the
+	// defaults.
+	Print *ComicPrintSettings `json:"print,omitempty"`
 }
 
 // ComicExportRender is one page image the editor must supply: which page, at
@@ -409,6 +414,7 @@ type comicExportPlan struct {
 	targets    []string // relative to the output folder
 	warnings   []string
 	coverIndex int
+	print      *comicPrintPlan // set when the print format is requested
 }
 
 // planComicExport lays the export out: the page renders (every page, plus
@@ -476,6 +482,25 @@ func planComicExport(doc ComicDoc, req ComicExportRequest) (comicExportPlan, err
 	}
 	if comicHasFormat(req.Formats, comicFormatPDF) {
 		plan.targets = append(plan.targets, plan.base+".pdf")
+	}
+	if comicHasFormat(req.Formats, comicFormatPrint) {
+		var settings ComicPrintSettings
+		if req.Print != nil {
+			settings = *req.Print
+		}
+		settings, err := normalizeComicPrintSettings(settings, document.DefaultPaperSize())
+		if err != nil {
+			return plan, err
+		}
+		printPlan, err := planComicPrint(doc, settings)
+		if err != nil {
+			return plan, err
+		}
+		plan.print = &printPlan
+		plan.warnings = append(plan.warnings, printPlan.Warnings...)
+		for _, file := range printPlan.Files {
+			plan.targets = append(plan.targets, plan.base+file.Suffix+".pdf")
+		}
 	}
 	if comicHasFormat(req.Formats, comicFormatCBZ) {
 		plan.targets = append(plan.targets, plan.base+".cbz")
@@ -640,6 +665,9 @@ func (a *App) SubmitComicExport(req ComicExportRequest) (ComicExportOperation, e
 		initialStage = comicFormatPDF
 		if !comicHasFormat(req.Formats, comicFormatPDF) {
 			initialStage = comicFormatMetadata
+			if comicHasFormat(req.Formats, comicFormatPrint) {
+				initialStage = comicFormatPrint
+			}
 		}
 	}
 	run := &comicExportRun{
@@ -924,4 +952,45 @@ func (a *App) cancelComicExports() {
 	for _, run := range runs {
 		run.cancel()
 	}
+}
+
+// ComicPrintPreview is the Print PDF dialog's preview: what the layout
+// produces for the book as it stands, saved or not.
+type ComicPrintPreview struct {
+	Sheets   []string `json:"sheets"`
+	Files    []string `json:"files"`
+	Warnings []string `json:"warnings"`
+	Blanks   int      `json:"blanks"`
+}
+
+// PlanComicPrint lays the in-memory book out for the dialog's preview. It
+// takes the document rather than a saved revision so the preview follows
+// unsaved edits; the export itself still pins a saved revision.
+func (a *App) PlanComicPrint(doc ComicDoc, settings ComicPrintSettings) (ComicPrintPreview, error) {
+	// Validation defaults an empty name; the file names follow the name as
+	// typed, like the export's.
+	name := doc.Name
+	if err := validateComicDoc(&doc); err != nil {
+		return ComicPrintPreview{}, err
+	}
+	settings, err := normalizeComicPrintSettings(settings, document.DefaultPaperSize())
+	if err != nil {
+		return ComicPrintPreview{}, err
+	}
+	plan, err := planComicPrint(doc, settings)
+	if err != nil {
+		return ComicPrintPreview{}, err
+	}
+	base := sanitizeFilename(name)
+	if base == "" {
+		base = "comic"
+	}
+	preview := ComicPrintPreview{Sheets: comicPrintPreview(doc, plan), Files: []string{}, Warnings: plan.Warnings, Blanks: plan.Blanks}
+	if preview.Warnings == nil {
+		preview.Warnings = []string{}
+	}
+	for _, file := range plan.Files {
+		preview.Files = append(preview.Files, base+file.Suffix+".pdf")
+	}
+	return preview, nil
 }

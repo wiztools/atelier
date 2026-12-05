@@ -250,6 +250,8 @@ export function LoadUIState():Promise<main.UIState>;
 
 export function MoveConversationToProject(arg1:string,arg2:string):Promise<main.ConversationSummary>;
 
+export function PlanComicPrint(arg1:main.ComicDoc,arg2:main.ComicPrintSettings):Promise<main.ComicPrintPreview>;
+
 export function PurgeArchivedConversations():Promise<main.PurgeArchivedResult>;
 
 export function RandomEmptyStatePrompt():Promise<main.EmptyStatePrompt>;

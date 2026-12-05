@@ -5,12 +5,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -652,5 +656,136 @@ exit 1
 	}
 	if _, _, err := runLocalEPUBCheck(context.Background(), failScript, "book.epub"); err == nil || !strings.Contains(err.Error(), "RSC-005") {
 		t.Fatalf("failScript err = %v, want RSC-005", err)
+	}
+}
+
+func TestPlanComicExportPrintTargets(t *testing.T) {
+	doc := printTestDoc(8, true)
+	doc.Name = "Booklet"
+	for i := range doc.Pages {
+		doc.Pages[i].ID = fmt.Sprintf("p%d", i)
+	}
+	doc.Pages[0].Role = comicRoleFrontCover
+	plan := func(settings *ComicPrintSettings) (comicExportPlan, error) {
+		return planComicExport(doc, ComicExportRequest{Formats: []string{comicFormatPrint}, Print: settings})
+	}
+
+	got, err := plan(&ComicPrintSettings{Layout: comicPrintLayoutBooklet, Duplex: comicPrintDuplexAuto})
+	if err != nil || !reflect.DeepEqual(got.targets, []string{"Booklet-print.pdf"}) {
+		t.Fatalf("booklet/auto targets = %v, %v", got.targets, err)
+	}
+	if len(got.renders) != 0 {
+		t.Fatalf("print alone asked for %d page renders", len(got.renders))
+	}
+
+	got, err = plan(&ComicPrintSettings{Layout: comicPrintLayoutBooklet, Duplex: comicPrintDuplexManual})
+	want := []string{"Booklet-print-fronts.pdf", "Booklet-print-backs.pdf", "Booklet-print-test.pdf"}
+	if err != nil || !reflect.DeepEqual(got.targets, want) {
+		t.Fatalf("manual targets = %v, %v", got.targets, err)
+	}
+
+	got, err = plan(&ComicPrintSettings{Layout: comicPrintLayoutShop, SeparateCover: true})
+	want = []string{"Booklet-shop.pdf", "Booklet-shop-cover.pdf"}
+	if err != nil || !reflect.DeepEqual(got.targets, want) {
+		t.Fatalf("shop targets = %v, %v", got.targets, err)
+	}
+	if got.print == nil || len(got.print.Warnings) == 0 {
+		t.Fatalf("expected print warnings on the plan: %+v", got.print)
+	}
+	for _, warning := range got.print.Warnings {
+		if !slices.Contains(got.warnings, warning) {
+			t.Fatalf("print warning %q missing from plan warnings %v", warning, got.warnings)
+		}
+	}
+
+	got, err = plan(nil)
+	if err != nil || len(got.targets) != 1 || got.print == nil || got.print.Files[0].Suffix != "-print" {
+		t.Fatalf("default settings: %v, %+v, %v", got.targets, got.print, err)
+	}
+
+	if _, err := plan(&ComicPrintSettings{Layout: comicPrintLayoutBooklet, Duplex: comicPrintDuplexSingle}); err == nil {
+		t.Fatal("an invalid setting must fail the plan")
+	}
+}
+
+func TestPlanComicPrintBinding(t *testing.T) {
+	app := NewApp()
+	doc := printTestDoc(8, false)
+	doc.Name = "My Comic"
+	for i := range doc.Pages {
+		doc.Pages[i].ID = fmt.Sprintf("p%d", i)
+	}
+	preview, err := app.PlanComicPrint(doc, ComicPrintSettings{Layout: comicPrintLayoutBooklet, Duplex: comicPrintDuplexAuto, Paper: comicPrintPaperLetter})
+	if err != nil {
+		t.Fatalf("PlanComicPrint: %v", err)
+	}
+	if len(preview.Sheets) != 4 || !reflect.DeepEqual(preview.Files, []string{"My Comic-print.pdf"}) {
+		t.Fatalf("preview = %+v", preview)
+	}
+	doc.Name = ""
+	preview, _ = app.PlanComicPrint(doc, ComicPrintSettings{Layout: comicPrintLayoutBooklet, Duplex: comicPrintDuplexAuto})
+	if !reflect.DeepEqual(preview.Files, []string{"comic-print.pdf"}) {
+		t.Fatalf("unnamed doc files = %v", preview.Files)
+	}
+	if _, err := app.PlanComicPrint(doc, ComicPrintSettings{Layout: comicPrintLayoutBooklet, Duplex: comicPrintDuplexSingle}); err == nil {
+		t.Fatal("booklet + single-sided must return the normalization error")
+	}
+}
+
+func TestExecuteComicExportPrint(t *testing.T) {
+	config := editTestHome(t)
+	doc := comicPublishReadyDoc(t, "")
+	artifactID := savePublishFixture(t, config.Storage, doc)
+	outDir := t.TempDir()
+	app := NewApp()
+	settings := ComicPrintSettings{Layout: comicPrintLayoutBooklet, Duplex: comicPrintDuplexManual, Paper: comicPrintPaperLetter}
+
+	op, err := app.SubmitComicExport(ComicExportRequest{
+		ConversationID: "conv_pub", ArtifactID: artifactID,
+		Formats: []string{comicFormatPrint, comicFormatMetadata}, OutputDir: outDir, BaseName: "pr",
+		Print: &settings,
+	})
+	if err != nil {
+		t.Fatalf("SubmitComicExport: %v", err)
+	}
+	if op.Expected != 0 || op.Status != comicExportPackaging || op.Stage != comicFormatPrint {
+		t.Fatalf("a print-only export needs no page renders and starts at the print stage: %+v", op)
+	}
+	done := waitForComicExport(t, app, "conv_pub", op.ID)
+	if done.Status != comicExportCompleted {
+		t.Fatalf("final = %q (%s)", done.Status, done.Error)
+	}
+	for _, name := range []string{"pr-print-fronts.pdf", "pr-print-backs.pdf", "pr-print-test.pdf"} {
+		raw, err := os.ReadFile(filepath.Join(outDir, name))
+		if err != nil || !bytes.HasPrefix(raw, []byte("%PDF-")) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	normalized, _ := normalizeComicPrintSettings(settings, "")
+	printPlan, _ := planComicPrint(doc, normalized)
+	sheets := 0
+	for _, file := range printPlan.Files {
+		sheets += len(file.Sheets)
+	}
+	var report comicValidationReport
+	raw, err := os.ReadFile(filepath.Join(outDir, "pr-validation.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatal(err)
+	}
+	wantSummary := fmt.Sprintf("3 files, %d sheets", sheets)
+	found := false
+	for _, check := range report.Checks {
+		if check.Name == "Print PDF render" {
+			found = true
+			if check.Status != comicCheckPassed || check.Summary != wantSummary {
+				t.Fatalf("check = %+v, want summary %q", check, wantSummary)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no Print PDF render check in %+v", report.Checks)
 	}
 }

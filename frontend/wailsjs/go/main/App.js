@@ -498,6 +498,10 @@ export function MoveConversationToProject(arg1, arg2) {
   return window['go']['main']['App']['MoveConversationToProject'](arg1, arg2);
 }
 
+export function PlanComicPrint(arg1, arg2) {
+  return window['go']['main']['App']['PlanComicPrint'](arg1, arg2);
+}
+
 export function PurgeArchivedConversations() {
   return window['go']['main']['App']['PurgeArchivedConversations']();
 }

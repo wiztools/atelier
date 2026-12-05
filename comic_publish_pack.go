@@ -211,6 +211,65 @@ func (a *App) packageComicExport(ctx context.Context, run *comicExportRun) ([]co
 		staged = append(staged, comicStagedOutput{name: name, path: target, kind: comicFormatPDF})
 	}
 
+	if comicHasFormat(run.request.Formats, comicFormatPrint) && run.plan.print != nil {
+		totalSheets := 0
+		for _, file := range run.plan.print.Files {
+			totalSheets += len(file.Sheets)
+		}
+		doneSheets := 0
+		for _, printFile := range run.plan.print.Files {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, nil, err
+			}
+			baseDone := doneSheets
+			a.updateComicExport(run, func(op *ComicExportOperation) {
+				op.Status = comicExportPackaging
+				op.Stage = "print"
+				op.Done = baseDone
+				op.Total = totalSheets
+			})
+			name := run.plan.base + printFile.Suffix + ".pdf"
+			target := filepath.Join(outDir, name)
+			file, err := os.Create(target)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			renderErr := writeComicPrintPDF(ctx, run.config, run.doc, printFile, file, ComicPDFRenderOptions{
+				Progress: func(stage string, done, total int) {
+					if stage != "sheets" {
+						return
+					}
+					a.updateComicExport(run, func(op *ComicExportOperation) {
+						op.Status = comicExportPackaging
+						op.Stage = "print"
+						op.Done = baseDone + done
+						op.Total = totalSheets
+					})
+				},
+			})
+			closeErr := file.Close()
+			if renderErr != nil {
+				return nil, nil, nil, fmt.Errorf("building print PDF: %w", renderErr)
+			}
+			if closeErr != nil {
+				return nil, nil, nil, closeErr
+			}
+			doneSheets += len(printFile.Sheets)
+			staged = append(staged, comicStagedOutput{name: name, path: target, kind: comicFormatPrint})
+		}
+		fileWord, sheetWord := "files", "sheets"
+		if len(run.plan.print.Files) == 1 {
+			fileWord = "file"
+		}
+		if totalSheets == 1 {
+			sheetWord = "sheet"
+		}
+		checks = append(checks, comicValidationCheck{
+			Name: "Print PDF render", Status: comicCheckPassed,
+			Summary: fmt.Sprintf("%d %s, %d %s", len(run.plan.print.Files), fileWord, totalSheets, sheetWord),
+		})
+	}
+
 	if comicHasFormat(run.request.Formats, comicFormatCBZ) {
 		pages, err := loadJPEGs("cbz")
 		if err != nil {
