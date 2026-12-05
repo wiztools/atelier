@@ -10,8 +10,13 @@
 // opens, the composer seeds a two-clip draft whose renders the runner
 // completes by replaying atelier:composition-op (or, for ＋ Audio, a
 // one-segment audio mix the session exports and downloads), and the search
-// returns the wire shape ({conversation, titleMatched, matches}). Extend a
-// fixture when the session grows a step that needs it.
+// returns the wire shape ({conversation, titleMatched, matches}), the composer
+// seeds a two-clip draft whose renders the runner completes by replaying
+// atelier:composition-op (or, for ＋ Audio, a one-segment audio mix the session
+// exports and downloads), and the comic editor opens on the blank draft
+// SeedComic builds, with the conversation's image to add to its art tray and
+// one saved publishing profile. Extend a fixture when the session grows a step
+// that needs it.
 (() => {
   const at = (day) => `2026-11-0${day}T10:00:00Z`;
   const conversations = [
@@ -28,6 +33,29 @@
   const libraryAssets = [
     {id: 'ast_0123456789abcdef', name: 'clip.mp4', conversationId: 'conv_beta', conversationTitle: 'Poster draft', kind: 'video', mimeType: 'video/mp4', url: '/atelier-artifact/lib_1/assets/ast_0123456789abcdef.mp4', originTurnId: '', role: 'upload', createdAt: at(3)},
   ];
+  // The comic editor's world. ＋ New comic opens the draft Go's seedComicDoc
+  // builds — one blank page in the comic format, nothing in the art tray, no
+  // publication metadata — and the conversation's image measures through
+  // ResolveComicMedia the way the tray's picker and the dialogs' image grid
+  // resolve it. One publishing profile is saved, so Book Details has one to
+  // fill from and the session can rename, save, and delete it. The ids are
+  // fixed because the session's snapshots show them; the editor's own ids
+  // (the page, the panel, the lettering it adds) are minted at random and
+  // the runner normalizes them.
+  const comicImage = (id) => ({artifactId: id, conversationId: 'conv_alpha', path: `/Users/ana/.atelier/history/conv_alpha/${id}.png`, mimeType: 'image/png', kind: 'image', width: 1024, height: 1024});
+  const comicSeedDoc = {
+    schemaVersion: 3, name: 'Untitled comic',
+    pages: [{id: 'cpg_0123456789abcdef01234567', panels: [], texts: []}],
+    unplaced: [],
+    style: {gutter: 0.02, border: 0.004},
+  };
+  const comicProfiles = [{
+    id: 'cpr_0123456789abcdef01234567', name: 'Northlight Press', updatedAt: at(2),
+    publisher: {name: 'Northlight Press', website: 'https://northlight.example', about: 'A small press for dusk stories.'},
+    creators: [{id: 'cpc_0123456789abcdef01234567', name: 'Ada Lovelace', role: 'author', bio: 'Writes science-fiction comics in Edinburgh.', website: 'https://ada.example', portrait: comicImage('img_0123456789abcdef')}],
+    characters: [{id: 'cch_0123456789abcdef01234567', name: 'Runner', bio: 'The runner who finds the door.', portrait: comicImage('img_0123456789abcdef')}],
+    book: {series: 'Starlight', language: 'en', readingDirection: 'ltr', ageRange: 'Teen', copyright: '© {year} Ada Lovelace', keywords: 'runner, dusk', aiContent: ''},
+  }];
   const run = {
     status: 'completed', durationMs: 7300,
     steps: [
@@ -88,7 +116,7 @@
   const calls = [];
   const saves = [];
   window.__atelier = {
-    calls, listeners, saves, lastStream: null, lastRender: null, lastRenderId: null, seed: 'video',
+    calls, listeners, saves, lastStream: null, lastRender: null, lastRenderId: null, lastComicSave: null, lastComicExport: null, seed: 'video',
     emit(name, payload) {
       const cbs = listeners[name] || [];
       cbs.forEach((cb) => cb(payload));
@@ -134,6 +162,56 @@
     SearchConversations: () => ({results: [{conversation: conversations[1], titleMatched: true, matches: []}], truncated: false}),
     SeedComposition: (req) => ({conversationId: req.conversationId, conversationTitle: 'Storyboard ideas', doc: seeds[window.__atelier.seed], missingRefs: [], warnings: []}),
     SaveCompositionEdit: (req) => ({conversationId: req.conversationId, artifactId: 'cmp_5682abb1c3d4', url: '/atelier-artifact/conv_alpha/cmp_5682abb1c3d4.json', doc: req.doc, summary: 'Swim - BGM · audio-only mix'}),
+    // The comic editor's bindings. A saved revision is echoed back as Go
+    // echoes it (the server's normalization wins), and kept whole for the step
+    // that asserts on what the editor sent.
+    SeedComic: (req) => ({conversationId: req.conversationId, conversationTitle: 'Storyboard ideas', doc: comicSeedDoc, missingRefs: [], warnings: []}),
+    ResolveComicMedia: (_conversationID, artifactID) => comicImage(artifactID),
+    SaveComicEdit: (req) => {
+      window.__atelier.lastComicSave = req;
+      return {conversationId: req.conversationId, artifactId: 'cbc_0123456789abcdef01234567', url: '/atelier-artifact/conv_alpha/cbc_0123456789abcdef01234567.json', doc: req.doc};
+    },
+    ListComicProfiles: () => comicProfiles,
+    // As Go's normalizeComicProfile does, a profile saved without an id gets one.
+    SaveComicProfile: (profile) => {
+      const saved = profile.id ? profile : {...profile, id: 'cpr_0123456789abcdef01234568'};
+      const index = comicProfiles.findIndex((candidate) => candidate.id === saved.id);
+      if (index === -1) comicProfiles.push(saved);
+      else comicProfiles[index] = saved;
+      return saved;
+    },
+    DeleteComicProfile: (id) => {
+      const index = comicProfiles.findIndex((candidate) => candidate.id === id);
+      if (index !== -1) comicProfiles.splice(index, 1);
+      return null;
+    },
+    // The publishing export's job, run the way Go runs it. Submit answers
+    // awaiting-pages with one render per page of the saved revision, at the
+    // default 2560px long edge; each SubmitComicExportPage takes the PNG the
+    // editor rasterized on the stage, and the last one moves the job to
+    // packaging — where it waits for the runner to replay the completion
+    // (completeComicExport), as Go reports it by event.
+    ChooseComicExportFolder: () => '/Users/ana/Desktop/starlight-runner',
+    SubmitComicExport: (req) => {
+      const pages = (window.__atelier.lastComicSave && window.__atelier.lastComicSave.doc.pages) || [];
+      const op = {
+        id: 'cexp_smoke', conversationId: req.conversationId, artifactId: req.artifactId,
+        status: 'awaiting-pages', stage: 'pages', done: 0, total: pages.length, expected: pages.length, received: 0,
+        renders: pages.map((page, index) => ({id: `crend_smoke_${index + 1}`, pageId: page.id, label: `Page ${index + 1}`, width: 1655, height: 2560})),
+        warnings: [], validation: [], files: [], outputDir: req.outputDir, startedAt: at(4), updatedAt: at(4),
+      };
+      window.__atelier.lastComicExport = {request: req, op, pages: []};
+      return op;
+    },
+    SubmitComicExportPage: (opID, renderID, width, height, pngBase64) => {
+      const job = window.__atelier.lastComicExport;
+      if (!job || job.op.id !== opID) return null;
+      job.pages.push({renderID, width, height, bytes: pngBase64.length});
+      const received = job.pages.length;
+      const packaging = received === job.op.total;
+      job.op = {...job.op, received, done: received, status: packaging ? 'packaging' : 'awaiting-pages', stage: packaging ? 'epub' : 'pages', updatedAt: at(4)};
+      return job.op;
+    },
     SaveAudio: cancelledSave('SaveAudio'),
     SaveVideo: cancelledSave('SaveVideo'),
     // A large dropped clip stages through the real route: Begin mints the id,

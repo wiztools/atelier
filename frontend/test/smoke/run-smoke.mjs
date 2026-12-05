@@ -20,7 +20,7 @@
 //
 // Needs Node 22+ (global WebSocket) and Chrome — any Chromium binary through
 // CHROME_PATH. Everything else is already in node_modules. A run takes about a
-// minute; --baseline runs the session twice.
+// minute and a quarter; --baseline runs the session twice.
 import {execFileSync, spawn} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync} from 'node:fs';
 import {createServer as createNetServer} from 'node:net';
@@ -138,6 +138,185 @@ const SCENARIO = [
   ['assets-panel', `__smoke.click('button[aria-label="Show assets panel"]')`, 1500],
   ['assets-image', `__smoke.click('button[aria-label="Open generated image 1"]')`, 800],
   ['preview-closed', `__smoke.click('button[aria-label="Close image preview"]')`, 600],
+  // The comic editor, on the draft ＋ New comic opens. The conversation's image
+  // goes into the art tray through the tray's picker, the page is lettered
+  // with plain text, Book Details is typed and applied and then filled from
+  // the saved profile, a title & copyright page and a back cover over art
+  // picked from the image grid are inserted, the lettered page becomes the
+  // front cover and takes its credits, the profile is renamed, saved, and
+  // deleted in the manager, the book is saved to the conversation, and
+  // Publish runs an export to its completion before the editor closes.
+  ['comic-open', `__smoke.click('button[aria-label="New comic"]') && __smoke.waitFor('.comic-editor')`, 1000],
+  ['comic-art-picker', `__smoke.click('.comic-tray button', 'Add art') && __smoke.waitFor('.composition-media-picker')`, 500],
+  ['comic-art-added', `(async () => {
+    if (!__smoke.click('.composition-media-picker li > button:not(.composition-picker-preview)')) return false;
+    return __smoke.waitFor('.comic-tray-item');
+  })()`, 500],
+  ['comic-art-picker-closed', `(async () => {
+    if (!__smoke.click('.composition-media-picker-head button', 'Done')) return false;
+    return __smoke.waitFor(() => !document.querySelector('.composition-media-picker'));
+  })()`, 400],
+  ['comic-plain-add', `__smoke.click('button[aria-label^="Add plain text"]') && __smoke.waitFor('.comic-page-svg .comic-text-plain.selected')`, 400],
+  ['comic-plain-typed', `(async () => {
+    if (!__smoke.field('Text', 'STARLIGHT RUNNER', '.comic-inspector')) return false;
+    return __smoke.waitFor(() => document.querySelector('.comic-page-svg .comic-text-plain text')?.textContent.includes('STARLIGHT'));
+  })()`, 400],
+  ['comic-deselected', `__smoke.key('.comic-page-svg', 'Escape') && __smoke.waitFor(() => !document.querySelector('.comic-text.selected'))`, 400],
+  // The title and the date are each book's own: typed and applied first, so
+  // the profile's "{year}" resolves against a date the book really has.
+  ['comic-details-open', `__smoke.click('.comic-toolbar button', 'Details…') && __smoke.waitFor('#comic-details-title')`, 400],
+  ['comic-details-titled', `(async () => {
+    if (!__smoke.field('Title *', 'Starlight Runner', '.comic-modal')) return false;
+    if (!__smoke.field('Publication Date', '2026-05-01', '.comic-modal')) return false;
+    if (!__smoke.click('.comic-modal-foot button', 'Apply details')) return false;
+    return __smoke.waitFor(() => !document.querySelector('#comic-details-title') && document.querySelector('.comic-name')?.value === 'Starlight Runner');
+  })()`, 400],
+  // Fill in copies the profile's own fields onto the book and into the form:
+  // the publisher, the series, the copyright line with the book's year.
+  ['comic-details-filled', `(async () => {
+    if (!__smoke.click('.comic-toolbar button', 'Details…') || !await __smoke.waitFor('#comic-details-title')) return false;
+    if (!__smoke.click('.comic-modal button', 'Fill in')) return false;
+    const filled = () => __smoke.fieldValue('Publisher', '.comic-modal') === 'Northlight Press'
+      && __smoke.fieldValue('Series', '.comic-modal') === 'Starlight'
+      && __smoke.fieldValue('Copyright', '.comic-modal') === '© 2026 Ada Lovelace';
+    if (!await __smoke.waitFor(filled)) return false;
+    if (!__smoke.click('.comic-modal-foot button', 'Apply details')) return false;
+    return __smoke.waitFor(() => !document.querySelector('#comic-details-title'));
+  })()`, 400],
+  ['comic-insert-open', `__smoke.click('.comic-page-add', 'Publishing page…') && __smoke.waitFor('#comic-insert-title')`, 400],
+  ['comic-title-inserted', `__smoke.click('.comic-modal-foot button', 'Insert page')`, 600],
+  // The toast names what landed. It is dismissed in the step that checks it,
+  // so no later snapshot depends on when its 6s lifetime ends.
+  ['comic-title-checked', `(() => {
+    const toast = __smoke.find('.toast', 'Title & copyright inserted');
+    __smoke.dismissToasts();
+    return !!toast && !document.querySelector('#comic-insert-title')
+      && __smoke.find('.comic-type-badge', 'Title & copyright') !== null
+      && document.querySelectorAll('.comic-page-tab.section-front').length === 1
+      && document.querySelectorAll('.comic-page-tab').length === 2;
+  })()`, 400],
+  ['comic-back-cover-open', `(async () => {
+    if (!__smoke.click('.comic-page-add', 'Publishing page…') || !await __smoke.waitFor('#comic-insert-title')) return false;
+    if (!__smoke.check('Back cover', '.comic-modal')) return false;
+    if (!await __smoke.waitFor(() => __smoke.find('.comic-modal-body button', 'Choose artwork…') !== null)) return false;
+    return __smoke.click('.comic-modal-body button', 'Choose artwork…') && __smoke.waitFor('.comic-modal-top');
+  })()`, 600],
+  // The art tray's image is the grid's first tile. Choosing it measures the
+  // ref, closes the grid, and leaves the dialog holding the artwork.
+  ['comic-back-cover-art', `(async () => {
+    if (!__smoke.click('.comic-pick-item')) return false;
+    return __smoke.waitFor(() => !document.querySelector('.comic-modal-top') && __smoke.find('.comic-modal-body button', 'Replace artwork…') !== null);
+  })()`, 500],
+  ['comic-back-cover-inserted', `__smoke.click('.comic-modal-foot button', 'Insert page')`, 600],
+  ['comic-back-cover-checked', `(() => {
+    const toast = __smoke.find('.toast', 'Back cover inserted');
+    __smoke.dismissToasts();
+    return !!toast && !document.querySelector('#comic-insert-title')
+      && document.querySelectorAll('.comic-page-tab').length === 3
+      && document.querySelectorAll('.comic-page-tab.section-back').length === 1
+      && document.querySelectorAll('.comic-page-svg .comic-panel-bg').length === 1;
+  })()`, 400],
+  // The lettered page is page 2 now, the front matter leading. Made the front
+  // cover it is pinned to page 1, and the inspector shows it at bookstore
+  // size once the edit settles.
+  ['comic-cover-role', `(async () => {
+    const tabs = document.querySelectorAll('.comic-page-tab [role=tab]');
+    if (tabs.length !== 3) return false;
+    tabs[1].click();
+    if (!await __smoke.waitFor(() => document.querySelector('.comic-page-svg .comic-text-plain') !== null)) return false;
+    return __smoke.select('.comic-inspector select', 'front-cover') && __smoke.waitFor('.comic-cover-thumb:not(.comic-cover-thumb-empty)');
+  })()`, 800],
+  // The title typed by hand is already on the page: the action adds the
+  // series line above it and the credits and the publisher below, and never
+  // repeats the title. The thumbnail re-renders once the lettering lands.
+  ['comic-cover-lettered', `(async () => {
+    const before = document.querySelector('.comic-cover-thumb')?.getAttribute('src');
+    const lettering = () => [...document.querySelectorAll('.comic-page-svg .comic-text-plain text')].map((el) => el.textContent);
+    if (!__smoke.click('.comic-inspector button', 'Add title & credits')) return false;
+    if (!await __smoke.waitFor(() => document.querySelector('.comic-cover-thumb')?.getAttribute('src') !== before && lettering().length === 4)) return false;
+    return lettering().filter((text) => text.toLowerCase().includes('runner')).length === 1
+      && __smoke.find('.comic-inspector button', 'Add title & credits') === null;
+  })()`, 600],
+  // The profile manager opens above Book Details and leaves it open beneath.
+  // The profile is renamed and saved — the manager's one write — then deleted
+  // in its two clicks, and Escape closes the manager alone.
+  ['comic-profiles-open', `(async () => {
+    if (!__smoke.click('.comic-toolbar button', 'Details…') || !await __smoke.waitFor('#comic-details-title')) return false;
+    return __smoke.click('.comic-modal button', 'Manage…') && __smoke.waitFor('#comic-profiles-title');
+  })()`, 600],
+  ['comic-profile-saved', `(async () => {
+    if (!__smoke.field('Name', 'Northlight Press Ltd', '.comic-modal-above')) return false;
+    if (!__smoke.click('.comic-modal-above button', 'Save profile')) return false;
+    return __smoke.waitFor(() => __smoke.find('.comic-modal-above p', 'unsaved changes') === null && __smoke.fieldValue('Name', '.comic-modal-above') === 'Northlight Press Ltd');
+  })()`, 700],
+  ['comic-profile-deleted', `(async () => {
+    if (!__smoke.click('.comic-modal-above button', 'Delete profile')) return false;
+    if (!await __smoke.waitFor(() => __smoke.find('.comic-modal-above button', 'Click again to delete') !== null)) return false;
+    if (!__smoke.click('.comic-modal-above button', 'Click again to delete')) return false;
+    return __smoke.waitFor(() => __smoke.find('.comic-modal-above button', 'Delete profile') === null && __smoke.fieldValue('Profile', '.comic-modal-above') === '');
+  })()`, 700],
+  ['comic-profiles-closed', `(async () => {
+    if (!__smoke.key('.comic-modal-above input', 'Escape')) return false;
+    return __smoke.waitFor(() => !document.querySelector('#comic-profiles-title') && !!document.querySelector('#comic-details-title'));
+  })()`, 400],
+  ['comic-details-closed', `(async () => {
+    if (!__smoke.click('.comic-modal-foot button', 'Cancel')) return false;
+    return __smoke.waitFor(() => !document.querySelector('#comic-details-title'));
+  })()`, 400],
+  ['comic-saved', `__smoke.click('.comic-toolbar button', 'Save to conversation')`, 1000],
+  // The revision carries everything the session did: the schema, the name,
+  // the typed date and the profile-filled credits, the lettered page pinned
+  // as the front cover, the typed title page, and the back cover.
+  ['comic-saved-checked', `(() => {
+    const saved = window.__atelier.lastComicSave;
+    __smoke.dismissToasts();
+    if (!saved) return false;
+    const doc = saved.doc;
+    const pages = doc.pages.map((page) => \`\${page.role || '-'}:\${page.type || '-'}\`).join('|');
+    return saved.conversationId === 'conv_alpha' && doc.schemaVersion === 3 && doc.name === 'Starlight Runner'
+      && pages === 'front-cover:-|-:title-copyright|back-cover:-'
+      && doc.publication.author === 'Ada Lovelace' && doc.publication.publisher === 'Northlight Press'
+      && doc.publication.publicationDate === '2026-05-01'
+      && doc.pages[0].texts.length === 4 && doc.pages[0].texts.every((text) => text.kind === 'plain')
+      && doc.pages[2].panels.length === 1;
+  })()`, 400],
+  // Publish: the submission files are ticked on and the lettering is left
+  // out of the EPUB's descriptions; then the export itself. The job answers
+  // awaiting one render per page, the editor rasterizes each page on the
+  // stage — switching the stage to it, and back to the page it started from —
+  // and hands the PNGs back one by one, and the completion is replayed the
+  // way Go reports it.
+  ['comic-publish-open', `__smoke.click('.comic-toolbar button', 'Publish…') && __smoke.waitFor('#comic-export-title')`, 600],
+  ['comic-publish-options', `__smoke.check('Submission Files', '.comic-modal') && __smoke.check('Read the lettering to screen readers', false, '.comic-modal')`, 400],
+  ['comic-export-folder', `(async () => {
+    if (!__smoke.click('.comic-modal button', 'Choose…')) return false;
+    return __smoke.waitFor(() => __smoke.fieldValue('Output Folder', '.comic-modal') === '/Users/ana/Desktop/starlight-runner');
+  })()`, 400],
+  ['comic-export-started', `(async () => {
+    if (!__smoke.click('.comic-modal-foot button', 'Save & Export')) return false;
+    return __smoke.waitFor(() => {
+      const job = window.__atelier.lastComicExport;
+      return !!job && job.op.status === 'packaging' && job.pages.length === 3;
+    });
+  })()`, 1000],
+  ['comic-export-completed', `__smoke.completeComicExport()`, 600],
+  ['comic-export-checked', `(() => {
+    const job = window.__atelier.lastComicExport;
+    if (!job || job.op.status !== 'completed') return false;
+    const request = job.request;
+    const coverPage = window.__atelier.lastComicSave.doc.pages[0].id;
+    return request.formats.join(',') === 'epub,pdf,metadata' && request.omitTranscripts === true
+      && job.pages.map((page) => page.renderID).join('|') === 'crend_smoke_1|crend_smoke_2|crend_smoke_3'
+      && job.pages.every((page) => page.width === 1655 && page.height === 2560 && page.bytes > 1000)
+      && __smoke.find('.comic-export-status strong', 'Export complete') !== null
+      && document.querySelectorAll('.comic-published-files li').length === job.op.files.length
+      && document.querySelector('.comic-page-svg')?.getAttribute('data-page-id') === coverPage;
+  })()`, 400],
+  ['comic-publish-closed', `(async () => {
+    if (!__smoke.click('.comic-modal-foot button', 'Close')) return false;
+    return __smoke.waitFor(() => !document.querySelector('#comic-export-title'));
+  })()`, 400],
+  ['comic-closed', `__smoke.click('button[aria-label="Close editor"]') && __smoke.waitFor(() => !document.querySelector('.comic-editor'))`, 800],
   // The composer's preview freshness: render the seeded draft, land the
   // render, remove a clip — the Render button must light (its target only
   // exists lit) — re-render, land that too, then leave through the
@@ -332,6 +511,88 @@ const IN_PAGE_HELPERS = `window.__smoke = {
     if (toast) toast.querySelector('.toast-dismiss')?.click();
     return {called: record.calls.slice(calledFrom), saved: record.saves.slice(savedFrom), toasted: !!toast};
   },
+  // waitFor() resolves true once the test holds — a selector, or a function —
+  // polling to the deadline, and false if it never does. React commits what a
+  // click opened only after the click returns, so a step that acts on it
+  // waits for it instead of guessing at a settle delay.
+  waitFor(test, timeoutMs = 5000) {
+    const holds = typeof test === 'function' ? test : () => document.querySelector(test) !== null;
+    return new Promise((resolve) => {
+      const started = performance.now();
+      (function poll() {
+        if (holds()) return resolve(true);
+        if (performance.now() - started > timeoutMs) return resolve(false);
+        setTimeout(poll, 25);
+      })();
+    });
+  },
+  // captioned() is the control whose caption — a leaf <span> or <label>
+  // reading exactly the caption, or starting with it — sits in the same label
+  // or .comic-field, inside scope. The comic dialogs and inspector caption
+  // their controls this way rather than by id.
+  captioned(caption, scope) {
+    const root = scope ? document.querySelector(scope) : document;
+    if (!root) return null;
+    const captions = [...root.querySelectorAll('span, label')].filter((el) => el.children.length === 0 && el.textContent.trim().startsWith(caption));
+    const exact = captions.find((el) => el.textContent.trim() === caption) || captions[0];
+    return exact ? exact.closest('label, .comic-field')?.querySelector('input, textarea, select') : null;
+  },
+  // field() types into (or picks in) the captioned control through the native
+  // value setter, so React sees a real input or change event.
+  field(caption, value, scope) {
+    const el = this.captioned(caption, scope);
+    if (!el) return false;
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+    el.focus();
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? 'change' : 'input', {bubbles: true}));
+    return true;
+  },
+  fieldValue(caption, scope) {
+    return this.captioned(caption, scope)?.value ?? null;
+  },
+  // check() brings the captioned checkbox or radio to wanted (true by
+  // default) — a click only when it differs. Its result says the control was
+  // found, not that it reached the state: React restores a controlled input
+  // to its committed value after the click and applies the new one with the
+  // re-render, so a step that depends on the state waits for it.
+  check(caption, wanted = true, scope) {
+    const el = this.captioned(caption, scope);
+    if (!el) return false;
+    if (el.checked !== wanted) el.click();
+    return true;
+  },
+  // dismissToasts() closes every toast on screen, so no later snapshot
+  // depends on when a toast's 6s lifetime ends. It is always true: a step
+  // that finds nothing to dismiss has still done its work.
+  dismissToasts() {
+    [...document.querySelectorAll('.toast .toast-dismiss')].forEach((button) => button.click());
+    return true;
+  },
+  // completeComicExport() replays the publishing export's completion the way
+  // Go reports it, an atelier:comic-export event, once the editor has handed
+  // back every page: the job's status, what checked the book, and the files
+  // it wrote — named for the formats and the folder the dialog sent.
+  completeComicExport() {
+    const job = window.__atelier.lastComicExport;
+    if (!job || job.op.received !== job.op.total) return false;
+    const base = job.request.baseName;
+    const written = [
+      ['epub', base + '.epub', 812345],
+      ['pdf', base + '.pdf', 1204882],
+      ['metadata', base + '-metadata.json', 640],
+      ['description', base + '-description.md', 412],
+      ['validation', base + '-validation.json', 1208],
+    ].filter(([kind]) => job.request.formats.includes(kind === 'metadata' || kind === 'description' || kind === 'validation' ? 'metadata' : kind));
+    const files = written.map(([kind, name, bytes]) => ({path: job.request.outputDir + '/' + name, kind, bytes}));
+    const sidecars = job.request.formats.includes('metadata');
+    const op = {
+      ...job.op, status: 'completed', stage: 'publishing', done: job.op.total, files, updatedAt: '2026-11-04T10:00:00Z',
+      validation: ['Built-in EPUB 3.3 check passed (' + job.op.total + ' pages)', ...(sidecars ? ['Bookstore metadata, description sheet, and validation report written'] : [])],
+    };
+    job.op = op;
+    return window.__atelier.emit('atelier:comic-export', op) > 0;
+  },
 };`;
 
 // Everything the runner creates is registered here and torn down in reverse —
@@ -384,7 +645,16 @@ const isExpectedNoise = (event) => event.kind === 'log.error'
 const normalize = (html) => html
   .replace(/msg-assistant-chat-\d+-\w+/g, 'msg-assistant-chat-ID')
   .replace(/msg-user-\d+/g, 'msg-user-ID')
-  .replace(/>([^<]*)→ attached to the conversation</g, '>TIME → attached to the conversation<');
+  .replace(/>([^<]*)→ attached to the conversation</g, '>TIME → attached to the conversation<')
+  // The comic editor mints an id for everything the session adds to the book
+  // (a page, a panel, a lettering element) and shows the front cover as a
+  // rasterized thumbnail; neither may differ between two runs of the same
+  // session. Its Edits rows print the wall clock like the composer's, under
+  // other detail texts, so every Edits row's leading stamp is normalized —
+  // scoped to those rows, so a timecode anywhere else still compares.
+  .replace(/\b(cpg|pnl|txt)_[0-9a-f]{24}\b/g, '$1_ID')
+  .replace(/(class="editor-op-sub"[^>]*>)[^<]*?→ /g, '$1TIME → ')
+  .replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, 'data:image/png;base64,PNG');
 
 async function runSession(label, root, outDir) {
   const port = await freePort();
