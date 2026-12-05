@@ -69,6 +69,16 @@ const BLEED_OPTIONS: Array<[string, string]> = [
   ['eighth-inch', '⅛″ (3.175 mm)'],
   ['3mm', '3 mm'],
 ];
+const DUPLEX_OPTIONS: Array<[string, string]> = [
+  ['auto', 'auto'],
+  ['manual', 'manual'],
+  ['single-sided', 'single-sided'],
+];
+const FIT_OPTIONS: Array<[string, string]> = [
+  ['fit', 'fit'],
+  ['fill', 'fill'],
+  ['actual', 'actual'],
+];
 const LAYOUT_OPTIONS: Array<[string, string]> = [
   ['booklet', 'Booklet'],
   ['single', 'Single pages'],
@@ -97,7 +107,27 @@ function readRememberedPrint(): main.ComicPrintSettings | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
-    return main.ComicPrintSettings.createFrom({...defaultPrintSettings('letter'), ...parsed});
+    const base = defaultPrintSettings('letter');
+    const pick = (value: unknown, options: Array<[string, string]>, fallback: string) =>
+      options.some(([id]) => id === value) ? (value as string) : fallback;
+    const flag = (value: unknown, fallback: boolean) => (typeof value === 'boolean' ? value : fallback);
+    const margin = typeof parsed.marginInches === 'number' && Number.isFinite(parsed.marginInches)
+      ? Math.min(0.5, Math.max(0, parsed.marginInches))
+      : base.marginInches;
+    const settings = main.ComicPrintSettings.createFrom({
+      layout: pick(parsed.layout, LAYOUT_OPTIONS, base.layout),
+      duplex: pick(parsed.duplex, DUPLEX_OPTIONS, base.duplex),
+      paper: pick(parsed.paper, PAPER_OPTIONS, base.paper),
+      fit: pick(parsed.fit, FIT_OPTIONS, base.fit),
+      marginInches: margin,
+      reverseBacks: flag(parsed.reverseBacks, false),
+      rotateBacks: flag(parsed.rotateBacks, false),
+      bleed: pick(parsed.bleed, BLEED_OPTIONS, base.bleed),
+      cropMarks: flag(parsed.cropMarks, true),
+      separateCover: flag(parsed.separateCover, false),
+    });
+    if (settings.layout === 'booklet' && settings.duplex === 'single-sided') settings.duplex = 'auto';
+    return settings;
   } catch {
     return null;
   }
@@ -150,7 +180,11 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
   const [print, setPrint] = useState<main.ComicPrintSettings>(() => readRememberedPrint() ?? defaultPrintSettings('letter'));
   const [printPreview, setPrintPreview] = useState<main.ComicPrintPreview | null>(null);
   const [printError, setPrintError] = useState('');
+  // The doc and settings the shown preview (or error) answers; anything else
+  // means a plan is still on its way and Export waits for it.
+  const [planned, setPlanned] = useState<{doc: ComicDoc; print: main.ComicPrintSettings} | null>(null);
   const printOn = formats.includes('print');
+  const printPending = printOn && (!planned || planned.doc !== doc || planned.print !== print);
 
   // With nothing remembered, the paper starts at the machine's region.
   useEffect(() => {
@@ -190,6 +224,7 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
     if (!printOn) {
       setPrintPreview(null);
       setPrintError('');
+      setPlanned(null);
       return;
     }
     let live = true;
@@ -199,11 +234,13 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
           if (!live) return;
           setPrintPreview(preview);
           setPrintError('');
+          setPlanned({doc, print});
         })
         .catch((err) => {
           if (!live) return;
           setPrintPreview(null);
           setPrintError(String((err && err.message) || err));
+          setPlanned({doc, print});
         });
     }, 250);
     return () => {
@@ -267,15 +304,17 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
     if (formats.includes('cover') && comicCoverIndex(doc, comicRoleFrontCover) < 0) {
       problems.push('the cover export needs a page marked as the front cover (set it in the Page inspector)');
     }
-    if (formats.includes('print') && printError) {
+    if (formats.includes('print') && printPending) {
+      problems.push('the print layout is still being checked');
+    } else if (formats.includes('print') && printError) {
       problems.push(printError);
     }
     const warnings = [...base.warnings];
-    if (formats.includes('print') && printPreview) {
+    if (formats.includes('print') && !printPending && printPreview) {
       warnings.push(...asList(printPreview.warnings));
     }
     return {problems, warnings};
-  }, [doc, formats, outputDir, printError, printPreview]);
+  }, [doc, formats, outputDir, printError, printPreview, printPending]);
 
   const selectedPreset = presets.find((p) => p.name === coverPreset);
   const needsRaster = formats.includes('epub') || formats.includes('cbz') || formats.includes('pages');
@@ -471,8 +510,8 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
                 </>
               ) : null}
               {printPreview ? (
-                <div className="comic-print-preview">
-                  <span>Preview</span>
+                <div className="comic-print-preview" aria-busy={printPending}>
+                  <span>{printPending ? 'Preview (updating…)' : 'Preview'}</span>
                   <ul className="comic-print-sheets">
                     {asList(printPreview.sheets).map((line, index) => (
                       <li key={index}>{line}</li>

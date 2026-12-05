@@ -293,10 +293,11 @@ const SCENARIO = [
   // stage — switching the stage to it, and back to the page it started from —
   // and hands the PNGs back one by one, and the completion is replayed the
   // way Go reports it.
-  ['comic-publish-open', `__smoke.click('.comic-toolbar button', 'Publish…') && __smoke.waitFor('#comic-export-title')`, 600],
+  ['comic-publish-open', `(() => { localStorage.setItem('atelier.comicExport.print', '{"layout":"poster","marginInches":"wide","duplex":"single-sided"}'); return true; })() && __smoke.click('.comic-toolbar button', 'Publish…') && __smoke.waitFor('#comic-export-title')`, 600],
   ['comic-publish-options', `__smoke.check('Print PDF', true, '.comic-modal') && __smoke.check('Submission Files', true, '.comic-modal') && __smoke.check('Read the lettering to screen readers', false, '.comic-modal')`, 400],
   ['comic-print-settings', `(async () => {
     if (!await __smoke.waitFor('.comic-print-sheets li')) return false;
+    if (!await __smoke.waitFor(() => (window.__atelier.planPrintCalls || []).some((s) => s.layout === 'booklet' && s.duplex === 'auto' && s.marginInches === 0.25))) return false;
     if (!__smoke.field('Printer', 'manual', '.comic-modal')) return false;
     return __smoke.waitFor(() => (window.__atelier.planPrintCalls || []).some((s) => s.duplex === 'manual')
       && document.querySelectorAll('.comic-print-sheets li').length === 2);
