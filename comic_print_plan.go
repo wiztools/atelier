@@ -161,16 +161,30 @@ func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) 
 	default: // single
 		sheetW, sheetH = paperW, paperH
 		cell := comicPrintRect{margin, margin, sheetW - 2*margin, sheetH - 2*margin}
+		// One sheet per page; a double-sided odd book is padded so a back
+		// cover stays on the outside — the blank goes just before it.
+		order := make([]int, 0, n+1)
+		backCover := comicCoverPage(doc, comicRoleBackCover)
 		for page := 0; page < n; page++ {
+			if page == backCover && s.Duplex != comicPrintDuplexSingle && n%2 == 1 {
+				order = append(order, -1)
+			}
+			order = append(order, page)
+		}
+		if s.Duplex == comicPrintDuplexManual && len(order)%2 == 1 {
+			order = append(order, -1)
+		}
+		plan.Blanks = len(order) - n
+		for _, page := range order {
+			if page < 0 {
+				sheets = append(sheets, comicPrintSheet{W: sheetW, H: sheetH, Placements: []comicPrintPlacement{blank(cell)}})
+				continue
+			}
 			tw, th := target(page, cell)
 			sheets = append(sheets, comicPrintSheet{W: sheetW, H: sheetH, Placements: []comicPrintPlacement{{
 				Page: page, Cell: cell,
 				Target: comicPrintRect{cell.X + (cell.W-tw)/2, cell.Y + (cell.H-th)/2, tw, th},
 			}}})
-		}
-		if s.Duplex == comicPrintDuplexManual && len(sheets)%2 == 1 {
-			sheets = append(sheets, comicPrintSheet{W: sheetW, H: sheetH, Placements: []comicPrintPlacement{blank(cell)}})
-			plan.Blanks = 1
 		}
 	}
 

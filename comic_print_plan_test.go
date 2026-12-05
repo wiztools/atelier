@@ -196,3 +196,27 @@ func TestPlanComicPrintBookletTinyBooks(t *testing.T) {
 		t.Error("empty book should error")
 	}
 }
+
+func TestPlanComicPrintSingleKeepsBackCoverOutside(t *testing.T) {
+	doc := printTestDoc(5, true)
+	pagesOf := func(f comicPrintFile) []int {
+		var out []int
+		for _, sh := range f.Sheets {
+			out = append(out, sh.Placements[0].Page)
+		}
+		return out
+	}
+	plan, err := planComicPrint(doc, printTestSettings(comicPrintLayoutSingle, comicPrintDuplexAuto))
+	if err != nil || len(plan.Files) != 1 || !reflect.DeepEqual(pagesOf(plan.Files[0]), []int{0, 1, 2, 3, -1, 4}) || plan.Blanks != 1 {
+		t.Fatalf("auto: %v %v blanks=%d", err, plan.Files, plan.Blanks)
+	}
+	plan, err = planComicPrint(doc, printTestSettings(comicPrintLayoutSingle, comicPrintDuplexManual))
+	if err != nil || len(plan.Files) != 3 ||
+		!reflect.DeepEqual(pagesOf(plan.Files[0]), []int{0, 2, -1}) || !reflect.DeepEqual(pagesOf(plan.Files[1]), []int{1, 3, 4}) || plan.Blanks != 1 {
+		t.Fatalf("manual: %v %+v", err, plan)
+	}
+	plan, err = planComicPrint(doc, printTestSettings(comicPrintLayoutSingle, comicPrintDuplexSingle))
+	if err != nil || !reflect.DeepEqual(pagesOf(plan.Files[0]), []int{0, 1, 2, 3, 4}) || plan.Blanks != 0 {
+		t.Fatalf("single-sided: %v %+v", err, plan)
+	}
+}
