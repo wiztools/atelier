@@ -620,92 +620,8 @@ func writeComicPDF(ctx context.Context, config AppConfig, doc ComicDoc, w io.Wri
 		}
 		ratio, _ := comicPageAspect(page)
 		pageW, pageH := comicPDFPageSize(ratio)
-		var stream bytes.Buffer
-		fmt.Fprintf(&stream, "1 1 1 rg 0 0 %.2f %.2f re f 0 0 0 rg\n", pageW, pageH)
-
-		// Panels: fill, clipped image, then the border stroke OUTSIDE the
-		// clip (the editor's stroke centers on the polygon — clipping it
-		// would shave half).
-		for _, panel := range page.Panels {
-			path := comicPolygonPath(panel.Points, pageW, pageH)
-			fmt.Fprintf(&stream, "q %s h W n 0.957 0.957 0.941 rg 0 0 %.2f %.2f re f Q\n", path, pageW, pageH)
-			if panel.Image != nil {
-				placement := comicImagePlacementRect(panel.Points, panel.Image.Ref.Width, panel.Image.Ref.Height, panel.Image.Fit, panel.Image.FocusX, panel.Image.FocusY, panel.Image.Zoom, pageW, pageH)
-				fmt.Fprintf(&stream, "q %s h W n q %.2f 0 0 %.2f %.2f %.2f cm /Im%d Do Q Q\n",
-					path, placement.w, placement.h, placement.x, pageH-placement.y-placement.h, imageIndex[panel.Image.Ref.ArtifactID])
-			}
-			strokeWidth := doc.Style.Border * pageW
-			fmt.Fprintf(&stream, "%.3f w %s h S\n", strokeWidth, path)
-		}
-
-		// Lettering: tail (under), shape, wrapped centered text in the
-		// embedded font.
-		textStroke := comicTextStrokeUnits * pageW / 1000
-		fmt.Fprintf(&stream, "1 j 1 J\n")
-		for _, text := range page.Texts {
-			bx := text.X * pageW
-			byTop := text.Y * pageH
-			bw := text.Width * pageW
-			bh := text.Height * pageH
-			// PDF y-up: the box's TOP edge in pdf space is H - topY; the box
-			// spans [H - topY - bh, H - topY].
-			byPDF := pageH - byTop - bh
-			fontSize := text.Size * pageW * 0.022
-			lineHeight := fontSize * 1.15
-			lines := comicWrapLines(text.Text, bw*0.82, fontSize)
-			if text.Kind == comicTextKindBalloon && text.Tail != nil {
-				tip, baseA, baseB := comicBalloonTailTriangle(text)
-				fmt.Fprintf(&stream, "1 1 1 rg 0 0 0 RG %.3f w %s B\n", textStroke, comicTrianglePath(tip, baseA, baseB, pageW, pageH))
-			}
-			switch text.Kind {
-			case comicTextKindBalloon:
-				fmt.Fprintf(&stream, "0 0 0 RG 1 1 1 rg %.3f w %s B\n", textStroke, comicEllipsePath(bx+bw/2, byPDF+bh/2, bw/2, bh/2))
-			case comicTextKindCaption:
-				fmt.Fprintf(&stream, "0 0 0 RG 1 1 1 rg %.3f w %.2f %.2f %.2f %.2f re B\n", textStroke, bx, byPDF, bw, bh)
-			case comicTextKindSFX:
-				var path strings.Builder
-				for i, point := range comicSFXPolygon(text) {
-					if i == 0 {
-						fmt.Fprintf(&path, "%.2f %.2f m ", point.X*pageW, pageH-point.Y*pageH)
-					} else {
-						fmt.Fprintf(&path, "%.2f %.2f l ", point.X*pageW, pageH-point.Y*pageH)
-					}
-				}
-				fmt.Fprintf(&stream, "0 0 0 RG 1 1 1 rg %.3f w %sh B\n", textStroke, path.String())
-			case comicTextKindPlain:
-				// No shape: plain lettering is the text alone, its outline
-				// drawn under the fill below.
-			}
-			cx := bx + bw/2
-			cyPDF := byPDF + bh/2
-			total := float64(len(lines)) * lineHeight
-			// The editor centers each line on the em box (SVG's central
-			// baseline): the PDF baseline sits half of (ascent plus descent)
-			// above that point.
-			central := float64(lettering.ascender+lettering.descent) / 2000 * fontSize
-			for i, lineText := range lines {
-				line := lettering.layout(lineText)
-				if len(line.glyphs) == 0 {
-					continue
-				}
-				baseline := cyPDF + total/2 - (float64(i)+0.5)*lineHeight + central
-				x := cx - float64(line.advance)*fontSize/2000
-				glyphs := comicGlyphString(line.glyphs)
-				if text.Kind == comicTextKindPlain {
-					// The outline goes down first, wider than the glyph's
-					// stems, and the fill drawn after it leaves a white edge
-					// standing out — PDF's spelling of the editor's
-					// paint-order: stroke. Stroke-only text (render mode 1)
-					// inside its own graphics state, so the fill that follows
-					// is a plain fill again.
-					fmt.Fprintf(&stream, "q 1 1 1 RG %.2f w 1 Tr BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET Q\n",
-						fontSize*comicPlainOutlineEm, fontSize, x, baseline, glyphs)
-				}
-				fmt.Fprintf(&stream, "BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET\n", fontSize, x, baseline, glyphs)
-			}
-		}
-
-		contentID := builder.streamAt(0, "", stream.Bytes())
+		content := comicPageContent(page, doc.Style, lettering, imageIndex, pageW, pageH, 0)
+		contentID := builder.streamAt(0, "", content)
 		builder.rawAt(kids[pageIndex], "<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources %s /Contents %d 0 R >>", pagesID, pageW, pageH, xrefResources(), contentID)
 		report("pages", pageIndex+1, len(doc.Pages))
 	}
@@ -718,6 +634,99 @@ func writeComicPDF(ctx context.Context, config AppConfig, doc ComicDoc, w io.Wri
 	builder.rawAt(catalogID, "<< /Type /Catalog /Pages %d 0 R >>", pagesID)
 	builder.put(infoID, "<< "+comicPDFInfoFields(doc, time.Now())+" >>")
 	return builder.finish(infoID)
+}
+
+// comicPageContent writes one page's drawing (background, panels, lettering)
+// with the trim box at (0,0)-(pageW,pageH). bleed is reserved for print
+// layouts: with bleed > 0 the background and edge-touching panels will extend
+// to [-bleed, pageW+bleed]; it is accepted and ignored for now.
+func comicPageContent(page ComicPage, style ComicStyle, lettering *comicLetteringFont, imageIndex map[string]int, pageW, pageH, bleed float64) []byte {
+	_ = bleed
+	var stream bytes.Buffer
+	fmt.Fprintf(&stream, "1 1 1 rg 0 0 %.2f %.2f re f 0 0 0 rg\n", pageW, pageH)
+
+	// Panels: fill, clipped image, then the border stroke OUTSIDE the
+	// clip (the editor's stroke centers on the polygon — clipping it
+	// would shave half).
+	for _, panel := range page.Panels {
+		path := comicPolygonPath(panel.Points, pageW, pageH)
+		fmt.Fprintf(&stream, "q %s h W n 0.957 0.957 0.941 rg 0 0 %.2f %.2f re f Q\n", path, pageW, pageH)
+		if panel.Image != nil {
+			placement := comicImagePlacementRect(panel.Points, panel.Image.Ref.Width, panel.Image.Ref.Height, panel.Image.Fit, panel.Image.FocusX, panel.Image.FocusY, panel.Image.Zoom, pageW, pageH)
+			fmt.Fprintf(&stream, "q %s h W n q %.2f 0 0 %.2f %.2f %.2f cm /Im%d Do Q Q\n",
+				path, placement.w, placement.h, placement.x, pageH-placement.y-placement.h, imageIndex[panel.Image.Ref.ArtifactID])
+		}
+		strokeWidth := style.Border * pageW
+		fmt.Fprintf(&stream, "%.3f w %s h S\n", strokeWidth, path)
+	}
+
+	// Lettering: tail (under), shape, wrapped centered text in the
+	// embedded font.
+	textStroke := comicTextStrokeUnits * pageW / 1000
+	fmt.Fprintf(&stream, "1 j 1 J\n")
+	for _, text := range page.Texts {
+		bx := text.X * pageW
+		byTop := text.Y * pageH
+		bw := text.Width * pageW
+		bh := text.Height * pageH
+		// PDF y-up: the box's TOP edge in pdf space is H - topY; the box
+		// spans [H - topY - bh, H - topY].
+		byPDF := pageH - byTop - bh
+		fontSize := text.Size * pageW * 0.022
+		lineHeight := fontSize * 1.15
+		lines := comicWrapLines(text.Text, bw*0.82, fontSize)
+		if text.Kind == comicTextKindBalloon && text.Tail != nil {
+			tip, baseA, baseB := comicBalloonTailTriangle(text)
+			fmt.Fprintf(&stream, "1 1 1 rg 0 0 0 RG %.3f w %s B\n", textStroke, comicTrianglePath(tip, baseA, baseB, pageW, pageH))
+		}
+		switch text.Kind {
+		case comicTextKindBalloon:
+			fmt.Fprintf(&stream, "0 0 0 RG 1 1 1 rg %.3f w %s B\n", textStroke, comicEllipsePath(bx+bw/2, byPDF+bh/2, bw/2, bh/2))
+		case comicTextKindCaption:
+			fmt.Fprintf(&stream, "0 0 0 RG 1 1 1 rg %.3f w %.2f %.2f %.2f %.2f re B\n", textStroke, bx, byPDF, bw, bh)
+		case comicTextKindSFX:
+			var path strings.Builder
+			for i, point := range comicSFXPolygon(text) {
+				if i == 0 {
+					fmt.Fprintf(&path, "%.2f %.2f m ", point.X*pageW, pageH-point.Y*pageH)
+				} else {
+					fmt.Fprintf(&path, "%.2f %.2f l ", point.X*pageW, pageH-point.Y*pageH)
+				}
+			}
+			fmt.Fprintf(&stream, "0 0 0 RG 1 1 1 rg %.3f w %sh B\n", textStroke, path.String())
+		case comicTextKindPlain:
+			// No shape: plain lettering is the text alone, its outline
+			// drawn under the fill below.
+		}
+		cx := bx + bw/2
+		cyPDF := byPDF + bh/2
+		total := float64(len(lines)) * lineHeight
+		// The editor centers each line on the em box (SVG's central
+		// baseline): the PDF baseline sits half of (ascent plus descent)
+		// above that point.
+		central := float64(lettering.ascender+lettering.descent) / 2000 * fontSize
+		for i, lineText := range lines {
+			line := lettering.layout(lineText)
+			if len(line.glyphs) == 0 {
+				continue
+			}
+			baseline := cyPDF + total/2 - (float64(i)+0.5)*lineHeight + central
+			x := cx - float64(line.advance)*fontSize/2000
+			glyphs := comicGlyphString(line.glyphs)
+			if text.Kind == comicTextKindPlain {
+				// The outline goes down first, wider than the glyph's
+				// stems, and the fill drawn after it leaves a white edge
+				// standing out — PDF's spelling of the editor's
+				// paint-order: stroke. Stroke-only text (render mode 1)
+				// inside its own graphics state, so the fill that follows
+				// is a plain fill again.
+				fmt.Fprintf(&stream, "q 1 1 1 RG %.2f w 1 Tr BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET Q\n",
+					fontSize*comicPlainOutlineEm, fontSize, x, baseline, glyphs)
+			}
+			fmt.Fprintf(&stream, "BT /F1 %.2f Tf 1 0 0 1 %.2f %.2f Tm %s Tj ET\n", fontSize, x, baseline, glyphs)
+		}
+	}
+	return stream.Bytes()
 }
 
 // comicGlyphString renders a line's glyph ids as the Identity-H hex string a

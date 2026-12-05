@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -625,5 +626,40 @@ func TestComicJPEGImageRefusesCMYK(t *testing.T) {
 	}
 	if _, err := comicJPEGImage(data); err == nil || !strings.Contains(err.Error(), "4-component JPEG") {
 		t.Fatalf("a CMYK JPEG must refuse by name, got %v", err)
+	}
+}
+
+// The digital PDF's bytes are pinned (dates aside): moving the page drawing
+// into comicPageContent must not change a single content stream.
+func TestComicPDFContentStreamsUnchanged(t *testing.T) {
+	config := editTestHome(t)
+	dir := t.TempDir()
+	pngRef := comicExportImageFixture(t, dir, "img_png", "png")
+	jpegRef := comicExportImageFixture(t, dir, "img_jpg", "jpeg")
+
+	full := comicExportDoc(pngRef, jpegRef)
+	full.Pages[0].Panels = append(full.Pages[0].Panels,
+		ComicPanel{ID: "pnl2", Points: comicRect(0.05, 0.55, 0.44, 0.4), Image: &ComicPanelImage{Ref: pngRef}},
+		ComicPanel{ID: "pnl3", Points: comicRect(0.5, 0.55, 0.45, 0.4), Image: &ComicPanelImage{Ref: jpegRef, Fit: "contain"}},
+	)
+	plain := comicExportDoc(comicExportImageFixture(t, dir, "img_png2", "png"))
+	plain.Pages[0].Texts = append(plain.Pages[0].Texts,
+		ComicText{ID: "txt4", Kind: comicTextKindPlain, X: 0.1, Y: 0.8, Width: 0.8, Height: 0.05, Text: "© 2026", Size: 1},
+	)
+
+	dates := regexp.MustCompile(`/(CreationDate|ModDate) \([^)]*\)`)
+	want := map[string]string{
+		"full":  "ca5d8fd50ee5b658f27910fd98c27b4ff06c0276ff1f7ccc63cd5c8ca933758d",
+		"plain": "43f2ca8d751e1231e1326c8cdf09b8c5245150011c30ae994f4226ab480e6c56",
+	}
+	for name, doc := range map[string]ComicDoc{"full": full, "plain": plain} {
+		rendered, err := renderComicPDF(context.Background(), config, doc)
+		if err != nil {
+			t.Fatalf("%s: renderComicPDF returned error: %v", name, err)
+		}
+		sum := fmt.Sprintf("%x", sha256.Sum256(dates.ReplaceAll(rendered, nil)))
+		if sum != want[name] {
+			t.Errorf("%s: content digest = %s, want %s", name, sum, want[name])
+		}
 	}
 }
