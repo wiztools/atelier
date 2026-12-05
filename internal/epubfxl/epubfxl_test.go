@@ -137,6 +137,10 @@ func TestWriteProducesAFixedLayoutContainer(t *testing.T) {
 		`<dc:identifier>urn:isbn:9780306406157</dc:identifier>`,
 		`<meta property="dcterms:modified">2026-12-03T09:30:00Z</meta>`,
 		`<meta property="rendition:layout">pre-paginated</meta>`,
+		// Kobo's: a stated spread, and the EPUB 2 cover tag naming the item
+		// the cover-image property sits on.
+		`<meta property="rendition:spread">auto</meta>`,
+		`<meta name="cover" content="img-page-0001"/>`,
 		// Kindle's fixed-layout metadata; this book reads right to left.
 		`<meta name="book-type" content="comic"/>`,
 		`<meta name="original-resolution" content="800x1200"/>`,
@@ -317,6 +321,28 @@ func TestWriteDeclaresKindleFixedLayoutMetadata(t *testing.T) {
 	}
 }
 
+// A book that declares no cover carries neither cover tag: EPUB 3's
+// cover-image property and Kobo's cover tag are one declaration in two
+// spellings, and both stand down together.
+func TestWriteOmitsBothCoverTagsForABookWithNoCover(t *testing.T) {
+	bare := testBook("ltr")
+	bare.Cover = false
+	data, err := Bytes(bare)
+	if err != nil {
+		t.Fatalf("Bytes: %v", err)
+	}
+	if report := Check(data); !report.Valid() {
+		t.Fatalf("Check rejected a book with no cover: %v", report.Errors)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("zip: %v", err)
+	}
+	if pkg := readEntry(t, reader, PackageEntry); strings.Contains(pkg, "cover-image") || strings.Contains(pkg, `name="cover"`) {
+		t.Fatalf("a book with no cover declares one:\n%s", pkg)
+	}
+}
+
 // sizedBook is testBook with its pages redrawn at the given sizes.
 func sizedBook(direction string, sizes [][2]int) Book {
 	book := testBook(direction)
@@ -449,6 +475,29 @@ func TestCheckRejectsBrokenContainers(t *testing.T) {
 		{"a writing mode against the spine", func(s string) string {
 			return strings.Replace(s, `<meta name="primary-writing-mode" content="horizontal-lr"/>`, `<meta name="primary-writing-mode" content="horizontal-rl"/>`, 1)
 		}, "must agree"},
+		// Kobo's spread and cover tags: stated once, in vocabulary, and naming
+		// the item cover-image sits on.
+		{"no spread", func(s string) string {
+			return strings.Replace(s, `<meta property="rendition:spread">auto</meta>`, "", 1)
+		}, "rendition:spread properties"},
+		{"spread twice", func(s string) string {
+			return strings.Replace(s, `<meta property="rendition:spread">auto</meta>`, `<meta property="rendition:spread">auto</meta><meta property="rendition:spread">auto</meta>`, 1)
+		}, "2 rendition:spread properties"},
+		{"a spread outside the vocabulary", func(s string) string {
+			return strings.Replace(s, `<meta property="rendition:spread">auto</meta>`, `<meta property="rendition:spread">together</meta>`, 1)
+		}, `rendition:spread is "together"`},
+		{"a spread pairing pages in portrait", func(s string) string {
+			return strings.Replace(s, `<meta property="rendition:spread">auto</meta>`, `<meta property="rendition:spread">both</meta>`, 1)
+		}, `rendition:spread is "both"`},
+		{"no cover tag", func(s string) string {
+			return strings.Replace(s, `<meta name="cover" content="img-page-0001"/>`, "", 1)
+		}, `carries cover-image but no meta name="cover" names it`},
+		{"a cover tag naming another item", func(s string) string {
+			return strings.Replace(s, `<meta name="cover" content="img-page-0001"/>`, `<meta name="cover" content="img-page-0002"/>`, 1)
+		}, "must name one item"},
+		{"a cover tag with no cover-image property", func(s string) string {
+			return strings.Replace(s, ` properties="cover-image"`, "", 1)
+		}, "no manifest item carries the cover-image property"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -462,6 +511,18 @@ func TestCheckRejectsBrokenContainers(t *testing.T) {
 				t.Fatalf("Check errors = %v, want one containing %q", report.Errors, tc.want)
 			}
 		})
+	}
+	// EPUB's other spread values stay legal: only both is refused, on Kobo's word.
+	for _, value := range []string{"none", "landscape", "portrait"} {
+		legal := rebuild(t, valid, func(name string, data []byte) (string, []byte, bool) {
+			if name == PackageEntry {
+				return name, []byte(strings.Replace(string(data), `<meta property="rendition:spread">auto</meta>`, `<meta property="rendition:spread">`+value+`</meta>`, 1)), false
+			}
+			return name, data, false
+		}, nil)
+		if report := Check(legal); !report.Valid() {
+			t.Fatalf("Check refused rendition:spread %q: %v", value, report.Errors)
+		}
 	}
 
 	// A page whose viewport is missing, and an image that is not declared.

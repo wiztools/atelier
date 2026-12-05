@@ -6,7 +6,8 @@
 // The package document also carries the fixed-layout tags Amazon's Kindle
 // guidelines require of a graphic novel — book-type, original-resolution, and
 // primary-writing-mode — which no EPUB rule produces and Amazon's converter
-// infers only in part.
+// infers only in part. It also states two things Kobo's guidelines read: a
+// rendition:spread value, and the EPUB 2 cover tag naming the cover image.
 //
 // The writer is deliberately hand-rolled, like the app's PDF writers: an
 // EPUB is a ZIP of a handful of small XML documents, and the format's whole
@@ -96,8 +97,8 @@ type Page struct {
 }
 
 // Book is a whole publication: its metadata, its pages in reading order, and
-// whether the first page is the cover (the manifest's cover-image and the
-// landmarks' cover).
+// whether the first page is the cover (the manifest's cover-image property,
+// the legacy cover tag Kobo reads, and the landmarks' cover).
 type Book struct {
 	Metadata Metadata
 	Pages    []Page
@@ -264,6 +265,19 @@ func writingMode(direction string) string {
 	return "horizontal-lr"
 }
 
+// renditionSpread is the spread the writer states for every book: EPUB 3.3's
+// own default, written out. Kobo's guidelines ask fixed-layout content to say
+// it rather than leave it to the reading system — with auto, a synthetic
+// spread appears in landscape alone on Kobo's platforms, so each single-page
+// item keeps the whole screen in portrait. landscape behaves the same there;
+// both pairs pages in portrait too, the value Kobo's QA removes detailed
+// books for, which Check refuses.
+const renditionSpread = "auto"
+
+// renditionSpreadValues is rendition:spread's vocabulary, the five values
+// EPUB 3.3 defines; Check holds a stated spread to them.
+var renditionSpreadValues = []string{"none", "landscape", "portrait", "both", "auto"}
+
 // packageOPF is the package document: metadata, manifest, and spine.
 func (book Book) packageOPF() []byte {
 	metadata := book.Metadata
@@ -337,12 +351,28 @@ func (book Book) packageOPF() []byte {
 	// of them: what the book is, the size it was drawn at, or which way it
 	// turns. The legacy fixed-layout spelling is left out — Amazon lists it as
 	// an alternative to rendition:layout, and its converter reads that one.
+	//
+	// Kobo's guidelines read two more tags that no EPUB rule requires. The
+	// spread is stated (renditionSpread); and the EPUB 2 cover tag names the
+	// cover image's manifest id, the spelling Kobo's guidelines cite as the
+	// one it reads for the library thumbnail — beside the cover-image
+	// property the manifest gives the same item below.
+	coverID := ""
+	if book.Cover {
+		coverID = "img-" + pageID(0)
+	}
 	b.WriteString(`    <meta property="dcterms:modified">` + metadata.Modified.UTC().Format("2006-01-02T15:04:05Z") + `</meta>
     <meta property="rendition:layout">pre-paginated</meta>
+    <meta property="rendition:spread">` + renditionSpread + `</meta>
     <meta name="book-type" content="comic"/>
     <meta name="original-resolution" content="` + strconv.Itoa(width) + `x` + strconv.Itoa(height) + `"/>
     <meta name="primary-writing-mode" content="` + writingMode(metadata.ReadingDirection) + `"/>
-    <meta property="schema:accessMode">visual</meta>
+`)
+	if coverID != "" {
+		b.WriteString(`    <meta name="cover" content="` + coverID + `"/>
+`)
+	}
+	b.WriteString(`    <meta property="schema:accessMode">visual</meta>
 `)
 	if book.pagesDescribed() {
 		b.WriteString(`    <meta property="schema:accessibilityFeature">alternativeText</meta>
@@ -356,8 +386,9 @@ func (book Book) packageOPF() []byte {
 	for index := range book.Pages {
 		properties := ""
 		// The cover image is the one resource every bookstore lists the
-		// publication by; the property may appear at most once.
-		if index == 0 && book.Cover {
+		// publication by; the property may appear at most once, on the item
+		// the cover tag above names.
+		if index == 0 && coverID != "" {
 			properties = ` properties="cover-image"`
 		}
 		b.WriteString(`    <item id="img-` + pageID(index) + `" href="images/` + baseName(imageFile(index, book.Pages[index].Image.MediaType)) + `" media-type="` + book.Pages[index].Image.MediaType + `"` + properties + `/>

@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -39,8 +40,9 @@ func (report *Report) warnf(format string, args ...any) {
 
 // Check inspects an EPUB container byte for byte against the rules a program
 // can verify on its own — the OCF storage rules, the package document's
-// required metadata (EPUB's, and the fixed-layout tags Amazon's Kindle
-// guidelines require of a graphic novel), the manifest and spine's closure,
+// required metadata (EPUB's, the fixed-layout tags Amazon's Kindle
+// guidelines require of a graphic novel, and the spread and cover tags
+// Kobo's guidelines read), the manifest and spine's closure,
 // the navigation document, and every fixed-layout page's viewport. It is the
 // floor under an export, not a replacement for EPUBCheck: it cannot judge
 // everything the full specification does.
@@ -191,7 +193,7 @@ func Check(data []byte) Report {
 	} else {
 		report.errorf("the package element has no unique-identifier attribute")
 	}
-	modified, layouts := 0, 0
+	modified, layouts, spreads := 0, 0, 0
 	for _, meta := range metadata.childrenNamed("meta") {
 		switch meta.attrs["property"] {
 		case "dcterms:modified":
@@ -204,6 +206,16 @@ func Check(data []byte) Report {
 			if value := strings.TrimSpace(meta.text); value != "pre-paginated" {
 				report.errorf("rendition:layout is %q; a fixed-layout publication must declare pre-paginated", value)
 			}
+		case "rendition:spread":
+			spreads++
+			if value := strings.TrimSpace(meta.text); !slices.Contains(renditionSpreadValues, value) {
+				report.errorf("rendition:spread is %q; EPUB 3.3 defines none, landscape, portrait, both, or auto", value)
+			} else if value == "both" {
+				// Kobo's one warning on the subject: detailed content paired
+				// on a portrait screen — graphic novels are its example —
+				// may fail its QA and be removed from sale.
+				report.errorf("rendition:spread is %q; it pairs single pages on a portrait screen, which Kobo's QA removes a detailed book for — declare auto or landscape", value)
+			}
 		}
 	}
 	if modified != 1 {
@@ -211,6 +223,9 @@ func Check(data []byte) Report {
 	}
 	if layouts != 1 {
 		report.errorf("the metadata carries %d rendition:layout properties; a fixed-layout publication needs exactly one", layouts)
+	}
+	if spreads != 1 {
+		report.errorf("the metadata carries %d rendition:spread properties; the writer declares exactly one, and Kobo's guidelines ask fixed-layout content to state a value", spreads)
 	}
 
 	// --- Kindle's fixed-layout metadata ---
@@ -259,6 +274,19 @@ func Check(data []byte) Report {
 		report.errorf("page-progression-direction belongs on the spine, not the package element")
 	}
 
+	// --- Kobo's cover tag ---
+	// Kobo's guidelines cite the EPUB 2 spelling — a meta whose content is the
+	// cover image's manifest id — as the tag they read for the library
+	// thumbnail, so the writer declares it beside EPUB 3's cover-image
+	// property. The manifest loop below holds the two to one item.
+	legacyCovers, legacyCover := 0, ""
+	for _, meta := range metadata.childrenNamed("meta") {
+		if meta.attrs["name"] == "cover" {
+			legacyCovers++
+			legacyCover = strings.TrimSpace(meta.attrs["content"])
+		}
+	}
+
 	// --- manifest ---
 	manifest := pkg.child("manifest")
 	spine := pkg.child("spine")
@@ -270,6 +298,7 @@ func Check(data []byte) Report {
 	items := map[string]item{}  // by id
 	byPath := map[string]item{} // by container path
 	navCount, coverCount := 0, 0
+	coverItem := "" // the manifest id carrying cover-image
 	for _, node := range manifest.childrenNamed("item") {
 		id, href, mediaType := node.attrs["id"], node.attrs["href"], node.attrs["media-type"]
 		path := resolve(href)
@@ -295,6 +324,7 @@ func Check(data []byte) Report {
 				navCount++
 			case "cover-image":
 				coverCount++
+				coverItem = id
 			}
 		}
 	}
@@ -303,6 +333,17 @@ func Check(data []byte) Report {
 	}
 	if coverCount > 1 {
 		report.errorf("%d manifest items carry the cover-image property; at most one may", coverCount)
+	}
+	// The property and Kobo's cover tag are one declaration in two spellings.
+	switch {
+	case legacyCovers > 1:
+		report.errorf("the metadata carries %d meta name=\"cover\" tags; at most one may", legacyCovers)
+	case coverCount == 1 && legacyCovers == 0:
+		report.errorf("manifest item %q carries cover-image but no meta name=\"cover\" names it; Kobo's guidelines read that tag for the library thumbnail", coverItem)
+	case legacyCovers == 1 && coverCount == 0:
+		report.errorf("the cover tag names %q, but no manifest item carries the cover-image property", legacyCover)
+	case legacyCovers == 1 && legacyCover != coverItem:
+		report.errorf("the cover tag names %q, but the cover-image property is on %q; the two must name one item", legacyCover, coverItem)
 	}
 	// Every publication resource is declared: a file the manifest never
 	// names is one no reading system can use.
