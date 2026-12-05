@@ -129,12 +129,18 @@ func comicPrintPageSize(page ComicPage) (float64, float64) {
 func comicPrintTrimSize(doc ComicDoc) (float64, float64) {
 	type size struct{ w, h float64 }
 	counts := map[size]int{}
-	var best size
-	bestCount := 0
+	var order []size // sizes by their first page
 	for _, page := range doc.Pages {
 		w, h := comicPrintPageSize(page)
 		key := size{math.Round(w*100) / 100, math.Round(h*100) / 100}
+		if counts[key] == 0 {
+			order = append(order, key)
+		}
 		counts[key]++
+	}
+	var best size
+	bestCount := 0
+	for _, key := range order {
 		if counts[key] > bestCount {
 			best, bestCount = key, counts[key]
 		}

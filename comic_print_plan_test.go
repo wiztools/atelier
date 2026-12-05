@@ -301,6 +301,26 @@ func TestPlanComicPrintShop(t *testing.T) {
 	}
 }
 
+func TestComicPrintTrimSizeTieGoesToEarliestPage(t *testing.T) {
+	comicW, comicH := comicPDFPageSize(comicAspectPresets["comic"])
+	squareW, squareH := comicPDFPageSize(1)
+	for _, c := range []struct {
+		aspects []string
+		w, h    float64
+	}{
+		{[]string{"comic", "square", "square", "comic"}, comicW, comicH},
+		{[]string{"square", "comic", "comic", "square"}, squareW, squareH},
+	} {
+		doc := printTestDoc(len(c.aspects), false)
+		for i, a := range c.aspects {
+			doc.Pages[i].Aspect = a
+		}
+		if w, h := comicPrintTrimSize(doc); !near(w, c.w) || !near(h, math.Round(c.h*100)/100) {
+			t.Errorf("%v: trim %vx%v, want %vx%v", c.aspects, w, h, c.w, c.h)
+		}
+	}
+}
+
 func TestPlanComicPrintShopSeparateCover(t *testing.T) {
 	doc := printTestDoc(8, true)
 	doc.Pages[0].Role = comicRoleFrontCover
