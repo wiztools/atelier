@@ -220,3 +220,227 @@ func TestPlanComicPrintSingleKeepsBackCoverOutside(t *testing.T) {
 		t.Fatalf("single-sided: %v %+v", err, plan)
 	}
 }
+
+func shopTestSettings(bleed string, cropMarks bool) ComicPrintSettings {
+	s, err := normalizeComicPrintSettings(ComicPrintSettings{Layout: comicPrintLayoutShop, Bleed: bleed, CropMarks: cropMarks}, "letter")
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+func sheetPages(f comicPrintFile) []int {
+	var out []int
+	for _, sh := range f.Sheets {
+		out = append(out, sh.Placements[0].Page)
+	}
+	return out
+}
+
+func printFile(plan comicPrintPlan, suffix string) comicPrintFile {
+	for _, f := range plan.Files {
+		if f.Suffix == suffix {
+			return f
+		}
+	}
+	return comicPrintFile{}
+}
+
+func hasWarning(plan comicPrintPlan, want string) bool {
+	for _, w := range plan.Warnings {
+		if w == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPlanComicPrintShop(t *testing.T) {
+	doc := printTestDoc(7, false)
+	doc.Pages[3].Aspect = "square"
+	plan, err := planComicPrint(doc, shopTestSettings(comicPrintBleedEighth, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 1 || plan.Files[0].Suffix != "-shop" || plan.Files[0].Bleed != 9 {
+		t.Fatalf("files %+v", plan.Files)
+	}
+	f := plan.Files[0]
+	if !reflect.DeepEqual(sheetPages(f), []int{0, 1, 2, 3, 4, 5, 6, -1}) || plan.Blanks != 1 {
+		t.Fatalf("pages %v blanks %d", sheetPages(f), plan.Blanks)
+	}
+	sh := f.Sheets[0]
+	if sh.W != 531 || sh.H != 792 || !sh.CropMarks {
+		t.Fatalf("sheet %vx%v crop=%v", sh.W, sh.H, sh.CropMarks)
+	}
+	trim := comicPrintRect{27, 27, 477, 738}
+	bleedBox := comicPrintRect{18, 18, 495, 756}
+	if sh.TrimBox == nil || sh.BleedBox == nil || *sh.TrimBox != trim || *sh.BleedBox != bleedBox {
+		t.Fatalf("boxes %+v %+v", sh.TrimBox, sh.BleedBox)
+	}
+	if p := sh.Placements[0]; p.Target != trim || p.Cell != bleedBox {
+		t.Errorf("placement %+v", p)
+	}
+	sq := f.Sheets[3].Placements[0]
+	if sq.Cell != trim || !near(sq.Target.W, 477) || !near(sq.Target.H, 477) || !near(sq.Target.X, 27) || !near(sq.Target.Y, 27+(738-477)/2.0) {
+		t.Errorf("square placement %+v", sq)
+	}
+	if !hasWarning(plan, "page 4 is a different shape from the trim; printed fitted on white") {
+		t.Errorf("warnings %v", plan.Warnings)
+	}
+
+	doc.Pages[6].Role = comicRoleBackCover
+	plan, _ = planComicPrint(doc, shopTestSettings(comicPrintBleedEighth, false))
+	f = plan.Files[0]
+	if !reflect.DeepEqual(sheetPages(f), []int{0, 1, 2, 3, 4, 5, -1, 6}) {
+		t.Errorf("back cover pages %v", sheetPages(f))
+	}
+	sh = f.Sheets[0]
+	if sh.W != 495 || sh.H != 756 || sh.CropMarks || *sh.TrimBox != (comicPrintRect{9, 9, 477, 738}) || *sh.BleedBox != (comicPrintRect{0, 0, 495, 756}) {
+		t.Errorf("no-crop sheet %+v trim %+v bleed %+v", sh, sh.TrimBox, sh.BleedBox)
+	}
+}
+
+func TestPlanComicPrintShopSeparateCover(t *testing.T) {
+	doc := printTestDoc(8, true)
+	doc.Pages[0].Role = comicRoleFrontCover
+	s := shopTestSettings(comicPrintBleedEighth, true)
+	s.SeparateCover = true
+	plan, err := planComicPrint(doc, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Files) != 2 {
+		t.Fatalf("files %+v", plan.Files)
+	}
+	if got := sheetPages(printFile(plan, "-shop-cover")); !reflect.DeepEqual(got, []int{0, -1, -1, 7}) {
+		t.Errorf("cover %v", got)
+	}
+	if got := sheetPages(printFile(plan, "-shop")); !reflect.DeepEqual(got, []int{1, 2, 3, 4, 5, 6, -1, -1}) {
+		t.Errorf("interior %v", got)
+	}
+	if plan.Blanks != 2 || !hasWarning(plan, "2 blank pages added at the end") {
+		t.Errorf("blanks %d warnings %v", plan.Blanks, plan.Warnings)
+	}
+}
+
+func TestPlanComicPrintShopSeparateCoverNeedsRoles(t *testing.T) {
+	s := shopTestSettings(comicPrintBleedEighth, true)
+	s.SeparateCover = true
+	_, err := planComicPrint(printTestDoc(8, true), s)
+	if err == nil || err.Error() != "covers as a separate file need pages marked as the front cover and the back cover" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestComicPrintWarnings(t *testing.T) {
+	lettered := printTestDoc(4, false)
+	lettered.Pages[1].Texts = []ComicText{{ID: "t", X: 0.02, Y: 0.4, Width: 0.3, Height: 0.1}}
+	lettered.Pages[2].Texts = []ComicText{{ID: "t", X: 0.1, Y: 0.4, Width: 0.3, Height: 0.1}}
+	art := func(index, width int) ComicDoc {
+		doc := printTestDoc(4, false)
+		doc.Pages[index].Panels = []ComicPanel{
+			{ID: "a", Points: []ComicPoint{{0, 0}, {1, 0}, {1, 1}, {0, 1}}, Image: &ComicPanelImage{Ref: ComicMediaRef{Width: width, Height: 4000}, Fit: "cover", Zoom: 1}},
+			{ID: "b", Points: []ComicPoint{{0, 0}, {1, 0}, {1, 1}}},
+		}
+		return doc
+	}
+	single := printTestSettings(comicPrintLayoutSingle, comicPrintDuplexAuto)
+	manual := printTestSettings(comicPrintLayoutSingle, comicPrintDuplexManual)
+	booklet := printTestSettings(comicPrintLayoutBooklet, comicPrintDuplexAuto)
+	shopNoBleed := shopTestSettings(comicPrintBleedNone, false)
+	cases := []struct {
+		name string
+		doc  ComicDoc
+		s    ComicPrintSettings
+		want string // "" = no warnings at all
+	}{
+		{"thick booklet", printTestDoc(52, false), booklet, "a 52-page booklet may not fold flat under one staple"},
+		{"booklet at the limit", printTestDoc(48, false), booklet, ""},
+		{"one blank before back cover", printTestDoc(7, true), booklet, "1 blank page added before the back cover"},
+		{"blanks at the end", printTestDoc(6, false), booklet, "2 blank pages added at the end"},
+		{"single manual blank", printTestDoc(5, false), manual, "1 blank page added at the end"},
+		{"shop lettering near trim", lettered, shopNoBleed, "page 2: lettering sits within 0.25″ of the trim"},
+		{"desk lettering no safe area", lettered, single, ""},
+		{"shop low ppi", art(2, 1981), shopNoBleed, "page 3: art prints at 299 ppi (300 recommended)"},
+		{"shop enough ppi", art(2, 1988), shopNoBleed, ""},
+		{"desk low ppi", art(2, 1012), single, "page 3: art prints at 149 ppi (150 recommended)"},
+		{"desk enough ppi", art(2, 1018), single, ""},
+	}
+	for _, c := range cases {
+		plan, err := planComicPrint(c.doc, c.s)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if c.want == "" {
+			if len(plan.Warnings) != 0 {
+				t.Errorf("%s: want no warnings, got %v", c.name, plan.Warnings)
+			}
+			continue
+		}
+		if !hasWarning(plan, c.want) {
+			t.Errorf("%s: want %q in %v", c.name, c.want, plan.Warnings)
+		}
+		seen := map[string]bool{}
+		for _, w := range plan.Warnings {
+			if seen[w] {
+				t.Errorf("%s: duplicate warning %q", c.name, w)
+			}
+			seen[w] = true
+		}
+	}
+
+	// Page-level warnings come in page order.
+	doc := art(2, 1981)
+	doc.Pages[1].Texts = lettered.Pages[1].Texts
+	doc.Pages[3].Texts = lettered.Pages[1].Texts
+	plan, _ := planComicPrint(doc, shopNoBleed)
+	want := []string{
+		"page 2: lettering sits within 0.25″ of the trim",
+		"page 3: art prints at 299 ppi (300 recommended)",
+		"page 4: lettering sits within 0.25″ of the trim",
+	}
+	if !reflect.DeepEqual(plan.Warnings, want) {
+		t.Errorf("order: %q", plan.Warnings)
+	}
+}
+
+func TestComicPrintPreview(t *testing.T) {
+	preview := func(doc ComicDoc, s ComicPrintSettings) []string {
+		plan, err := planComicPrint(doc, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return comicPrintPreview(doc, plan)
+	}
+	booklet := []string{"Sheet 1 front: [8 | 1]", "Sheet 1 back: [2 | 7]", "Sheet 2 front: [6 | 3]", "Sheet 2 back: [4 | 5]"}
+	if got := preview(printTestDoc(8, false), printTestSettings(comicPrintLayoutBooklet, comicPrintDuplexAuto)); !reflect.DeepEqual(got, booklet) {
+		t.Errorf("booklet %q", got)
+	}
+	manual := printTestSettings(comicPrintLayoutBooklet, comicPrintDuplexManual)
+	manual.ReverseBacks = true
+	if got := preview(printTestDoc(8, false), manual); !reflect.DeepEqual(got, booklet) {
+		t.Errorf("manual booklet %q", got)
+	}
+	if got := preview(printTestDoc(6, false), printTestSettings(comicPrintLayoutBooklet, comicPrintDuplexAuto)); got[0] != "Sheet 1 front: [blank | 1]" {
+		t.Errorf("booklet blank %q", got)
+	}
+
+	doc := printTestDoc(3, false)
+	doc.Pages[0].Role = comicRoleFrontCover
+	if got := preview(doc, printTestSettings(comicPrintLayoutSingle, comicPrintDuplexAuto)); !reflect.DeepEqual(got, []string{"Sheet 1: Cover", "Sheet 2: Page 1", "Sheet 3: Page 2"}) {
+		t.Errorf("single %q", got)
+	}
+
+	doc = printTestDoc(8, true)
+	doc.Pages[0].Role = comicRoleFrontCover
+	s := shopTestSettings(comicPrintBleedEighth, true)
+	s.SeparateCover = true
+	want := []string{
+		"Sheet 1: Page 1", "Sheet 2: Page 2", "Sheet 3: Page 3", "Sheet 4: Page 4", "Sheet 5: Page 5", "Sheet 6: Page 6", "Sheet 7: blank", "Sheet 8: blank",
+		"Cover sheet 1: Cover", "Cover sheet 2: blank", "Cover sheet 3: blank", "Cover sheet 4: Back cover",
+	}
+	if got := preview(doc, s); !reflect.DeepEqual(got, want) {
+		t.Errorf("shop %q", got)
+	}
+}

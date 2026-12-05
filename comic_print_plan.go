@@ -3,11 +3,26 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 // comicPrintBookletWarnPages is the page count past which a folded booklet
 // stops staying flat.
 const comicPrintBookletWarnPages = 48
+
+// comicPrintCropAllowance is the margin around a shop sheet's bleed box that
+// crop marks are drawn in.
+const comicPrintCropAllowance = 18.0
+
+// comicPrintSafeArea is how far lettering should stay inside a shop trim.
+const comicPrintSafeArea = 18.0
+
+// Resolution under which art is flagged: a print shop's 300 ppi, a desk
+// printer's 150.
+const (
+	comicPrintShopMinPPI = 300
+	comicPrintDeskMinPPI = 150
+)
 
 // comicPrintRect is a rectangle in PDF points, origin bottom-left.
 type comicPrintRect struct{ X, Y, W, H float64 }
@@ -40,13 +55,24 @@ type comicPrintPlan struct {
 	Files    []comicPrintFile
 	Warnings []string
 	Blanks   int
+	// logical is the sheets in reading order — Files before a manual-duplex
+	// split into fronts and backs — which the preview lists.
+	logical []comicPrintFile
 }
 
-// comicBookletOrder returns, per sheet side, the {left, right} page index
-// (-1 = blank) of a saddle-stitched booklet of n pages. A back cover stays the
-// last position with the blanks before it; rtl swaps every pair.
-func comicBookletOrder(n int, backCover int, rtl bool) [][2]int {
-	total := (n + 3) / 4 * 4
+// comicPrintNotes is what the layout pass learned that the preflight
+// warnings report.
+type comicPrintNotes struct {
+	oversize          map[int]bool // actual size didn't fit; scaled to fit
+	offShape          map[int]bool // a shop page fitted inside a trim of another shape
+	blanksBeforeCover bool         // the padding sits just before the back cover
+}
+
+// comicPrintReadingOrder pads pages (doc indices) to a multiple of four, at
+// least four: the back cover, when it is among the pages, stays last with the
+// blanks (-1) just before it; otherwise the blanks go at the end.
+func comicPrintReadingOrder(pages []int, backCover int) []int {
+	total := (len(pages) + 3) / 4 * 4
 	if total < 4 {
 		total = 4
 	}
@@ -55,16 +81,27 @@ func comicBookletOrder(n int, backCover int, rtl bool) [][2]int {
 		order[i] = -1
 	}
 	next := 0
-	for page := 0; page < n; page++ {
+	for _, page := range pages {
 		if page == backCover {
+			order[total-1] = page
 			continue
 		}
 		order[next] = page
 		next++
 	}
-	if backCover >= 0 && backCover < n {
-		order[total-1] = backCover
+	return order
+}
+
+// comicBookletOrder returns, per sheet side, the {left, right} page index
+// (-1 = blank) of a saddle-stitched booklet of n pages. A back cover stays the
+// last position with the blanks before it; rtl swaps every pair.
+func comicBookletOrder(n int, backCover int, rtl bool) [][2]int {
+	pages := make([]int, n)
+	for i := range pages {
+		pages[i] = i
 	}
+	order := comicPrintReadingOrder(pages, backCover)
+	total := len(order)
 	sides := make([][2]int, total/2)
 	for s := range sides {
 		// even side: (N-1-s, s); odd side: (s, N-1-s)
@@ -81,36 +118,62 @@ func comicBookletOrder(n int, backCover int, rtl bool) [][2]int {
 	return sides
 }
 
+// comicPrintPageSize is a page's trim size in points.
+func comicPrintPageSize(page ComicPage) (float64, float64) {
+	ratio, _ := comicPageAspect(page)
+	return comicPDFPageSize(ratio)
+}
+
+// comicPrintTrimSize picks a shop file's trim: the page size most pages
+// share, ties going to the earliest page.
+func comicPrintTrimSize(doc ComicDoc) (float64, float64) {
+	type size struct{ w, h float64 }
+	counts := map[size]int{}
+	var best size
+	bestCount := 0
+	for _, page := range doc.Pages {
+		w, h := comicPrintPageSize(page)
+		key := size{math.Round(w*100) / 100, math.Round(h*100) / 100}
+		counts[key]++
+		if counts[key] > bestCount {
+			best, bestCount = key, counts[key]
+		}
+	}
+	return best.w, best.h
+}
+
 func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) {
 	var plan comicPrintPlan
 	n := len(doc.Pages)
 	if n == 0 {
 		return plan, errors.New("the book has no pages to print")
 	}
+	notes := comicPrintNotes{oversize: map[int]bool{}, offShape: map[int]bool{}}
 	if s.Layout == comicPrintLayoutShop {
-		return plan, errors.New("not implemented")
+		files, blanks, err := planComicShop(doc, s, &notes)
+		if err != nil {
+			return plan, err
+		}
+		plan.Files, plan.logical, plan.Blanks = files, files, blanks
+		plan.Warnings = comicPrintWarnings(doc, s, plan, notes)
+		return plan, nil
 	}
 	paperW, paperH, ok := comicPrintPaperSize(s.Paper)
 	if !ok {
 		return plan, fmt.Errorf("unknown paper %q", s.Paper)
 	}
 	margin := s.MarginInches * 72
-	warned := map[int]bool{}
 
 	// target sizes a page into its cell under the fit mode.
 	target := func(page int, cell comicPrintRect) (w, h float64) {
-		ratio, _ := comicPageAspect(doc.Pages[page])
-		pw, ph := comicPDFPageSize(ratio)
+		pw, ph := comicPrintPageSize(doc.Pages[page])
 		scale := cell.W / pw
 		if r := cell.H / ph; (s.Fit == comicPrintFitFill) == (r > scale) {
 			scale = r
 		}
 		if s.Fit == comicPrintFitActual {
 			if pw > cell.W || ph > cell.H {
-				if !warned[page] {
-					warned[page] = true
-					plan.Warnings = append(plan.Warnings, fmt.Sprintf("page %d is larger than its half-sheet at actual size; printed scaled to fit", page+1))
-				}
+				notes.oversize[page] = true
 			} else {
 				scale = 1
 			}
@@ -123,16 +186,14 @@ func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) 
 
 	var sheets []comicPrintSheet
 	var sheetW, sheetH float64
+	backCover := comicCoverPage(doc, comicRoleBackCover)
 	switch s.Layout {
 	case comicPrintLayoutBooklet:
 		sheetW, sheetH = paperH, paperW
-		backCover := comicCoverPage(doc, comicRoleBackCover)
 		rtl := doc.Publication != nil && doc.Publication.ReadingDirection == "rtl"
 		sides := comicBookletOrder(n, backCover, rtl)
 		plan.Blanks = len(sides)*2 - n
-		if len(sides)*2 > comicPrintBookletWarnPages {
-			plan.Warnings = append(plan.Warnings, fmt.Sprintf("a booklet of %d pages is thick to fold and staple; consider single pages or a print shop", len(sides)*2))
-		}
+		notes.blanksBeforeCover = backCover >= 0 && plan.Blanks > 0
 		half := sheetW / 2
 		cells := [2]comicPrintRect{
 			{margin, margin, half - margin, sheetH - 2*margin},
@@ -164,10 +225,10 @@ func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) 
 		// One sheet per page; a double-sided odd book is padded so a back
 		// cover stays on the outside — the blank goes just before it.
 		order := make([]int, 0, n+1)
-		backCover := comicCoverPage(doc, comicRoleBackCover)
 		for page := 0; page < n; page++ {
 			if page == backCover && s.Duplex != comicPrintDuplexSingle && n%2 == 1 {
 				order = append(order, -1)
+				notes.blanksBeforeCover = true
 			}
 			order = append(order, page)
 		}
@@ -188,8 +249,10 @@ func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) 
 		}
 	}
 
+	plan.logical = []comicPrintFile{{Suffix: "-print", Sheets: sheets}}
+	plan.Warnings = comicPrintWarnings(doc, s, plan, notes)
 	if s.Duplex != comicPrintDuplexManual {
-		plan.Files = []comicPrintFile{{Suffix: "-print", Sheets: sheets}}
+		plan.Files = plan.logical
 		return plan, nil
 	}
 
@@ -220,4 +283,247 @@ func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) 
 		}},
 	}
 	return plan, nil
+}
+
+// planComicShop lays out a print-shop file: one page per sheet at trim size,
+// with the bleed and the crop-mark allowance around it, padded to a multiple
+// of four in reading order. With SeparateCover the covers go to their own
+// four-page file (front, inside front, inside back, back) and the interior
+// pads at its end.
+func planComicShop(doc ComicDoc, s ComicPrintSettings, notes *comicPrintNotes) ([]comicPrintFile, int, error) {
+	bleed := comicPrintBleedPoints(s.Bleed)
+	allowance := 0.0
+	if s.CropMarks {
+		allowance = comicPrintCropAllowance
+	}
+	trimW, trimH := comicPrintTrimSize(doc)
+	inset := bleed + allowance
+	trim := comicPrintRect{inset, inset, trimW, trimH}
+	bleedBox := comicPrintRect{allowance, allowance, trimW + 2*bleed, trimH + 2*bleed}
+
+	sheet := func(page int) comicPrintSheet {
+		trimBox, bleedBoxCopy := trim, bleedBox
+		placement := comicPrintPlacement{Page: page, Cell: bleedBox}
+		if page >= 0 {
+			pw, ph := comicPrintPageSize(doc.Pages[page])
+			if math.Abs(pw-trimW) < 0.01 && math.Abs(ph-trimH) < 0.01 {
+				placement.Target = trim
+			} else {
+				// A page of another shape is fitted inside the trim on
+				// white; it gets no bleed.
+				notes.offShape[page] = true
+				scale := math.Min(trimW/pw, trimH/ph)
+				w, h := pw*scale, ph*scale
+				placement.Cell = trim
+				placement.Target = comicPrintRect{inset + (trimW-w)/2, inset + (trimH-h)/2, w, h}
+			}
+		}
+		return comicPrintSheet{
+			W: trimW + 2*inset, H: trimH + 2*inset,
+			Placements: []comicPrintPlacement{placement},
+			TrimBox:    &trimBox, BleedBox: &bleedBoxCopy, CropMarks: s.CropMarks,
+		}
+	}
+	file := func(suffix string, order []int) comicPrintFile {
+		f := comicPrintFile{Suffix: suffix, Bleed: bleed}
+		for _, page := range order {
+			f.Sheets = append(f.Sheets, sheet(page))
+		}
+		return f
+	}
+
+	front := comicCoverPage(doc, comicRoleFrontCover)
+	back := comicCoverPage(doc, comicRoleBackCover)
+	if !s.SeparateCover {
+		pages := make([]int, len(doc.Pages))
+		for i := range pages {
+			pages[i] = i
+		}
+		order := comicPrintReadingOrder(pages, back)
+		blanks := len(order) - len(pages)
+		notes.blanksBeforeCover = back >= 0 && blanks > 0
+		return []comicPrintFile{file("-shop", order)}, blanks, nil
+	}
+	if front < 0 || back < 0 {
+		return nil, 0, errors.New("covers as a separate file need pages marked as the front cover and the back cover")
+	}
+	var interior []int
+	for i := range doc.Pages {
+		if i != front && i != back {
+			interior = append(interior, i)
+		}
+	}
+	var files []comicPrintFile
+	blanks := 0
+	if len(interior) > 0 {
+		order := comicPrintReadingOrder(interior, -1)
+		blanks = len(order) - len(interior)
+		files = append(files, file("-shop", order))
+	}
+	files = append(files, file("-shop-cover", []int{front, -1, -1, back}))
+	return files, blanks, nil
+}
+
+// comicPrintWarnings is the plan's preflight: book-level notes first (a
+// booklet too thick to fold, the blanks added), then each page's in page
+// order — scaled or refitted pages, low-resolution art, lettering too near a
+// shop trim. Pages are numbered from 1 by their place in the document.
+func comicPrintWarnings(doc ComicDoc, s ComicPrintSettings, plan comicPrintPlan, notes comicPrintNotes) []string {
+	var warnings []string
+	seen := map[string]bool{}
+	add := func(format string, args ...any) {
+		w := fmt.Sprintf(format, args...)
+		if !seen[w] {
+			seen[w] = true
+			warnings = append(warnings, w)
+		}
+	}
+	shop := s.Layout == comicPrintLayoutShop
+	if s.Layout == comicPrintLayoutBooklet {
+		if total := len(doc.Pages) + plan.Blanks; total > comicPrintBookletWarnPages {
+			add("a %d-page booklet may not fold flat under one staple", total)
+		}
+	}
+	if plan.Blanks > 0 {
+		where := "at the end"
+		if notes.blanksBeforeCover {
+			where = "before the back cover"
+		}
+		if plan.Blanks == 1 {
+			add("1 blank page added %s", where)
+		} else {
+			add("%d blank pages added %s", plan.Blanks, where)
+		}
+	}
+
+	// Where each page landed: its scale on the sheet and the bleed it
+	// prints with.
+	type placed struct{ scale, bleed float64 }
+	where := map[int]placed{}
+	for _, f := range plan.logical {
+		for _, sh := range f.Sheets {
+			for _, p := range sh.Placements {
+				if p.Page < 0 || p.Page >= len(doc.Pages) {
+					continue
+				}
+				pw, _ := comicPrintPageSize(doc.Pages[p.Page])
+				at := placed{scale: p.Target.W / pw}
+				if p.Cell.W > p.Target.W {
+					at.bleed = f.Bleed
+				}
+				where[p.Page] = at
+			}
+		}
+	}
+	minPPI := comicPrintDeskMinPPI
+	if shop {
+		minPPI = comicPrintShopMinPPI
+	}
+	for index, page := range doc.Pages {
+		at, ok := where[index]
+		if !ok {
+			continue
+		}
+		number := index + 1
+		if notes.oversize[index] {
+			add("page %d is larger than its half-sheet at actual size; printed scaled to fit", number)
+		}
+		if notes.offShape[index] {
+			add("page %d is a different shape from the trim; printed fitted on white", number)
+		}
+		if ppi, ok := comicPrintLowestPPI(page, at.scale, at.bleed); ok && ppi < minPPI {
+			add("page %d: art prints at %d ppi (%d recommended)", number, ppi, minPPI)
+		}
+		if shop && comicPrintLetteringNearTrim(page, at.scale) {
+			add("page %d: lettering sits within 0.25″ of the trim", number)
+		}
+	}
+	return warnings
+}
+
+// comicPrintLowestPPI is the lowest resolution any of the page's panel images
+// prints at, placed at scale (and with the bleed's moved panels); ok is false
+// when the page has no measured image.
+func comicPrintLowestPPI(page ComicPage, scale, bleed float64) (int, bool) {
+	pw, ph := comicPrintPageSize(page)
+	if bleed > 0 {
+		page = comicBleedPage(page, pw, ph, bleed)
+	}
+	lowest, ok := 0, false
+	for _, panel := range page.Panels {
+		img := panel.Image
+		if img == nil || img.Ref.Width <= 0 {
+			continue
+		}
+		rect := comicImagePlacementRect(panel.Points, img.Ref.Width, img.Ref.Height, img.Fit, img.FocusX, img.FocusY, img.Zoom, pw, ph)
+		inches := rect.w * scale / 72
+		if inches <= 0 {
+			continue
+		}
+		ppi := int(math.Floor(float64(img.Ref.Width) / inches))
+		if !ok || ppi < lowest {
+			lowest, ok = ppi, true
+		}
+	}
+	return lowest, ok
+}
+
+// comicPrintLetteringNearTrim reports whether any lettering box comes closer
+// than the safe area to a trim edge, measured at the page's placed scale.
+func comicPrintLetteringNearTrim(page ComicPage, scale float64) bool {
+	pw, ph := comicPrintPageSize(page)
+	w, h := pw*scale, ph*scale
+	for _, text := range page.Texts {
+		if text.X*w < comicPrintSafeArea || (1-text.X-text.Width)*w < comicPrintSafeArea ||
+			text.Y*h < comicPrintSafeArea || (1-text.Y-text.Height)*h < comicPrintSafeArea {
+			return true
+		}
+	}
+	return false
+}
+
+// comicPrintPreview describes the plan one line per sheet, in reading order:
+// a booklet's sheet sides as "Sheet K front: [8 | 1]" (document page numbers
+// from 1), a single or shop sheet as "Sheet K: Page 1" by its export label, a
+// shop cover file's as "Cover sheet K: Cover"; blanks read "blank".
+func comicPrintPreview(doc ComicDoc, plan comicPrintPlan) []string {
+	labels, _ := comicExportLabels(doc)
+	valid := func(page int) bool { return page >= 0 && page < len(doc.Pages) }
+	number := func(page int) string {
+		if !valid(page) {
+			return "blank"
+		}
+		return fmt.Sprint(page + 1)
+	}
+	label := func(page int) string {
+		if !valid(page) {
+			return "blank"
+		}
+		return labels[page]
+	}
+	files := plan.logical
+	if files == nil {
+		files = plan.Files
+	}
+	var lines []string
+	for _, f := range files {
+		prefix := "Sheet"
+		if f.Suffix == "-shop-cover" {
+			prefix = "Cover sheet"
+		}
+		for i, sh := range f.Sheets {
+			switch len(sh.Placements) {
+			case 2:
+				side := "front"
+				if i%2 == 1 {
+					side = "back"
+				}
+				lines = append(lines, fmt.Sprintf("%s %d %s: [%s | %s]", prefix, i/2+1, side,
+					number(sh.Placements[0].Page), number(sh.Placements[1].Page)))
+			case 1:
+				lines = append(lines, fmt.Sprintf("%s %d: %s", prefix, i+1, label(sh.Placements[0].Page)))
+			}
+		}
+	}
+	return lines
 }

@@ -637,20 +637,26 @@ func writeComicPDF(ctx context.Context, config AppConfig, doc ComicDoc, w io.Wri
 }
 
 // comicPageContent writes one page's drawing (background, panels, lettering)
-// with the trim box at (0,0)-(pageW,pageH). bleed is reserved for print
-// layouts: with bleed > 0 the background and edge-touching panels will extend
-// to [-bleed, pageW+bleed]; it is accepted and ignored for now.
+// with the trim box at (0,0)-(pageW,pageH). With bleed > 0 (print-shop
+// files) the background and the panels touching the page edge extend to
+// [-bleed, pageW+bleed] × [-bleed, pageH+bleed] (comicBleedPage), each image
+// placed from its moved panel; lettering never moves. bleed 0 is the digital
+// PDF, byte for byte.
 func comicPageContent(page ComicPage, style ComicStyle, lettering *comicLetteringFont, imageIndex map[string]int, pageW, pageH, bleed float64) []byte {
-	_ = bleed
+	pageRect := fmt.Sprintf("0 0 %.2f %.2f", pageW, pageH)
+	if bleed > 0 {
+		page = comicBleedPage(page, pageW, pageH, bleed)
+		pageRect = fmt.Sprintf("%.2f %.2f %.2f %.2f", -bleed, -bleed, pageW+2*bleed, pageH+2*bleed)
+	}
 	var stream bytes.Buffer
-	fmt.Fprintf(&stream, "1 1 1 rg 0 0 %.2f %.2f re f 0 0 0 rg\n", pageW, pageH)
+	fmt.Fprintf(&stream, "1 1 1 rg %s re f 0 0 0 rg\n", pageRect)
 
 	// Panels: fill, clipped image, then the border stroke OUTSIDE the
 	// clip (the editor's stroke centers on the polygon — clipping it
 	// would shave half).
 	for _, panel := range page.Panels {
 		path := comicPolygonPath(panel.Points, pageW, pageH)
-		fmt.Fprintf(&stream, "q %s h W n 0.957 0.957 0.941 rg 0 0 %.2f %.2f re f Q\n", path, pageW, pageH)
+		fmt.Fprintf(&stream, "q %s h W n 0.957 0.957 0.941 rg %s re f Q\n", path, pageRect)
 		if panel.Image != nil {
 			placement := comicImagePlacementRect(panel.Points, panel.Image.Ref.Width, panel.Image.Ref.Height, panel.Image.Fit, panel.Image.FocusX, panel.Image.FocusY, panel.Image.Zoom, pageW, pageH)
 			fmt.Fprintf(&stream, "q %s h W n q %.2f 0 0 %.2f %.2f %.2f cm /Im%d Do Q Q\n",

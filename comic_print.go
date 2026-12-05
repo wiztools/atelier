@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -83,6 +84,39 @@ func comicPrintBleedPoints(name string) float64 {
 		return comicPrintThreeMMPoints
 	}
 	return 0
+}
+
+// comicBleedEdgeTolerance is how close (in normalized page units) a panel
+// vertex must sit to the page edge to count as touching it.
+const comicBleedEdgeTolerance = 0.005
+
+// comicBleedPage returns a copy of the page whose edge-touching panel
+// vertices are pushed out past the trim by the bleed, so art that runs to the
+// edge runs past it. Interior vertices and lettering never move.
+func comicBleedPage(page ComicPage, pageW, pageH, bleed float64) ComicPage {
+	if bleed <= 0 || pageW <= 0 || pageH <= 0 {
+		return page
+	}
+	push := func(v, out float64) float64 {
+		switch {
+		case math.Abs(v) <= comicBleedEdgeTolerance:
+			return -out
+		case math.Abs(v-1) <= comicBleedEdgeTolerance:
+			return 1 + out
+		}
+		return v
+	}
+	panels := make([]ComicPanel, len(page.Panels))
+	for i, panel := range page.Panels {
+		points := make([]ComicPoint, len(panel.Points))
+		for j, p := range panel.Points {
+			points[j] = ComicPoint{X: push(p.X, bleed/pageW), Y: push(p.Y, bleed/pageH)}
+		}
+		panel.Points = points
+		panels[i] = panel
+	}
+	page.Panels = panels
+	return page
 }
 
 // normalizeComicPrintSettings lowercases, trims and defaults every field and

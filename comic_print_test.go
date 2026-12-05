@@ -129,3 +129,40 @@ func TestComicPrintBleedPoints(t *testing.T) {
 		}
 	}
 }
+
+func TestComicBleedEdgeVertices(t *testing.T) {
+	const pageW, pageH, bleed = 477.0, 738.0, 9.0
+	page := ComicPage{Panels: []ComicPanel{
+		{ID: "full", Points: []ComicPoint{{0, 0}, {1, 0}, {1, 1}, {0, 1}}},
+		{ID: "inner", Points: []ComicPoint{{0.2, 0.2}, {0.8, 0.2}, {0.8, 0.8}, {0.2, 0.8}}},
+		{ID: "near", Points: []ComicPoint{{0.004, 0.5}, {0.006, 0.5}, {0.5, 0.996}}},
+	}, Texts: []ComicText{{ID: "t", X: 0, Y: 0, Width: 1, Height: 0.1}}}
+	got := comicBleedPage(page, pageW, pageH, bleed)
+	dx, dy := bleed/pageW, bleed/pageH
+	want := []ComicPoint{{-dx, -dy}, {1 + dx, -dy}, {1 + dx, 1 + dy}, {-dx, 1 + dy}}
+	for i, p := range got.Panels[0].Points {
+		if !near(p.X, want[i].X) || !near(p.Y, want[i].Y) {
+			t.Errorf("full vertex %d = %+v, want %+v", i, p, want[i])
+		}
+	}
+	for i, p := range got.Panels[1].Points {
+		if p != page.Panels[1].Points[i] {
+			t.Errorf("interior vertex %d moved: %+v", i, p)
+		}
+	}
+	pts := got.Panels[2].Points
+	if !near(pts[0].X, -dx) || pts[0].Y != 0.5 || pts[1].X != 0.006 || !near(pts[2].Y, 1+dy) {
+		t.Errorf("near-edge vertices: %+v", pts)
+	}
+	if page.Panels[0].Points[0] != (ComicPoint{0, 0}) {
+		t.Error("comicBleedPage mutated its input")
+	}
+	if got.Texts[0] != page.Texts[0] {
+		t.Error("lettering moved")
+	}
+
+	content := string(comicPageContent(ComicPage{}, ComicStyle{}, &comicLetteringFont{}, nil, pageW, pageH, bleed))
+	if !strings.HasPrefix(content, "1 1 1 rg -9.00 -9.00 495.00 756.00 re f") {
+		t.Errorf("background does not cover the bleed: %q", content)
+	}
+}
