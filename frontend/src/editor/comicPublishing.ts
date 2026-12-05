@@ -635,8 +635,51 @@ export function comicProfileDetails(profile: ComicPublishingProfile, year: numbe
 // comicProfileYear is the year a profile's "{year}" resolves to for a book:
 // its publication year when it has one, else the current year.
 export function comicProfileYear(doc: ComicDoc, now: Date): number {
-  const match = /^(\d{4})(?:-\d{2}(?:-\d{2})?)?$/.exec(doc.publication.publicationDate.trim());
+  return comicPublicationYear(doc.publication.publicationDate, now);
+}
+
+// comicPublicationYear reads the year from a publication date as Book
+// Details spells it (YYYY, YYYY-MM, or YYYY-MM-DD), else the current year.
+export function comicPublicationYear(publicationDate: string, now: Date): number {
+  const match = /^(\d{4})(?:-\d{2}(?:-\d{2})?)?$/.exec(publicationDate.trim());
   return match ? Number(match[1]) : now.getFullYear();
+}
+
+// --- the copyright line ------------------------------------------------------
+
+// comicCopyrightSuggestion is the copyright line Book Details offers to fill
+// in: "© <year> <holders>", the holders being the book's authors and then its
+// illustrators, each person once (a comic's art is as much the work as its
+// words), joined the way a sentence lists them. Empty when nobody is credited.
+export function comicCopyrightSuggestion(pub: Pick<ComicPublication, 'author' | 'illustrator' | 'publicationDate'>, now: Date): string {
+  const holders: string[] = [];
+  for (const name of [...splitNames(pub.author), ...splitNames(pub.illustrator)]) {
+    if (!holders.some((held) => held.toLowerCase() === name.toLowerCase())) holders.push(name);
+  }
+  if (holders.length === 0) return '';
+  const listed = holders.length <= 2 ? holders.join(' and ') : `${holders.slice(0, -1).join(', ')}, and ${holders[holders.length - 1]}`;
+  return `© ${comicPublicationYear(pub.publicationDate, now)} ${listed}`;
+}
+
+// comicTypeSymbols turns the typed stand-ins for the legal marks into the
+// marks themselves — "(c)" into ©, "(r)" into ®, "(tm)" into ™, any case —
+// the substitution word processors make, and keeps the caret where it was
+// relative to the text around it, so typing carries on uninterrupted.
+export function comicTypeSymbols(value: string, caret: number): {value: string; caret: number} {
+  const marks: Record<string, string> = {'(c)': '©', '(r)': '®', '(tm)': '™'};
+  let out = '';
+  let moved = caret;
+  let last = 0;
+  for (const match of value.matchAll(/\((?:c|r|tm)\)/gi)) {
+    const at = match.index ?? 0;
+    const mark = marks[match[0].toLowerCase()];
+    out += value.slice(last, at) + mark;
+    if (at + match[0].length <= caret) moved -= match[0].length - mark.length;
+    else if (at < caret) moved = out.length;
+    last = at + match[0].length;
+  }
+  out += value.slice(last);
+  return {value: out, caret: Math.max(0, Math.min(moved, out.length))};
 }
 
 // applyComicProfile fills Book Details from a profile — the title, the

@@ -82,6 +82,8 @@ import {
   comicProfileCredits,
   comicProfileDetails,
   comicProfileYear,
+  comicCopyrightSuggestion,
+  comicTypeSymbols,
   comicSeriesLine,
   comicTitleScale,
   coverTexts,
@@ -632,6 +634,17 @@ assert(comicTitleScale('Banana!') === 3 && comicTitleScale('The Incredibly Long 
   const details = comicProfileDetails(profile, 2027);
   assert(details.author === 'Ada Lovelace' && details.publisher === 'Analytical Press' && details.copyright === '© 2027 Analytical Press' && details.language === 'en' && details.readingDirection === 'ltr' && details.ageRange === undefined, 'book defaults fill, with the year resolved and an empty field left out');
   assert(comicProfileYear(publishingBook(), new Date('2030-01-01')) === 2027 && comicProfileYear(seedComicDoc('X', []), new Date('2030-06-01')) === 2030, 'the year is the book’s publication year, else the current one');
+  const now = new Date('2030-06-01');
+  assert(comicCopyrightSuggestion({author: 'Subhash,Venba', illustrator: 'Subhash,Venba', publicationDate: '2026-12-03'}, now) === '© 2026 Subhash and Venba', 'two holders, each once, joined with and, the book’s year');
+  assert(comicCopyrightSuggestion({author: 'Ada Lovelace', illustrator: 'grace hopper, Ada lovelace, Alan Turing', publicationDate: ''}, now) === '© 2030 Ada Lovelace, grace hopper, and Alan Turing', 'authors then illustrators, case-insensitive once, the current year without a date');
+  assert(comicCopyrightSuggestion({author: ' , ', illustrator: '', publicationDate: '2026'}, now) === '', 'nobody credited, no suggestion');
+  const typed = comicTypeSymbols('(c) 2026 Ada', 3);
+  assert(typed.value === '© 2026 Ada' && typed.caret === 1, '(c) becomes © with the caret after it');
+  const middle = comicTypeSymbols('Ada (R) and (TM) x', 7);
+  assert(middle.value === 'Ada ® and ™ x' && middle.caret === 5, 'any case; a mark after the caret leaves it alone');
+  const after = comicTypeSymbols('(c)(r) end', 10);
+  assert(after.value === '©® end' && after.caret === 6, 'the caret moves back by what each earlier mark saved');
+  assert(comicTypeSymbols('(cr) (x)', 2).value === '(cr) (x)', 'only the exact stand-ins change');
   const applied = applyComicProfile(publishingBook(), profile, new Date('2030-01-01'));
   assert(applied.publication.author === 'Ada Lovelace' && applied.publication.copyright === '© 2027 Analytical Press' && applied.name === 'Starlight Runner', 'applying a profile keeps the title');
   assert(applied.publication.isbn === '978-0-306-40615-7' && applied.publication.description === 'A courier races a solar flare across the belt.', 'the ISBN and description stay the book’s own');

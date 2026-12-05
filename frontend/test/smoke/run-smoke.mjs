@@ -175,6 +175,13 @@ const SCENARIO = [
   // the publisher, the series, the copyright line with the book's year.
   ['comic-details-filled', `(async () => {
     if (!__smoke.click('.comic-toolbar button', 'Details…') || !await __smoke.waitFor('#comic-details-title')) return false;
+    // The copyright field types "(c)" as ©, and offers the line from the
+    // credits before any profile fills it.
+    if (!__smoke.field('Author / Writer *', 'Ana Lima, Bo Chen', '.comic-modal')) return false;
+    if (!__smoke.field('Copyright', '(c) draft', '.comic-modal')) return false;
+    if (!await __smoke.waitFor(() => __smoke.fieldValue('Copyright', '.comic-modal') === '© draft')) return false;
+    if (!__smoke.click('.comic-modal button', 'Fill from credits')) return false;
+    if (!await __smoke.waitFor(() => __smoke.fieldValue('Copyright', '.comic-modal') === '© 2026 Ana Lima and Bo Chen')) return false;
     if (!__smoke.click('.comic-modal button', 'Fill in')) return false;
     const filled = () => __smoke.fieldValue('Publisher', '.comic-modal') === 'Northlight Press'
       && __smoke.fieldValue('Series', '.comic-modal') === 'Starlight'
@@ -528,14 +535,18 @@ const IN_PAGE_HELPERS = `window.__smoke = {
   },
   // captioned() is the control whose caption — a leaf <span> or <label>
   // reading exactly the caption, or starting with it — sits in the same label
-  // or .comic-field, inside scope. The comic dialogs and inspector caption
+  // or .comic-field (or that a <label for> names), inside scope. The comic dialogs and inspector caption
   // their controls this way rather than by id.
   captioned(caption, scope) {
     const root = scope ? document.querySelector(scope) : document;
     if (!root) return null;
     const captions = [...root.querySelectorAll('span, label')].filter((el) => el.children.length === 0 && el.textContent.trim().startsWith(caption));
     const exact = captions.find((el) => el.textContent.trim() === caption) || captions[0];
-    return exact ? exact.closest('label, .comic-field')?.querySelector('input, textarea, select') : null;
+    if (!exact) return null;
+    // A label that names its control (a caption in a label row, beside an
+    // InfoHint) points at it; any other caption holds or sits beside it.
+    if (exact instanceof HTMLLabelElement && exact.htmlFor) return document.getElementById(exact.htmlFor);
+    return exact.closest('label, .comic-field')?.querySelector('input, textarea, select');
   },
   // field() types into (or picks in) the captioned control through the native
   // value setter, so React sees a real input or change event.

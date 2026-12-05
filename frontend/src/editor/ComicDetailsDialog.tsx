@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {main} from '../../wailsjs/go/models';
 import {InfoHint} from '../ui/Hints';
 import {
@@ -12,7 +12,7 @@ import {
   comicReadingLTR,
   comicReadingRTL,
 } from './comicModel';
-import {comicProfileDetails, comicProfileYear} from './comicPublishing';
+import {comicCopyrightSuggestion, comicProfileDetails, comicProfileYear, comicTypeSymbols} from './comicPublishing';
 import {toPublishingProfile} from './comicWire';
 
 type Props = {
@@ -67,6 +67,29 @@ export function ComicDetailsDialog({doc, profiles, covered, onSave, onPatch, onS
 
   const setField = <K extends keyof ComicPublication>(key: K, value: ComicPublication[K]) => {
     setPub((prev) => ({...prev, [key]: value}));
+  };
+
+  // The copyright line the dialog offers to fill in, from the credits and
+  // the date as they stand in the form — and the typed stand-ins "(c)",
+  // "(r)", "(tm)" turned into their marks as they are typed, since few
+  // people know ⌥G types ©.
+  const copyrightInput = useRef<HTMLInputElement>(null);
+  const copyrightSuggestion = useMemo(
+    () => comicCopyrightSuggestion(pub, new Date()),
+    [pub.author, pub.illustrator, pub.publicationDate],
+  );
+  const typeCopyright = (input: HTMLInputElement) => {
+    const typed = comicTypeSymbols(input.value, input.selectionStart ?? input.value.length);
+    setField('copyright', typed.value);
+    if (typed.value !== input.value) {
+      requestAnimationFrame(() => {
+        if (document.activeElement === copyrightInput.current) copyrightInput.current?.setSelectionRange(typed.caret, typed.caret);
+      });
+    }
+  };
+  const fillCopyright = () => {
+    setField('copyright', copyrightSuggestion);
+    copyrightInput.current?.focus();
   };
 
   const errors = useMemo(() => {
@@ -225,10 +248,32 @@ export function ComicDetailsDialog({doc, profiles, covered, onSave, onPatch, onS
               <input value={pub.ageRange} onChange={(e) => setField('ageRange', e.target.value)} placeholder="Everyone, Teen, Mature, Adult" />
             </label>
 
-            <label className="comic-field">
-              <span>Copyright</span>
-              <input value={pub.copyright} onChange={(e) => setField('copyright', e.target.value)} placeholder="© 2026 Author Name" />
-            </label>
+            <div className="comic-field">
+              <div className="field-label-row">
+                <label htmlFor="comic-copyright">Copyright</label>
+                <InfoHint
+                  label="Typing ©"
+                  text="Type (c) for ©, (r) for ®, or (tm) for ™ — the field turns them into the marks. On a Mac, ⌥G types © directly. Fill from credits writes the line from the authors, illustrators, and publication date above."
+                />
+                {copyrightSuggestion && pub.copyright.trim() !== copyrightSuggestion ? (
+                  <button
+                    type="button"
+                    className="comic-field-fill"
+                    onClick={fillCopyright}
+                    title={`Write “${copyrightSuggestion}” here`}
+                  >
+                    Fill from credits
+                  </button>
+                ) : null}
+              </div>
+              <input
+                id="comic-copyright"
+                ref={copyrightInput}
+                value={pub.copyright}
+                onChange={(e) => typeCopyright(e.target)}
+                placeholder={copyrightSuggestion || '© 2026 Author Name'}
+              />
+            </div>
             <label className="comic-field">
               <span>Keywords (comma-separated)</span>
               <input value={pub.keywords} onChange={(e) => setField('keywords', e.target.value)} placeholder="sci-fi, adventure, graphic novel" />

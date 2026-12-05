@@ -674,6 +674,26 @@
   color: inherit;
 }
 
+/* A link at the end of a field's label row — the copyright line's Fill from
+   credits. Link-styled like the editor header's "Open original chat", and
+   no taller than the caption, so the field lines up with its neighbor. */
+.comic-field .comic-field-fill,
+.comic-field .comic-field-fill:hover {
+  margin-left: auto;
+  height: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #8ab4f8;
+  font-size: 12px;
+  line-height: inherit;
+}
+
+.comic-field .comic-field-fill:hover,
+.comic-field .comic-field-fill:focus-visible {
+  text-decoration: underline;
+}
+
 /* A hint in the grid's second column opens leftward. Opening rightward, as
    the hints do elsewhere, it would run past the edge of the modal's scroll
    area: clipped there, and summoning a horizontal scrollbar. */
