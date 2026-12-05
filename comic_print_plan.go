@@ -29,11 +29,14 @@ type comicPrintRect struct{ X, Y, W, H float64 }
 
 // comicPrintPlacement puts one page on a sheet. Page is an index into
 // doc.Pages, or -1 for a blank. Target is where the page's trim box lands and
-// may exceed Cell (fill); Cell is the clip.
+// may exceed Cell (fill); Cell is the clip. Bleed is how far the page's art
+// extends past its trim — the file's bleed for a shop page of the trim's
+// shape, 0 for everything else.
 type comicPrintPlacement struct {
 	Page   int
 	Cell   comicPrintRect
 	Target comicPrintRect
+	Bleed  float64
 }
 
 type comicPrintSheet struct {
@@ -314,6 +317,7 @@ func planComicShop(doc ComicDoc, s ComicPrintSettings, notes *comicPrintNotes) (
 			pw, ph := comicPrintPageSize(doc.Pages[page])
 			if math.Abs(pw-trimW) < 0.01 && math.Abs(ph-trimH) < 0.01 {
 				placement.Target = trim
+				placement.Bleed = bleed
 			} else {
 				// A page of another shape is fitted inside the trim on
 				// white; it gets no bleed.
@@ -413,11 +417,7 @@ func comicPrintWarnings(doc ComicDoc, s ComicPrintSettings, plan comicPrintPlan,
 					continue
 				}
 				pw, _ := comicPrintPageSize(doc.Pages[p.Page])
-				at := placed{scale: p.Target.W / pw}
-				if p.Cell.W > p.Target.W {
-					at.bleed = f.Bleed
-				}
-				where[p.Page] = at
+				where[p.Page] = placed{scale: p.Target.W / pw, bleed: p.Bleed}
 			}
 		}
 	}

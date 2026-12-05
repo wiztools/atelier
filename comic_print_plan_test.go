@@ -278,11 +278,11 @@ func TestPlanComicPrintShop(t *testing.T) {
 	if sh.TrimBox == nil || sh.BleedBox == nil || *sh.TrimBox != trim || *sh.BleedBox != bleedBox {
 		t.Fatalf("boxes %+v %+v", sh.TrimBox, sh.BleedBox)
 	}
-	if p := sh.Placements[0]; p.Target != trim || p.Cell != bleedBox {
+	if p := sh.Placements[0]; p.Target != trim || p.Cell != bleedBox || p.Bleed != 9 {
 		t.Errorf("placement %+v", p)
 	}
 	sq := f.Sheets[3].Placements[0]
-	if sq.Cell != trim || !near(sq.Target.W, 477) || !near(sq.Target.H, 477) || !near(sq.Target.X, 27) || !near(sq.Target.Y, 27+(738-477)/2.0) {
+	if sq.Cell != trim || sq.Bleed != 0 || !near(sq.Target.W, 477) || !near(sq.Target.H, 477) || !near(sq.Target.X, 27) || !near(sq.Target.Y, 27+(738-477)/2.0) {
 		t.Errorf("square placement %+v", sq)
 	}
 	if !hasWarning(plan, "page 4 is a different shape from the trim; printed fitted on white") {

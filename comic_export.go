@@ -558,18 +558,60 @@ func writeComicPDF(ctx context.Context, config AppConfig, doc ComicDoc, w io.Wri
 	builder.reserve()
 	infoID := builder.reserve()
 
-	// One XObject per unique artifact. Ids are known before any page names
-	// them because every image is written before the first page.
+	resources, imageIndex, err := comicPDFWriteResources(ctx, config, doc, builder, report)
+	if err != nil {
+		return err
+	}
+
+	// Each page writes its content stream first, then the page dictionary
+	// that names it; the Pages tree, written last, lists those numbers.
+	kids := make([]int, 0, len(doc.Pages))
+	for range doc.Pages {
+		kids = append(kids, builder.reserve())
+	}
+	for pageIndex, page := range doc.Pages {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		ratio, _ := comicPageAspect(page)
+		pageW, pageH := comicPDFPageSize(ratio)
+		content := comicPageContent(page, doc.Style, lettering, imageIndex, pageW, pageH, 0)
+		contentID := builder.streamAt(0, "", content)
+		builder.rawAt(kids[pageIndex], "<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources %s /Contents %d 0 R >>", pagesID, pageW, pageH, resources, contentID)
+		report("pages", pageIndex+1, len(doc.Pages))
+	}
+
+	kidRefs := make([]string, len(kids))
+	for index, kid := range kids {
+		kidRefs[index] = fmt.Sprintf("%d 0 R", kid)
+	}
+	builder.rawAt(pagesID, "<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kidRefs, " "), len(kids))
+	builder.rawAt(catalogID, "<< /Type /Catalog /Pages %d 0 R >>", pagesID)
+	builder.put(infoID, "<< "+comicPDFInfoFields(doc, time.Now())+" >>")
+	return builder.finish(infoID)
+}
+
+// comicPDFWriteResources writes what the book's pages draw with — one image
+// XObject per unique artifact (the same art in N panels embeds once), then
+// the lettering font when any page carries lettering — and returns the
+// /Resources dictionary naming them plus each artifact's /ImN position. The
+// digital PDF and the print files share it. Images are embedded as they are
+// loaded and released at once; the context is consulted between images.
+func comicPDFWriteResources(ctx context.Context, config AppConfig, doc ComicDoc, builder *comicPDFBuilder, report func(stage string, done, total int)) (string, map[string]int, error) {
+	lettering, err := comicLetteringFontOnce()
+	if err != nil {
+		return "", nil, err
+	}
 	images := map[string]int{}     // artifact id → object number
 	imageIndex := map[string]int{} // artifact id → resource position (/ImN)
 	refs := comicUniqueImageRefs(doc)
 	for index, ref := range refs {
 		if err := ctx.Err(); err != nil {
-			return err
+			return "", nil, err
 		}
 		loaded, err := loadComicPDFImage(ctx, config, ref)
 		if err != nil {
-			return err
+			return "", nil, err
 		}
 		dict := fmt.Sprintf(" /Type /XObject /Subtype /Image /Width %d /Height %d /BitsPerComponent 8 /Filter %s /ColorSpace %s", loaded.width, loaded.height, loaded.filter, loaded.colorSpace)
 		if loaded.filter == "/DCTDecode" {
@@ -587,53 +629,20 @@ func writeComicPDF(ctx context.Context, config AppConfig, doc ComicDoc, w io.Wri
 			break
 		}
 	}
-	fontID := 0
+	entries := []string{}
 	if hasLettering {
-		fontID = lettering.write(builder).type0
+		entries = append(entries, fmt.Sprintf("/Font << /F1 %d 0 R >>", lettering.write(builder).type0))
 	}
-	xrefResources := func() string {
-		entries := []string{}
-		if fontID > 0 {
-			entries = append(entries, fmt.Sprintf("/Font << /F1 %d 0 R >>", fontID))
+	if len(images) > 0 {
+		xobjects := make([]string, 0, len(refs))
+		for index, ref := range refs {
+			xobjects = append(xobjects, fmt.Sprintf("/Im%d %d 0 R", index, images[ref.ArtifactID]))
 		}
-		if len(images) > 0 {
-			xobjects := make([]string, 0, len(refs))
-			for index, ref := range refs {
-				xobjects = append(xobjects, fmt.Sprintf("/Im%d %d 0 R", index, images[ref.ArtifactID]))
-			}
-			entries = append(entries, fmt.Sprintf("/XObject << %s >>", strings.Join(xobjects, " ")))
-		}
-		// The enclosing dict is the whole point — /Resources is a DICTIONARY;
-		// its entries bare would read /Font as the value and break every parser.
-		return "<< " + strings.Join(entries, " ") + " >>"
+		entries = append(entries, fmt.Sprintf("/XObject << %s >>", strings.Join(xobjects, " ")))
 	}
-
-	// Each page writes its content stream first, then the page dictionary
-	// that names it; the Pages tree, written last, lists those numbers.
-	kids := make([]int, 0, len(doc.Pages))
-	for range doc.Pages {
-		kids = append(kids, builder.reserve())
-	}
-	for pageIndex, page := range doc.Pages {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		ratio, _ := comicPageAspect(page)
-		pageW, pageH := comicPDFPageSize(ratio)
-		content := comicPageContent(page, doc.Style, lettering, imageIndex, pageW, pageH, 0)
-		contentID := builder.streamAt(0, "", content)
-		builder.rawAt(kids[pageIndex], "<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %.2f %.2f] /Resources %s /Contents %d 0 R >>", pagesID, pageW, pageH, xrefResources(), contentID)
-		report("pages", pageIndex+1, len(doc.Pages))
-	}
-
-	kidRefs := make([]string, len(kids))
-	for index, kid := range kids {
-		kidRefs[index] = fmt.Sprintf("%d 0 R", kid)
-	}
-	builder.rawAt(pagesID, "<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kidRefs, " "), len(kids))
-	builder.rawAt(catalogID, "<< /Type /Catalog /Pages %d 0 R >>", pagesID)
-	builder.put(infoID, "<< "+comicPDFInfoFields(doc, time.Now())+" >>")
-	return builder.finish(infoID)
+	// The enclosing dict is the whole point — /Resources is a DICTIONARY;
+	// its entries bare would read /Font as the value and break every parser.
+	return "<< " + strings.Join(entries, " ") + " >>", imageIndex, nil
 }
 
 // comicPageContent writes one page's drawing (background, panels, lettering)
