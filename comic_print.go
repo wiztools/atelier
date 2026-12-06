@@ -58,6 +58,9 @@ type ComicPrintSettings struct {
 	Bleed         string  `json:"bleed"` // "none" | "eighth-inch" | "3mm"
 	CropMarks     bool    `json:"cropMarks"`
 	SeparateCover bool    `json:"separateCover,omitempty"`
+	// BlankInsideCovers keeps the backs of the covers empty: a blank follows
+	// the front cover and precedes the back cover.
+	BlankInsideCovers bool `json:"blankInsideCovers,omitempty"`
 }
 
 // comicPrintPaperSize returns a paper's portrait size in points.
@@ -197,6 +200,11 @@ func normalizeComicPrintSettings(s ComicPrintSettings, regionPaper string) (Comi
 		s.Duplex = comicPrintDuplexAuto
 		s.MarginInches = 0
 		s.Fit = comicPrintFitFit
+	}
+	// The covers' backs print nothing anyway on one side of the paper, and a
+	// separate cover file already leaves its insides blank.
+	if s.Duplex == comicPrintDuplexSingle || (s.Layout == comicPrintLayoutShop && s.SeparateCover) {
+		s.BlankInsideCovers = false
 	}
 	return s, nil
 }

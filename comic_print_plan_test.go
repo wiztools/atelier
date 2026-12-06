@@ -486,3 +486,98 @@ func TestComicPrintOversizeWarningNamesTheCell(t *testing.T) {
 	}
 	t.Errorf("warnings: %v", plan.Warnings)
 }
+
+func coveredTestDoc(n int, front, back bool) ComicDoc {
+	doc := printTestDoc(n, back)
+	if front {
+		doc.Pages[0].Role = comicRoleFrontCover
+	}
+	return doc
+}
+
+// bookletReadingOrder unfolds an auto-duplex booklet's sheet sides back into
+// reading order.
+func bookletReadingOrder(plan comicPrintPlan) []int {
+	sheets := plan.logical[0].Sheets
+	total := len(sheets) * 2
+	order := make([]int, total)
+	for s, sh := range sheets {
+		l, r := s, total-1-s
+		if s%2 == 0 {
+			l, r = total-1-s, s
+		}
+		order[l], order[r] = sh.Placements[0].Page, sh.Placements[1].Page
+	}
+	return order
+}
+
+func TestPlanComicPrintBlankInsideCovers(t *testing.T) {
+	s := printTestSettings(comicPrintLayoutBooklet, comicPrintDuplexAuto)
+	s.BlankInsideCovers = true
+
+	plan, err := planComicPrint(coveredTestDoc(8, true, true), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{0, -1, 1, 2, 3, 4, 5, 6, -1, -1, -1, 7}; !reflect.DeepEqual(bookletReadingOrder(plan), want) {
+		t.Errorf("booklet: got %v want %v", bookletReadingOrder(plan), want)
+	}
+	if plan.Blanks != 4 || !hasWarning(plan, "inside covers left blank") || !hasWarning(plan, "2 blank pages added before the back cover") {
+		t.Errorf("booklet blanks=%d warnings=%v", plan.Blanks, plan.Warnings)
+	}
+
+	// Six pages plus the two inside blanks fill two sheets exactly.
+	plan, _ = planComicPrint(coveredTestDoc(6, true, true), s)
+	if want := []int{0, -1, 1, 2, 3, 4, -1, 5}; !reflect.DeepEqual(bookletReadingOrder(plan), want) || plan.Blanks != 2 {
+		t.Errorf("six: got %v blanks=%d", bookletReadingOrder(plan), plan.Blanks)
+	}
+
+	s.Layout = comicPrintLayoutSingle
+	plan, _ = planComicPrint(coveredTestDoc(5, true, true), s)
+	// 5 pages + 2 inside blanks is odd, so one more blank keeps the back
+	// cover on the back of the last sheet.
+	if want := []int{0, -1, 1, 2, 3, -1, -1, 4}; !reflect.DeepEqual(sheetPages(plan.Files[0]), want) || plan.Blanks != 3 {
+		t.Errorf("single odd: got %v want %v blanks=%d", sheetPages(plan.Files[0]), want, plan.Blanks)
+	}
+	plan, _ = planComicPrint(coveredTestDoc(4, true, true), s)
+	if want := []int{0, -1, 1, 2, -1, 3}; !reflect.DeepEqual(sheetPages(plan.Files[0]), want) || plan.Blanks != 2 {
+		t.Errorf("single even: got %v blanks=%d", sheetPages(plan.Files[0]), plan.Blanks)
+	}
+
+	shop := shopTestSettings(comicPrintBleedEighth, true)
+	shop.BlankInsideCovers = true
+	plan, _ = planComicPrint(coveredTestDoc(6, true, true), shop)
+	if want := []int{0, -1, 1, 2, 3, 4, -1, 5}; !reflect.DeepEqual(sheetPages(printFile(plan, "-shop")), want) {
+		t.Errorf("shop: got %v want %v", sheetPages(printFile(plan, "-shop")), want)
+	}
+
+	// No front cover: only the inside back is added, and the preflight says so.
+	s.Layout = comicPrintLayoutBooklet
+	plan, _ = planComicPrint(coveredTestDoc(7, false, true), s)
+	if want := []int{0, 1, 2, 3, 4, 5, -1, 6}; !reflect.DeepEqual(bookletReadingOrder(plan), want) {
+		t.Errorf("no front cover: got %v want %v", bookletReadingOrder(plan), want)
+	}
+	if !hasWarning(plan, "no page is marked as the front cover; inside front cover not left blank") {
+		t.Errorf("missing-front warning: %v", plan.Warnings)
+	}
+}
+
+func TestNormalizeComicPrintSettingsBlankInsideCovers(t *testing.T) {
+	cases := []struct {
+		name string
+		in   ComicPrintSettings
+		want bool
+	}{
+		{"booklet keeps it", ComicPrintSettings{Layout: "booklet", BlankInsideCovers: true}, true},
+		{"single double-sided keeps it", ComicPrintSettings{Layout: "single", Duplex: "manual", BlankInsideCovers: true}, true},
+		{"single-sided clears it", ComicPrintSettings{Layout: "single", Duplex: "single-sided", BlankInsideCovers: true}, false},
+		{"shop keeps it", ComicPrintSettings{Layout: "shop", BlankInsideCovers: true}, true},
+		{"shop separate cover clears it", ComicPrintSettings{Layout: "shop", SeparateCover: true, BlankInsideCovers: true}, false},
+	}
+	for _, c := range cases {
+		got, err := normalizeComicPrintSettings(c.in, "letter")
+		if err != nil || got.BlankInsideCovers != c.want {
+			t.Errorf("%s: got %v err %v", c.name, got.BlankInsideCovers, err)
+		}
+	}
+}

@@ -299,8 +299,10 @@ const SCENARIO = [
     if (!await __smoke.waitFor('.comic-print-sheets li')) return false;
     if (!await __smoke.waitFor(() => (window.__atelier.planPrintCalls || []).some((s) => s.layout === 'booklet' && s.duplex === 'auto' && s.marginInches === 0.25))) return false;
     if (!__smoke.field('Printer', 'manual', '.comic-modal')) return false;
-    return __smoke.waitFor(() => (window.__atelier.planPrintCalls || []).some((s) => s.duplex === 'manual')
-      && document.querySelectorAll('.comic-print-sheets li').length === 2);
+    if (!await __smoke.waitFor(() => (window.__atelier.planPrintCalls || []).some((s) => s.duplex === 'manual')
+      && document.querySelectorAll('.comic-print-sheets li').length === 2)) return false;
+    if (!__smoke.check('Leave the inside covers blank', true, '.comic-modal')) return false;
+    return __smoke.waitFor(() => (window.__atelier.planPrintCalls || []).some((s) => s.duplex === 'manual' && s.blankInsideCovers === true));
   })()`, 400],
   ['comic-export-folder', `(async () => {
     if (!__smoke.click('.comic-modal button', 'Choose…')) return false;
@@ -319,7 +321,7 @@ const SCENARIO = [
     if (!job || job.op.status !== 'completed') return false;
     const request = job.request;
     const coverPage = window.__atelier.lastComicSave.doc.pages[0].id;
-    return request.formats.join(',') === 'epub,pdf,print,metadata' && request.print && request.print.duplex === 'manual' && request.omitTranscripts === true
+    return request.formats.join(',') === 'epub,pdf,print,metadata' && request.print && request.print.duplex === 'manual' && request.print.blankInsideCovers === true && request.omitTranscripts === true
       && job.pages.map((page) => page.renderID).join('|') === 'crend_smoke_1|crend_smoke_2|crend_smoke_3'
       && job.pages.every((page) => page.width === 1655 && page.height === 2560 && page.bytes > 1000)
       && __smoke.find('.comic-export-status strong', 'Export complete') !== null

@@ -72,6 +72,34 @@ type comicPrintNotes struct {
 	oversize          map[int]bool // actual size didn't fit; scaled to fit
 	offShape          map[int]bool // a shop page fitted inside a trim of another shape
 	blanksBeforeCover bool         // the padding sits just before the back cover
+	insideBlanks      int          // blanks added behind the covers (BlankInsideCovers)
+	noFrontCover      bool         // BlankInsideCovers asked, but no page is the front cover
+	noBackCover       bool         // … or the back cover
+}
+
+// comicPrintPageList is the book's pages (doc indices) in reading order, with
+// a blank (-1) after the front cover and before the back cover when the
+// settings keep the inside covers blank. A missing cover is noted instead.
+func comicPrintPageList(doc ComicDoc, s ComicPrintSettings, notes *comicPrintNotes) []int {
+	front, back := -1, -1
+	if s.BlankInsideCovers {
+		front = comicCoverPage(doc, comicRoleFrontCover)
+		back = comicCoverPage(doc, comicRoleBackCover)
+		notes.noFrontCover, notes.noBackCover = front < 0, back < 0
+	}
+	pages := make([]int, 0, len(doc.Pages)+2)
+	for i := range doc.Pages {
+		if i == back {
+			pages = append(pages, -1)
+			notes.insideBlanks++
+		}
+		pages = append(pages, i)
+		if i == front {
+			pages = append(pages, -1)
+			notes.insideBlanks++
+		}
+	}
+	return pages
 }
 
 // comicPrintReadingOrder pads pages (doc indices) to a multiple of four, at
@@ -88,7 +116,7 @@ func comicPrintReadingOrder(pages []int, backCover int) []int {
 	}
 	next := 0
 	for _, page := range pages {
-		if page == backCover {
+		if backCover >= 0 && page == backCover {
 			order[total-1] = page
 			continue
 		}
@@ -106,6 +134,12 @@ func comicBookletOrder(n int, backCover int, rtl bool) [][2]int {
 	for i := range pages {
 		pages[i] = i
 	}
+	return comicBookletSides(pages, backCover, rtl)
+}
+
+// comicBookletSides is comicBookletOrder over an explicit reading-order page
+// list, which may already hold blanks (-1).
+func comicBookletSides(pages []int, backCover int, rtl bool) [][2]int {
 	order := comicPrintReadingOrder(pages, backCover)
 	total := len(order)
 	sides := make([][2]int, total/2)
@@ -199,13 +233,14 @@ func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) 
 	var sheets []comicPrintSheet
 	var sheetW, sheetH float64
 	backCover := comicCoverPage(doc, comicRoleBackCover)
+	pages := comicPrintPageList(doc, s, &notes)
 	switch s.Layout {
 	case comicPrintLayoutBooklet:
 		sheetW, sheetH = paperH, paperW
 		rtl := doc.Publication != nil && doc.Publication.ReadingDirection == "rtl"
-		sides := comicBookletOrder(n, backCover, rtl)
+		sides := comicBookletSides(pages, backCover, rtl)
 		plan.Blanks = len(sides)*2 - n
-		notes.blanksBeforeCover = backCover >= 0 && plan.Blanks > 0
+		notes.blanksBeforeCover = backCover >= 0 && plan.Blanks > notes.insideBlanks
 		half := sheetW / 2
 		cells := [2]comicPrintRect{
 			{margin, margin, half - margin, sheetH - 2*margin},
@@ -236,9 +271,9 @@ func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) 
 		cell := comicPrintRect{margin, margin, sheetW - 2*margin, sheetH - 2*margin}
 		// One sheet per page; a double-sided odd book is padded so a back
 		// cover stays on the outside — the blank goes just before it.
-		order := make([]int, 0, n+1)
-		for page := 0; page < n; page++ {
-			if page == backCover && s.Duplex != comicPrintDuplexSingle && n%2 == 1 {
+		order := make([]int, 0, len(pages)+1)
+		for _, page := range pages {
+			if page >= 0 && page == backCover && s.Duplex != comicPrintDuplexSingle && len(pages)%2 == 1 {
 				order = append(order, -1)
 				notes.blanksBeforeCover = true
 			}
@@ -349,13 +384,9 @@ func planComicShop(doc ComicDoc, s ComicPrintSettings, notes *comicPrintNotes) (
 	front := comicCoverPage(doc, comicRoleFrontCover)
 	back := comicCoverPage(doc, comicRoleBackCover)
 	if !s.SeparateCover {
-		pages := make([]int, len(doc.Pages))
-		for i := range pages {
-			pages[i] = i
-		}
-		order := comicPrintReadingOrder(pages, back)
-		blanks := len(order) - len(pages)
-		notes.blanksBeforeCover = back >= 0 && blanks > 0
+		order := comicPrintReadingOrder(comicPrintPageList(doc, s, notes), back)
+		blanks := len(order) - len(doc.Pages)
+		notes.blanksBeforeCover = back >= 0 && blanks > notes.insideBlanks
 		return []comicPrintFile{file("-shop", order)}, blanks, nil
 	}
 	if front < 0 || back < 0 {
@@ -398,15 +429,24 @@ func comicPrintWarnings(doc ComicDoc, s ComicPrintSettings, plan comicPrintPlan,
 			add("a %d-page booklet may not fold flat under one staple", total)
 		}
 	}
-	if plan.Blanks > 0 {
+	if notes.insideBlanks > 0 {
+		add("inside covers left blank")
+	}
+	if notes.noFrontCover {
+		add("no page is marked as the front cover; inside front cover not left blank")
+	}
+	if notes.noBackCover {
+		add("no page is marked as the back cover; inside back cover not left blank")
+	}
+	if padding := plan.Blanks - notes.insideBlanks; padding > 0 {
 		where := "at the end"
 		if notes.blanksBeforeCover {
 			where = "before the back cover"
 		}
-		if plan.Blanks == 1 {
+		if padding == 1 {
 			add("1 blank page added %s", where)
 		} else {
-			add("%d blank pages added %s", plan.Blanks, where)
+			add("%d blank pages added %s", padding, where)
 		}
 	}
 

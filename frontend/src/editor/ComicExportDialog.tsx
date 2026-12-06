@@ -97,7 +97,15 @@ function defaultPrintSettings(paper: string): main.ComicPrintSettings {
     bleed: 'eighth-inch',
     cropMarks: true,
     separateCover: false,
+    blankInsideCovers: false,
   });
+}
+
+// Whether the inside covers can print anything to keep blank: not on one side
+// of the paper, and not in a separate cover file, whose insides are blank.
+function insideCoversApply(settings: main.ComicPrintSettings): boolean {
+  if (settings.layout === 'shop') return !settings.separateCover;
+  return settings.duplex !== 'single-sided';
 }
 
 // The remembered settings, read fail-soft; null when nothing usable is stored.
@@ -125,6 +133,7 @@ function readRememberedPrint(): main.ComicPrintSettings | null {
       bleed: pick(parsed.bleed, BLEED_OPTIONS, base.bleed),
       cropMarks: flag(parsed.cropMarks, true),
       separateCover: flag(parsed.separateCover, false),
+      blankInsideCovers: flag(parsed.blankInsideCovers, false),
     });
     if (settings.layout === 'booklet' && settings.duplex === 'single-sided') settings.duplex = 'auto';
     return settings;
@@ -510,6 +519,12 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
                     <span>Covers as a separate file</span>
                   </label>
                 </>
+              ) : null}
+              {insideCoversApply(print) ? (
+                <label className="comic-check-inline">
+                  <input type="checkbox" checked={Boolean(print.blankInsideCovers)} disabled={isRunning} onChange={(e) => updatePrint({blankInsideCovers: e.target.checked})} />
+                  <span>Leave the inside covers blank</span>
+                </label>
               ) : null}
               {printPreview ? (
                 <div className="comic-print-preview" aria-busy={printPending}>

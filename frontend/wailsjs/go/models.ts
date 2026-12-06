@@ -1726,6 +1726,7 @@ export namespace main {
 	    bleed: string;
 	    cropMarks: boolean;
 	    separateCover?: boolean;
+	    blankInsideCovers?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ComicPrintSettings(source);
@@ -1743,6 +1744,7 @@ export namespace main {
 	        this.bleed = source["bleed"];
 	        this.cropMarks = source["cropMarks"];
 	        this.separateCover = source["separateCover"];
+	        this.blankInsideCovers = source["blankInsideCovers"];
 	    }
 	}
 	export class ComicExportRequest {
