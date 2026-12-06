@@ -429,8 +429,13 @@ func comicPrintWarnings(doc ComicDoc, s ComicPrintSettings, plan comicPrintPlan,
 			add("a %d-page booklet may not fold flat under one staple", total)
 		}
 	}
-	if notes.insideBlanks > 0 {
-		add("inside covers left blank")
+	switch {
+	case notes.insideBlanks == 2:
+		add("2 blank pages added inside the front and back covers")
+	case notes.insideBlanks == 1 && notes.noFrontCover:
+		add("1 blank page added inside the back cover")
+	case notes.insideBlanks == 1:
+		add("1 blank page added inside the front cover")
 	}
 	if notes.noFrontCover {
 		add("no page is marked as the front cover; inside front cover not left blank")

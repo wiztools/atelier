@@ -522,7 +522,7 @@ func TestPlanComicPrintBlankInsideCovers(t *testing.T) {
 	if want := []int{0, -1, 1, 2, 3, 4, 5, 6, -1, -1, -1, 7}; !reflect.DeepEqual(bookletReadingOrder(plan), want) {
 		t.Errorf("booklet: got %v want %v", bookletReadingOrder(plan), want)
 	}
-	if plan.Blanks != 4 || !hasWarning(plan, "inside covers left blank") || !hasWarning(plan, "2 blank pages added before the back cover") {
+	if plan.Blanks != 4 || !hasWarning(plan, "2 blank pages added inside the front and back covers") || !hasWarning(plan, "2 blank pages added before the back cover") {
 		t.Errorf("booklet blanks=%d warnings=%v", plan.Blanks, plan.Warnings)
 	}
 
@@ -557,8 +557,34 @@ func TestPlanComicPrintBlankInsideCovers(t *testing.T) {
 	if want := []int{0, 1, 2, 3, 4, 5, -1, 6}; !reflect.DeepEqual(bookletReadingOrder(plan), want) {
 		t.Errorf("no front cover: got %v want %v", bookletReadingOrder(plan), want)
 	}
-	if !hasWarning(plan, "no page is marked as the front cover; inside front cover not left blank") {
-		t.Errorf("missing-front warning: %v", plan.Warnings)
+	if !hasWarning(plan, "no page is marked as the front cover; inside front cover not left blank") ||
+		!hasWarning(plan, "1 blank page added inside the back cover") {
+		t.Errorf("missing-front warnings: %v", plan.Warnings)
+	}
+
+	// No back cover: the inside-front blank stays put and the padding goes
+	// at the end.
+	plan, _ = planComicPrint(coveredTestDoc(5, true, false), s)
+	if want := []int{0, -1, 1, 2, 3, 4, -1, -1}; !reflect.DeepEqual(bookletReadingOrder(plan), want) ||
+		!hasWarning(plan, "1 blank page added inside the front cover") || !hasWarning(plan, "2 blank pages added at the end") {
+		t.Errorf("no back cover: got %v warnings=%v", bookletReadingOrder(plan), plan.Warnings)
+	}
+
+	// Manual duplex single pages: the covers' backs are blank and the back
+	// cover lands on a back.
+	s.Layout, s.Duplex = comicPrintLayoutSingle, comicPrintDuplexManual
+	plan, _ = planComicPrint(coveredTestDoc(4, true, true), s)
+	if !reflect.DeepEqual(sheetPages(printFile(plan, "-print-fronts")), []int{0, 1, -1}) ||
+		!reflect.DeepEqual(sheetPages(printFile(plan, "-print-backs")), []int{-1, 2, 3}) {
+		t.Errorf("manual: fronts %v backs %v", sheetPages(printFile(plan, "-print-fronts")), sheetPages(printFile(plan, "-print-backs")))
+	}
+
+	// A separate shop cover file is untouched by the setting.
+	shop.SeparateCover = true
+	plan, _ = planComicPrint(coveredTestDoc(6, true, true), shop)
+	if !reflect.DeepEqual(sheetPages(printFile(plan, "-shop-cover")), []int{0, -1, -1, 5}) ||
+		!reflect.DeepEqual(sheetPages(printFile(plan, "-shop")), []int{1, 2, 3, 4}) {
+		t.Errorf("separate cover: %v / %v", sheetPages(printFile(plan, "-shop-cover")), sheetPages(printFile(plan, "-shop")))
 	}
 }
 
@@ -572,6 +598,7 @@ func TestNormalizeComicPrintSettingsBlankInsideCovers(t *testing.T) {
 		{"single double-sided keeps it", ComicPrintSettings{Layout: "single", Duplex: "manual", BlankInsideCovers: true}, true},
 		{"single-sided clears it", ComicPrintSettings{Layout: "single", Duplex: "single-sided", BlankInsideCovers: true}, false},
 		{"shop keeps it", ComicPrintSettings{Layout: "shop", BlankInsideCovers: true}, true},
+		{"shop ignores a remembered single-sided", ComicPrintSettings{Layout: "shop", Duplex: "single-sided", BlankInsideCovers: true}, true},
 		{"shop separate cover clears it", ComicPrintSettings{Layout: "shop", SeparateCover: true, BlankInsideCovers: true}, false},
 	}
 	for _, c := range cases {
