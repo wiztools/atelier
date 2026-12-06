@@ -61,6 +61,9 @@ type comicPrintPlan struct {
 	// logical is the sheets in reading order — Files before a manual-duplex
 	// split into fronts and backs — which the preview lists.
 	logical []comicPrintFile
+	// twoSided marks single pages printed on both sides of each sheet, whose
+	// consecutive pages are the front and back of one physical sheet.
+	twoSided bool
 }
 
 // comicPrintNotes is what the layout pass learned that the preflight
@@ -259,6 +262,7 @@ func planComicPrint(doc ComicDoc, s ComicPrintSettings) (comicPrintPlan, error) 
 	}
 
 	plan.logical = []comicPrintFile{{Suffix: "-print", Sheets: sheets}}
+	plan.twoSided = s.Layout == comicPrintLayoutSingle && s.Duplex != comicPrintDuplexSingle
 	plan.Warnings = comicPrintWarnings(doc, s, plan, notes)
 	if s.Duplex != comicPrintDuplexManual {
 		plan.Files = plan.logical
@@ -421,6 +425,10 @@ func comicPrintWarnings(doc ComicDoc, s ComicPrintSettings, plan comicPrintPlan,
 			}
 		}
 	}
+	cellWord := "half-sheet"
+	if s.Layout == comicPrintLayoutSingle {
+		cellWord = "sheet"
+	}
 	minPPI := comicPrintDeskMinPPI
 	if shop {
 		minPPI = comicPrintShopMinPPI
@@ -432,7 +440,7 @@ func comicPrintWarnings(doc ComicDoc, s ComicPrintSettings, plan comicPrintPlan,
 		}
 		number := index + 1
 		if notes.oversize[index] {
-			add("page %d is larger than its half-sheet at actual size; printed scaled to fit", number)
+			add("page %d is larger than its %s at actual size; printed scaled to fit", number, cellWord)
 		}
 		if notes.offShape[index] {
 			add("page %d is a different shape from the trim; printed fitted on white", number)
@@ -490,7 +498,7 @@ func comicPrintLetteringNearTrim(page ComicPage, scale float64) bool {
 
 // comicPrintPreview describes the plan one line per sheet, in reading order:
 // a booklet's sheet sides as "Sheet K front: [8 | 1]" (document page numbers
-// from 1), a single or shop sheet as "Sheet K: Page 1" by its export label, a
+// from 1), a single-sided page or shop sheet as "Sheet K: Page 1" (double-sided single pages, "Sheet K front: Page 1" / "Sheet K back: Page 2") by its export label, a
 // shop cover file's as "Cover sheet K: Cover"; blanks read "blank".
 func comicPrintPreview(doc ComicDoc, plan comicPrintPlan) []string {
 	labels, _ := comicExportLabels(doc)
@@ -527,6 +535,14 @@ func comicPrintPreview(doc ComicDoc, plan comicPrintPlan) []string {
 				lines = append(lines, fmt.Sprintf("%s %d %s: [%s | %s]", prefix, i/2+1, side,
 					number(sh.Placements[0].Page), number(sh.Placements[1].Page)))
 			case 1:
+				if plan.twoSided {
+					side := "front"
+					if i%2 == 1 {
+						side = "back"
+					}
+					lines = append(lines, fmt.Sprintf("%s %d %s: %s", prefix, i/2+1, side, label(sh.Placements[0].Page)))
+					continue
+				}
 				lines = append(lines, fmt.Sprintf("%s %d: %s", prefix, i+1, label(sh.Placements[0].Page)))
 			}
 		}

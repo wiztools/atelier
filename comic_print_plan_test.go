@@ -166,6 +166,7 @@ func TestPlanComicPrintSingleAndTiny(t *testing.T) {
 		}
 	}
 	single, _ := planComicPrint(doc, printTestSettings(comicPrintLayoutSingle, comicPrintDuplexSingle))
+	single.twoSided = plan.twoSided
 	if !reflect.DeepEqual(single, plan) {
 		t.Errorf("single-sided differs from auto")
 	}
@@ -448,8 +449,11 @@ func TestComicPrintPreview(t *testing.T) {
 
 	doc := printTestDoc(3, false)
 	doc.Pages[0].Role = comicRoleFrontCover
-	if got := preview(doc, printTestSettings(comicPrintLayoutSingle, comicPrintDuplexAuto)); !reflect.DeepEqual(got, []string{"Sheet 1: Cover", "Sheet 2: Page 1", "Sheet 3: Page 2"}) {
+	if got := preview(doc, printTestSettings(comicPrintLayoutSingle, comicPrintDuplexAuto)); !reflect.DeepEqual(got, []string{"Sheet 1 front: Cover", "Sheet 1 back: Page 1", "Sheet 2 front: Page 2"}) {
 		t.Errorf("single %q", got)
+	}
+	if got := preview(doc, printTestSettings(comicPrintLayoutSingle, comicPrintDuplexSingle)); !reflect.DeepEqual(got, []string{"Sheet 1: Cover", "Sheet 2: Page 1", "Sheet 3: Page 2"}) {
+		t.Errorf("single-sided %q", got)
 	}
 
 	doc = printTestDoc(8, true)
@@ -463,4 +467,22 @@ func TestComicPrintPreview(t *testing.T) {
 	if got := preview(doc, s); !reflect.DeepEqual(got, want) {
 		t.Errorf("shop %q", got)
 	}
+}
+
+func TestComicPrintOversizeWarningNamesTheCell(t *testing.T) {
+	doc := printTestDoc(2, false)
+	doc.Pages[0].Aspect, doc.Pages[0].CustomAspect = "custom", 0.25
+	s := printTestSettings(comicPrintLayoutSingle, comicPrintDuplexSingle)
+	s.Fit = comicPrintFitActual
+	plan, err := planComicPrint(doc, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "page 1 is larger than its sheet at actual size; printed scaled to fit"
+	for _, w := range plan.Warnings {
+		if w == want {
+			return
+		}
+	}
+	t.Errorf("warnings: %v", plan.Warnings)
 }

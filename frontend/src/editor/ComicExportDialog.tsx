@@ -135,7 +135,7 @@ function readRememberedPrint(): main.ComicPrintSettings | null {
 
 function duplexHint(settings: main.ComicPrintSettings): string {
   if (settings.duplex === 'manual') {
-    return 'Print the test sheet first: print FRONT, put the sheet back in the tray, print BACK. If BACK comes out upside down, tick "Turn the backs upside down". If the backs land in the wrong order on a longer job, tick "Reverse the backs\' order".';
+    return 'Print the test sheet first: print FRONT, put the sheet back in the tray, print BACK. If the BACK arrow points to the opposite edge from the FRONT arrow, tick "Turn the backs upside down". If the backs land in the wrong order on a longer job, tick "Reverse the backs\' order".';
   }
   if (settings.duplex === 'single-sided') return 'Prints one side of each sheet';
   return settings.layout === 'booklet'
@@ -442,14 +442,16 @@ export function ComicExportDialog({doc, activeOp, busy, error, onOpenDetails, on
                     </select>
                   </div>
                 ) : null}
-                <label className="comic-field">
-                  <span>Paper</span>
-                  <select value={print.paper} disabled={isRunning} onChange={(e) => updatePrint({paper: e.target.value})}>
-                    {PAPER_OPTIONS.map(([id, label]) => (
-                      <option key={id} value={id}>{label}</option>
-                    ))}
-                  </select>
-                </label>
+                {print.layout !== 'shop' ? (
+                  <label className="comic-field">
+                    <span>Paper</span>
+                    <select value={print.paper} disabled={isRunning} onChange={(e) => updatePrint({paper: e.target.value})}>
+                      {PAPER_OPTIONS.map(([id, label]) => (
+                        <option key={id} value={id}>{label}</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
                 {print.layout !== 'shop' ? (
                   <label className="comic-field">
                     <span>Fit</span>
