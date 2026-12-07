@@ -138,18 +138,19 @@ const SCENARIO = [
   ['assets-panel', `__smoke.click('button[aria-label="Show assets panel"]')`, 1500],
   ['assets-image', `__smoke.click('button[aria-label="Open generated image 1"]')`, 800],
   ['preview-closed', `__smoke.click('button[aria-label="Close image preview"]')`, 600],
-  // A saved comic is @-mentionable like every other asset: its card carries
-  // the reference button, which puts the comic's token in the composer, and
-  // the typed menu lists the comic under its own glyph — never as an image
-  // thumbnail of its .json URL. A composition project is the one kind that is
-  // not: no button, and its token opens no menu.
+  // A saved comic and a saved composition are @-mentionable like every other
+  // asset: each card carries the reference button, which puts the asset's
+  // token in the composer, and the typed menu lists each under its own glyph
+  // — never as an image thumbnail of its .json URL.
   ['assets-reference-buttons', `(() => {
     const reference = (kind) => document.querySelectorAll('.asset-card.asset-' + kind + ' .asset-reference-button').length;
     return document.querySelectorAll('.asset-card.asset-comic').length === 1 && reference('comic') === 1
-      && document.querySelectorAll('.asset-card.asset-composition').length === 1 && reference('composition') === 0 && reference('image') === 1;
+      && document.querySelectorAll('.asset-card.asset-composition').length === 1 && reference('composition') === 1 && reference('image') === 1;
   })()`, 400],
   ['assets-comic-referenced', `__smoke.click('.asset-card.asset-comic .asset-reference-button') && __smoke.waitFor(() => document.querySelector('textarea').value.includes('@cbc_89abcdef '))`, 800],
   ['assets-comic-cleared', `__smoke.type('textarea', '')`, 400],
+  ['assets-composition-referenced', `__smoke.click('.asset-card.asset-composition .asset-reference-button') && __smoke.waitFor(() => document.querySelector('textarea').value.includes('@cmp_456789ab '))`, 800],
+  ['assets-composition-cleared', `__smoke.type('textarea', '')`, 400],
   ['mention-comic-open', `__smoke.type('textarea', 'Look at @cbc') && __smoke.waitFor('.mention-list .mention-item')`, 600],
   ['mention-comic-listed', `(() => {
     const items = document.querySelectorAll('.mention-list .mention-item');
@@ -159,8 +160,24 @@ const SCENARIO = [
       && items[0].querySelector('img') === null;
   })()`, 400],
   ['mention-comic-closed', `__smoke.key('textarea', 'Escape') && __smoke.type('textarea', '')`, 400],
-  ['mention-composition-absent', `__smoke.type('textarea', 'Look at @cmp')`, 600],
-  ['mention-composition-cleared', `!document.querySelector('.mention-list') && !document.querySelector('.mention-chip') && __smoke.type('textarea', '')`, 400],
+  ['mention-composition-open', `__smoke.type('textarea', 'Look at @cmp') && __smoke.waitFor('.mention-list .mention-item')`, 600],
+  ['mention-composition-listed', `(() => {
+    const items = document.querySelectorAll('.mention-list .mention-item');
+    return items.length === 1 && items[0].querySelector('.mention-icon')?.textContent === '🎬'
+      && items[0].querySelector('.mention-name')?.textContent === 'cmp_456789ab'
+      && (items[0].querySelector('.mention-hint')?.textContent || '').startsWith('composition · ')
+      && items[0].querySelector('img') === null;
+  })()`, 400],
+  // Accepted from the menu, the token resolves into its chip. The item
+  // accepts on mousedown (so the textarea never loses focus), not on click.
+  ['mention-composition-accepted', `(() => {
+    const item = document.querySelector('.mention-list .mention-item');
+    if (!item) return false;
+    item.dispatchEvent(new MouseEvent('mousedown', {bubbles: true, cancelable: true}));
+    return __smoke.waitFor(() => !document.querySelector('.mention-list') && document.querySelectorAll('.mention-chip').length === 1
+      && document.querySelector('.mention-chip').textContent === '@cmp_456789ab');
+  })()`, 600],
+  ['mention-composition-closed', `__smoke.type('textarea', '') && __smoke.waitFor(() => !document.querySelector('.mention-chip'))`, 400],
   // Sent, the mention rides the request as the comic's full id and the user's
   // live message carries the comic's card at once — a comic reaches a message
   // only by mention, so that card is how the reference shows before a reload.
@@ -177,6 +194,31 @@ const SCENARIO = [
       if (carried && card) {
         const base = {requestID: sent.requestID, conversationId: sent.conversationId || 'conv_alpha'};
         window.__atelier.emit('chat:chunk', {...base, content: 'Three panels, a balloon over the first.', done: false});
+        window.__atelier.emit('chat:chunk', {...base, done: true, model: 'qwen3:8b', provider: 'ollama'});
+        resolve(true);
+      } else if (performance.now() - started > 5000) {
+        resolve(false);
+      } else {
+        setTimeout(checkTheRequest, 20);
+      }
+    })();
+  })`, 2000],
+  // The same for a saved composition: its mention rides the request as the
+  // cmp_ id and the live message carries the composition's card.
+  ['composition-mention-sent', `__smoke.type('textarea', '@cmp_456789ab how long is the still?') && __smoke.key('textarea', 'Enter')`, 1200],
+  ['composition-mention-checked', `new Promise((resolve) => {
+    const started = performance.now();
+    (function checkTheRequest() {
+      const sent = window.__atelier.lastStream;
+      const last = sent && sent.messages[sent.messages.length - 1];
+      const carried = !!sent && JSON.stringify(sent.referencedAssetIds) === JSON.stringify(['cmp_456789abcdef0123'])
+        && last.content === '@cmp_456789ab how long is the still?';
+      const cards = [...document.querySelectorAll('.chat-transcript-card')].map((el) => el.querySelector('.chat-transcript-name')?.textContent || '');
+      const card = cards.filter((name) => name.includes('🎬 Composition · cmp_456789ab')).length === 1
+        && cards.filter((name) => name.includes('📚 Comic · cbc_89abcdef')).length === 1;
+      if (carried && card) {
+        const base = {requestID: sent.requestID, conversationId: sent.conversationId || 'conv_alpha'};
+        window.__atelier.emit('chat:chunk', {...base, content: 'The still holds for four seconds.', done: false});
         window.__atelier.emit('chat:chunk', {...base, done: true, model: 'qwen3:8b', provider: 'ollama'});
         resolve(true);
       } else if (performance.now() - started > 5000) {

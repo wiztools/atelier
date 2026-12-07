@@ -578,7 +578,7 @@ export function ChatView({app}: {app: AppModel}) {
                               <img src={item.src} alt="" className="mention-thumb" />
                             ) : (
                               <span className="mention-icon" aria-hidden="true">
-                                {item.kind === 'audio' ? '♪' : item.kind === 'subtitle' ? '💬' : item.kind === 'markdown' ? '📝' : item.kind === 'comic' ? '📚' : '▶'}
+                                {item.kind === 'audio' ? '♪' : item.kind === 'subtitle' ? '💬' : item.kind === 'markdown' ? '📝' : item.kind === 'comic' ? '📚' : item.kind === 'composition' ? '🎬' : '▶'}
                               </span>
                             )}
                             <span className="mention-name">{item.name}</span>

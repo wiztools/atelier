@@ -1,262 +1,62 @@
 package main
 
-// comic_reference.go — what an @-mention of a saved comic book carries. A
-// comic artifact (cbc_<hex>.json, comic.go) is a project document, not media:
-// it fills no attachment slot, and no model in the loop can open a file. So
-// the mention takes the subtitle/markdown shape — the reference persists on
-// the user turn, where open_editor's record walk finds it (editor_launch.go)
-// — and the document is read HERE into a bounded text outline that stands in
-// for the file:
-//
-//   - triage and the planner get a one-line-per-page outline in a
-//     "[Referenced comic: …]" note beside their attachment notes, so routing
-//     knows what the user's @cbc_… names and an open ask can name mode
-//     "comic";
-//   - the primary model gets the full outline (every panel and every word of
-//     lettering) in a trailing note in preparedResponseRequest — the channel
-//     every code-authored note rides — with a statement of what it can and
-//     cannot do with the comic, so a mention is never the dead end the assets
-//     panel's old "not @-mentionable" exclusion guarded against.
-//
-// The notes ride ChatRequest the way ProjectNotes does (resolved once in
-// RunChatStream, read by the three prompt builders); they are never sent by
-// the frontend and never persisted.
+// comic_reference.go — the comic's half of an @-mentioned saved revision: how
+// a comic document is read into the outline the models see, and what the
+// notes say a comic is. The plumbing both revision kinds share — resolution,
+// the token lookup, the budgets, the two notes — lives in editor_reference.go;
+// the video composition's half is composition_reference.go.
 
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
 )
 
-// referencedComic is one mentioned comic: the persisted entry and the parsed
-// document. parseErr is set when the bytes would not parse — the entry still
-// persists (the file is readable, so the reference is not dangling), and the
-// notes say the document could not be read instead of describing a comic
-// nobody saw.
-type referencedComic struct {
-	content  HistoryContent
-	doc      ComicDoc
-	parseErr error
-}
-
-func newReferencedComic(content HistoryContent, data []byte) referencedComic {
-	comic := referencedComic{content: content}
-	comic.doc, comic.parseErr = parseComicDoc(data)
-	return comic
-}
-
-// comicReference is the turn's @-mentioned comics rendered for the models:
-// routing is the note triage and the planner read, evidence the note the
-// primary model reads. Both are empty-free strings — a reference exists only
-// when at least one mention resolved to a comic.
-type comicReference struct {
-	routing  string
-	evidence string
-}
-
-// resolveComicReference reads the comics this turn's @-mentions name and
-// renders the two notes. Nil when the turn mentions no comic (or none of them
-// resolved), so every caller's "is there a note" check is a nil test.
-func resolveComicReference(storage ConfigStorage, conversationID string, req ChatRequest) *comicReference {
-	if len(req.ReferencedAssetIDs) == 0 {
-		return nil
-	}
-	comics := resolveReferencedAssets(storage, conversationID, "", req.ReferencedAssetIDs).comics
-	if len(comics) == 0 {
-		return nil
-	}
-	aliases := loadAssetAliasRegistry(storage).Aliases
-	userText := lastUserMessage(req.Messages).Content
-	return &comicReference{
-		routing:  renderComicRoutingNote(comics, aliases, userText),
-		evidence: renderComicEvidenceNote(comics, aliases, userText),
+// newComicRevision reads a mentioned comic document for the models.
+func newComicRevision(content HistoryContent, data []byte) editorRevision {
+	doc, err := parseComicDoc(data)
+	return editorRevision{
+		content:       content,
+		kind:          "comic",
+		noun:          "comic book",
+		editor:        "the comic editor",
+		notMedia:      "not an image",
+		name:          strings.TrimSpace(doc.Name),
+		describe:      "It describes the book's STRUCTURE and LETTERING — which image each panel uses, where the panels and lettering sit on the page, and every word of lettering. It does not show you the art: you know what a page's alt text says it depicts, and nothing more about the pictures.",
+		unreadable:    "you cannot describe its pages",
+		unreadSummary: "its pages cannot be summarized",
+		limits:        comicLimitsNote,
+		outline:       func(compact bool, maxChars int) string { return comicOutline(doc, compact, maxChars) },
+		parseErr:      err,
 	}
 }
 
-// comicMentionTokenPattern finds @-tokens in composer text: the bare form
-// (@cbc_0aa11bb2) and the quoted multi-word alias form (@"banana issue") —
-// the two shapes the composer inserts.
-var comicMentionTokenPattern = regexp.MustCompile(`@("[^"\n]*"|[^\s]+)`)
+// comicLimitsNote tells the primary model what a comic's outline lets it do.
+const comicLimitsNote = "What this means for your reply. You CAN read, summarize, and critique this comic from the outline — its page structure, panel layout, pacing, and lettering — and you CAN write lettering, captions, alt text, or page descriptions for the user to place in the editor. You CANNOT change the comic: no tool edits, arranges, letters, exports, or publishes it — that is the comic editor's job (the comic card in the assets panel opens it). If the user asked for such a change, say plainly that it was not made and where it is done; never describe an edit, export, or publish as if it happened. If the user asks what a page LOOKS like, say that you have not seen the art — they can @-mention the panel's image for that."
 
-// comicMentionLabel is the composer's @-token for an asset id — kind prefix
-// plus enough hex to be unique in practice (the frontend's assetMentionLabel,
-// composerMentions.ts). Repeated here so the notes can hand the model the
-// exact token the user types.
-func comicMentionLabel(artifactID string) string {
-	if len(artifactID) > 12 {
-		return artifactID[:12]
-	}
-	return artifactID
-}
-
-// comicMentionToken reports how the user's message spelled a comic's mention —
-// the token itself, as typed. A token names the comic when it is the id, a
-// prefix of it (the composer's short label), or its alias. An unmentioned
-// comic (an id that rode the request without a token in the text) falls back
-// to the canonical label, so a note never fails to name its subject.
-func comicMentionToken(artifactID, alias, userText string) string {
-	if artifactID == "" {
-		return ""
-	}
-	for _, match := range comicMentionTokenPattern.FindAllStringSubmatch(userText, -1) {
-		quoted := strings.HasPrefix(match[1], `"`)
-		body := strings.Trim(strings.TrimSpace(match[1]), `"`)
-		// Punctuation after a bare token ("@cbc_0aa11bb2,") is sentence
-		// grammar, not part of the reference.
-		bare := strings.TrimRight(body, ",.;:!?)")
-		if bare == "" {
-			continue
-		}
-		if bare == artifactID || strings.HasPrefix(artifactID, bare) || (alias != "" && strings.EqualFold(bare, alias)) {
-			if quoted {
-				return `@"` + body + `"`
-			}
-			return "@" + bare
-		}
-	}
-	return "@" + comicMentionLabel(artifactID)
-}
-
-// The outline's budgets. Routing (triage and the planner) only needs to know
-// what the user is pointing at, so its outline stays one line per page and
-// small enough never to crowd a short context; the primary model answers from
-// its outline, so that one carries every panel and every word of lettering up
-// to a cap a long book cannot blow past.
+// The comic outline's own caps: one lettering element in the full and in the
+// compact form, and a page's alt text. The outline budgets themselves are the
+// shared revisionOutline* constants (editor_reference.go).
 const (
-	comicOutlineRoutingMaxChars  = 1500
-	comicOutlineEvidenceMaxChars = 6000
-	// comicOutlineRoutingFloorChars keeps a turn that mentions several comics
-	// from splitting the routing budget into uselessly thin slices.
-	comicOutlineRoutingFloorChars = 400
-	// comicOutlineEvidenceFloorChars is the evidence budget's own floor.
-	comicOutlineEvidenceFloorChars = 1500
-	// comicOutlineTextMaxRunes caps one lettering element in the full outline.
-	comicOutlineTextMaxRunes = 240
-	// comicOutlineCompactTextMaxRunes caps one lettering element in the
-	// routing outline's one-liners.
+	comicOutlineTextMaxRunes        = 240
 	comicOutlineCompactTextMaxRunes = 80
-	// comicOutlineAltMaxRunes caps a page's alt text.
-	comicOutlineAltMaxRunes = 200
+	comicOutlineAltMaxRunes         = 200
 )
-
-// comicRoutingNote is the turn's "[Referenced comic: …]" note for the triage
-// and planner prompts; empty when the turn mentions no comic.
-func comicRoutingNote(req ChatRequest) string {
-	if req.comicReference == nil {
-		return ""
-	}
-	return req.comicReference.routing
-}
-
-// comicEvidenceNote is the turn's comic note for the primary model; empty
-// when the turn mentions no comic.
-func comicEvidenceNote(req ChatRequest) string {
-	if req.comicReference == nil {
-		return ""
-	}
-	return req.comicReference.evidence
-}
-
-// renderComicRoutingNote renders one "[Referenced comic: …]" note per comic, for
-// the latest user message's note block in triage and the planner. The budget
-// is split across the comics mentioned; a document that will not parse is
-// said so rather than skipped.
-func renderComicRoutingNote(comics []referencedComic, aliases map[string]string, userText string) string {
-	budget := comicOutlineRoutingMaxChars / len(comics)
-	if budget < comicOutlineRoutingFloorChars {
-		budget = comicOutlineRoutingFloorChars
-	}
-	notes := make([]string, 0, len(comics))
-	for _, comic := range comics {
-		id := comic.content.ArtifactID
-		token := comicMentionToken(id, aliases[id], userText)
-		outline := comicOutline(comic.doc, true, budget)
-		if comic.parseErr != nil {
-			outline = comicUnreadOutline(comic.parseErr)
-		}
-		notes = append(notes, fmt.Sprintf("[Referenced comic: %s in the user's message names the saved comic book %s — a revision saved from the comic editor, not an image. Outline as saved:\n%s]", token, id, outline))
-	}
-	return strings.Join(notes, "\n")
-}
-
-// renderComicEvidenceNote is the primary model's note: what each mention
-// names, the full outline, and the statement of what the model can and cannot
-// do with it.
-func renderComicEvidenceNote(comics []referencedComic, aliases map[string]string, userText string) string {
-	var b strings.Builder
-	b.WriteString("[Referenced comic]\n")
-	for _, comic := range comics {
-		id := comic.content.ArtifactID
-		token := comicMentionToken(id, aliases[id], userText)
-		b.WriteString(fmt.Sprintf("The user @-mentioned a saved comic book in this message: %s names the revision %s", token, id))
-		if comic.parseErr == nil {
-			b.WriteString(fmt.Sprintf(" of %q.\n", comic.doc.Name))
-			b.WriteString("You cannot open files, so Atelier read the comic for you. Its outline, exactly as last saved in the comic editor, is below. It describes the book's STRUCTURE and LETTERING — which image each panel uses, where the panels and lettering sit on the page, and every word of lettering. It does not show you the art: you know what a page's alt text says it depicts, and nothing more about the pictures.\n\n")
-			b.WriteString(comicOutline(comic.doc, false, comicEvidenceBudget(len(comics))))
-		} else {
-			b.WriteString(".\n")
-			b.WriteString(fmt.Sprintf("Atelier could NOT read this comic's document: %s. Tell the user plainly that the comic could not be read (the file is damaged, or was saved by a newer version of Atelier), so you cannot describe its pages — do not guess its contents.\n", comic.parseErr.Error()))
-		}
-		b.WriteString("\n\n")
-	}
-	b.WriteString("What this means for your reply. You CAN read, summarize, and critique this comic from the outline — its page structure, panel layout, pacing, and lettering — and you CAN write lettering, captions, alt text, or page descriptions for the user to place in the editor. You CANNOT change the comic: no tool edits, arranges, letters, exports, or publishes it — that is the comic editor's job (the comic card in the assets panel opens it). If the user asked for such a change, say plainly that it was not made and where it is done; never describe an edit, export, or publish as if it happened. If the user asks what a page LOOKS like, say that you have not seen the art — they can @-mention the panel's image for that.")
-	return b.String()
-}
-
-// comicEvidenceBudget splits the evidence outline's budget across the comics
-// mentioned, floored so several mentions cannot thin each outline to nothing.
-func comicEvidenceBudget(count int) int {
-	budget := comicOutlineEvidenceMaxChars / count
-	if budget < comicOutlineEvidenceFloorChars {
-		return comicOutlineEvidenceFloorChars
-	}
-	return budget
-}
-
-// comicUnreadOutline words a document that will not parse.
-func comicUnreadOutline(parseErr error) string {
-	return "Atelier could not read this comic's document (" + parseErr.Error() + ") — its pages cannot be summarized."
-}
 
 // comicOutline renders a document as text. compact keeps one line per page
 // (kind, panel and lettering counts, the alt text, then the lettering in
 // order); the full form details every panel (image token, pixel size, crop,
-// position on the page) and every lettering element on its own line. Pages are
-// added whole until maxChars is spent — an element is never cut mid-line —
-// and the rest are counted in a closing line, so the reader knows the outline
-// is partial rather than mistaking a long book for a short one.
+// position on the page) and every lettering element on its own line. Pages
+// are added whole until maxChars is spent (fitOutline) and the rest are
+// counted in a closing line.
 func comicOutline(doc ComicDoc, compact bool, maxChars int) string {
-	lines := comicOutlineFacts(doc)
 	pages := make([][]string, 0, len(doc.Pages))
 	for index, page := range doc.Pages {
 		pages = append(pages, comicOutlinePage(index+1, page, compact))
 	}
-	shown := 0
-	used := 0
-	for _, line := range lines {
-		used += len(line) + 1
-	}
-	for _, page := range pages {
-		size := 0
-		for _, line := range page {
-			size += len(line) + 1
-		}
-		if used+size > maxChars {
-			break
-		}
-		lines = append(lines, page...)
-		used += size
-		shown++
-	}
-	if unplaced := comicOutlineUnplaced(doc); unplaced != "" && used+len(unplaced)+1 <= maxChars {
-		lines = append(lines, unplaced)
-		used += len(unplaced) + 1
-	}
-	if shown < len(pages) {
-		lines = append(lines, fmt.Sprintf("[… %d more page(s) not detailed — the outline was cut to fit; narrow the ask to a page.]", len(pages)-shown))
-	}
-	return compactString(strings.Join(lines, "\n"), maxChars)
+	return fitOutline(comicOutlineFacts(doc), pages, comicOutlineUnplaced(doc), maxChars, func(omitted int) string {
+		return fmt.Sprintf("[… %d more page(s) not detailed — the outline was cut to fit; narrow the ask to a page.]", omitted)
+	})
 }
 
 // comicOutlineFacts is the outline's head: the title with the publication
@@ -382,7 +182,7 @@ func comicOutlinePanel(number int, panel ComicPanel) string {
 	if image == nil || strings.TrimSpace(image.Ref.ArtifactID) == "" {
 		return fmt.Sprintf("panel %d: no image · %s", number, position)
 	}
-	description := "@" + comicMentionLabel(image.Ref.ArtifactID)
+	description := "@" + assetMentionLabel(image.Ref.ArtifactID)
 	if image.Ref.Width > 0 && image.Ref.Height > 0 {
 		description += fmt.Sprintf(" (%d×%d)", image.Ref.Width, image.Ref.Height)
 	}
@@ -458,7 +258,7 @@ func comicOutlineUnplaced(doc ComicDoc) string {
 	tokens := make([]string, 0, len(doc.Unplaced))
 	for _, ref := range doc.Unplaced {
 		if id := strings.TrimSpace(ref.ArtifactID); id != "" {
-			tokens = append(tokens, "@"+comicMentionLabel(id))
+			tokens = append(tokens, "@"+assetMentionLabel(id))
 		}
 	}
 	if len(tokens) == 0 {

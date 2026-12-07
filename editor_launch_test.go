@@ -555,7 +555,10 @@ func comicOpenFixture(t *testing.T, config AppConfig, conversationID string, use
 	return comicA, comicB
 }
 
-func comicOpenTools(t *testing.T, config AppConfig, conversationID string) (HarnessToolExecutionContext, *[][]string) {
+// openRevisionTools is the execution context an open ask runs with, and a
+// recorder of every launch the hook delivers: [kind, conversation, artifact,
+// seeds...].
+func openRevisionTools(t *testing.T, config AppConfig, conversationID string) (HarnessToolExecutionContext, *[][]string) {
 	t.Helper()
 	tools := newHarnessToolExecutionContext(config)
 	tools.Storage = config.Storage
@@ -575,7 +578,7 @@ func TestOpenEditorComicOpensMentionedRevision(t *testing.T) {
 	config := newEditorLaunchTestConfig(t)
 	_, comicB := comicOpenFixture(t, config, "conv_comic_open", func(_, comicB HistoryContent) []HistoryContent {
 		return []HistoryContent{
-			{Type: "text", Text: "Open @" + comicMentionLabel(comicB.ArtifactID) + " in the comic editor"},
+			{Type: "text", Text: "Open @" + assetMentionLabel(comicB.ArtifactID) + " in the comic editor"},
 			// The mention persists as a reference to the existing artifact.
 			comicB,
 		}
@@ -585,7 +588,7 @@ func TestOpenEditorComicOpensMentionedRevision(t *testing.T) {
 		t.Fatalf("mode comic must validate, got %v", problems)
 	}
 
-	tools, fired := comicOpenTools(t, config, "conv_comic_open")
+	tools, fired := openRevisionTools(t, config, "conv_comic_open")
 	output, summary, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "open_editor", Mode: "comic"})
 	if err != nil {
 		t.Fatalf("open_editor comic returned error: %v", err)
@@ -625,7 +628,7 @@ func TestOpenEditorComicSeedsWithoutAMention(t *testing.T) {
 		t.Fatalf("write img_turn: %v", err)
 	}
 	definition := openEditorDefinition(t, config)
-	tools, fired := comicOpenTools(t, config, "conv_comic_seed")
+	tools, fired := openRevisionTools(t, config, "conv_comic_seed")
 	output, summary, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "open_editor", Mode: "comic"})
 	if err != nil {
 		t.Fatalf("open_editor comic returned error: %v", err)
@@ -642,15 +645,15 @@ func TestOpenEditorComicSeedsWithoutAMention(t *testing.T) {
 	}
 }
 
-func TestMentionedComicArtifact(t *testing.T) {
+func TestMentionedEditorRevision(t *testing.T) {
 	config := newEditorLaunchTestConfig(t)
 
 	// Two mentions resolve to the LAST — the most recently referenced.
 	_, lastMentioned := comicOpenFixture(t, config, "conv_comic_two", func(comicA, comicB HistoryContent) []HistoryContent {
 		return []HistoryContent{{Type: "text", Text: "Open either"}, comicA, comicB}
 	})
-	if got, err := mentionedComicArtifact(config.Storage, "conv_comic_two"); err != nil || got != lastMentioned.ArtifactID {
-		t.Fatalf("mentionedComicArtifact = %q, %v, want the last mention %q", got, err, lastMentioned.ArtifactID)
+	if got, err := mentionedEditorRevision(config.Storage, "conv_comic_two", "comic"); err != nil || got != lastMentioned.ArtifactID {
+		t.Fatalf("mentionedEditorRevision = %q, %v, want the last mention %q", got, err, lastMentioned.ArtifactID)
 	}
 
 	// An entry whose file is gone on disk skips, so the live mention before
@@ -662,19 +665,147 @@ func TestMentionedComicArtifact(t *testing.T) {
 			{Type: "comic", ArtifactID: "cbc_gone", Path: "artifacts/cbc_gone.json", MimeType: "application/json"},
 		}
 	})
-	if got, err := mentionedComicArtifact(config.Storage, "conv_comic_skips_missing"); err != nil || got != liveA.ArtifactID {
-		t.Fatalf("mentionedComicArtifact = %q, %v, want the live mention %q before the missing one", got, err, liveA.ArtifactID)
+	if got, err := mentionedEditorRevision(config.Storage, "conv_comic_skips_missing", "comic"); err != nil || got != liveA.ArtifactID {
+		t.Fatalf("mentionedEditorRevision = %q, %v, want the live mention %q before the missing one", got, err, liveA.ArtifactID)
 	}
 
-	// A user turn with no comic, and a conversation whose newest turn is the
-	// assistant's, mention nothing.
+	// A user turn with no revision, and a conversation whose newest turn is
+	// the assistant's, mention nothing.
 	comicOpenFixture(t, config, "conv_comic_unmentioned", func(_, _ HistoryContent) []HistoryContent {
 		return []HistoryContent{{Type: "text", Text: "Open the comic editor"}}
 	})
 	comicOpenFixture(t, config, "conv_comic_assistant_newest", nil)
 	for _, conversationID := range []string{"conv_comic_unmentioned", "conv_comic_assistant_newest"} {
-		if got, err := mentionedComicArtifact(config.Storage, conversationID); err != nil || got != "" {
-			t.Fatalf("mentionedComicArtifact(%s) = %q, %v, want none", conversationID, got, err)
+		for _, kind := range []string{"comic", "composition"} {
+			if got, err := mentionedEditorRevision(config.Storage, conversationID, kind); err != nil || got != "" {
+				t.Fatalf("mentionedEditorRevision(%s, %s) = %q, %v, want none", conversationID, kind, got, err)
+			}
 		}
+	}
+
+	// The kind is part of the lookup: a turn mentioning a comic and a
+	// composition names each by its own kind.
+	artifacts := filepath.Join(config.Storage.History, "conversations", "2026/12", "conv_mixed", "artifacts")
+	if err := os.MkdirAll(artifacts, 0755); err != nil {
+		t.Fatalf("MkdirAll artifacts: %v", err)
+	}
+	comic, err := writeComicArtifact(artifacts, comicReferenceDoc())
+	if err != nil {
+		t.Fatalf("writeComicArtifact: %v", err)
+	}
+	composition, err := writeCompositionArtifact(artifacts, compositionReferenceDoc())
+	if err != nil {
+		t.Fatalf("writeCompositionArtifact: %v", err)
+	}
+	writeSearchConversation(t, config.Storage, "2026/12/conv_mixed",
+		searchConversationFixture("conv_mixed", "Mixed", "2026-12-01T10:00:00Z"),
+		searchTurnFixture("turn_000001", "assistant", "2026-12-01T10:00:00Z", comic, composition),
+		searchTurnFixture("turn_000002", "user", "2026-12-01T10:05:00Z",
+			HistoryContent{Type: "text", Text: "Open both"},
+			comic,
+			composition,
+		),
+	)
+	for _, tc := range []struct {
+		kind       string
+		artifactID string
+	}{{"comic", comic.ArtifactID}, {"composition", composition.ArtifactID}} {
+		if got, err := mentionedEditorRevision(config.Storage, "conv_mixed", tc.kind); err != nil || got != tc.artifactID {
+			t.Fatalf("mentionedEditorRevision(conv_mixed, %s) = %q, %v, want the %s mention %q", tc.kind, got, err, tc.kind, tc.artifactID)
+		}
+	}
+}
+
+// compositionOpenFixture writes a conversation whose assistant turn saved two
+// compositions ("Swim — BGM", then "Swim — BGM, v2") and a video, then a user
+// turn built by userContents from the two composition entries — the record
+// state while an open ask's tools run. A nil userContents leaves the
+// assistant turn newest.
+func compositionOpenFixture(t *testing.T, config AppConfig, conversationID string, userContents func(editA, editB HistoryContent) []HistoryContent) (HistoryContent, HistoryContent) {
+	t.Helper()
+	artifacts := filepath.Join(config.Storage.History, "conversations", "2026/12", conversationID, "artifacts")
+	if err := os.MkdirAll(artifacts, 0755); err != nil {
+		t.Fatalf("MkdirAll artifacts: %v", err)
+	}
+	secondDoc := compositionReferenceDoc()
+	secondDoc.Name = "Swim — BGM, v2"
+	editA, err := writeCompositionArtifact(artifacts, compositionReferenceDoc())
+	if err != nil {
+		t.Fatalf("writeCompositionArtifact (A): %v", err)
+	}
+	editB, err := writeCompositionArtifact(artifacts, secondDoc)
+	if err != nil {
+		t.Fatalf("writeCompositionArtifact (B): %v", err)
+	}
+	turns := []HistoryTurn{searchTurnFixture("turn_000001", "assistant", "2026-12-01T10:00:00Z",
+		HistoryContent{Type: "text", Text: "Saved composition “Swim — BGM, v2”"},
+		editA,
+		editB,
+		HistoryContent{Type: "video", ArtifactID: "vid_old", Path: "artifacts/vid_old.mp4", MimeType: "video/mp4"},
+	)}
+	if userContents != nil {
+		turns = append(turns, searchTurnFixture("turn_000002", "user", "2026-12-01T10:05:00Z", userContents(editA, editB)...))
+	}
+	writeSearchConversation(t, config.Storage, "2026/12/"+conversationID,
+		searchConversationFixture(conversationID, "Composition open", "2026-12-01T10:00:00Z"),
+		turns...,
+	)
+	return editA, editB
+}
+
+// TestOpenEditorCompositionOpensMentionedRevision pins the @-mention contract
+// for the composer: a turn that references a saved composition opens THAT
+// revision — the mention is the point — never a new draft, even when the turn
+// carries media a draft could be seeded with.
+func TestOpenEditorCompositionOpensMentionedRevision(t *testing.T) {
+	config := newEditorLaunchTestConfig(t)
+	_, editB := compositionOpenFixture(t, config, "conv_comp_open", func(_, editB HistoryContent) []HistoryContent {
+		return []HistoryContent{
+			{Type: "text", Text: "Open @" + assetMentionLabel(editB.ArtifactID) + " in the composer"},
+			// Media the composer would seed a draft with: the mention wins.
+			{Type: "video", ArtifactID: "vid_turn", Path: "artifacts/vid_turn.mp4", MimeType: "video/mp4"},
+			// The mention persists as a reference to the existing artifact.
+			editB,
+		}
+	})
+	definition := openEditorDefinition(t, config)
+	if problems := definition.Validate("plan.tools[0].", HarnessToolCall{Name: "open_editor", Mode: "composition"}); problems != nil {
+		t.Fatalf("mode composition must validate, got %v", problems)
+	}
+
+	tools, fired := openRevisionTools(t, config, "conv_comp_open")
+	output, summary, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "open_editor", Mode: "composition"})
+	if err != nil {
+		t.Fatalf("open_editor composition returned error: %v", err)
+	}
+	typed, ok := output.(ToolOpenEditorResult)
+	if !ok || typed.Kind != "composition" || typed.ArtifactID != editB.ArtifactID || typed.ConversationID != "conv_comp_open" {
+		t.Fatalf("composition result = %+v, want the mentioned revision", typed)
+	}
+	if len(*fired) != 1 || (*fired)[0][0] != "composition" || (*fired)[0][2] != editB.ArtifactID || len((*fired)[0]) != 3 {
+		t.Fatalf("launch hook fired %v, want one composition launch on %s with no seeds", *fired, editB.ArtifactID)
+	}
+	for _, want := range []string{editB.ArtifactID, "saved revision itself, not a new draft", "nothing was arranged, rendered, or modified"} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("summary = %q, want %q", summary, want)
+		}
+	}
+	// Beside other media a kindless open cannot choose, as for every kind.
+	if _, _, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "open_editor"}); err == nil || !strings.Contains(err.Error(), "several editor kinds") {
+		t.Fatalf("modeless open over media and a mention = %v, want the several-kinds refusal", err)
+	}
+
+	// A kindless call rides the same rule when the mention is the turn's
+	// only artifact: the user turn's own reference is the disambiguator, so
+	// "open it" resolves the mentioned composition.
+	_, kindless := compositionOpenFixture(t, config, "conv_comp_kindless", func(_, editB HistoryContent) []HistoryContent {
+		return []HistoryContent{{Type: "text", Text: "Open it in the composer"}, editB}
+	})
+	tools, fired = openRevisionTools(t, config, "conv_comp_kindless")
+	if _, _, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "open_editor"}); err != nil {
+		t.Fatalf("modeless open returned error: %v", err)
+	}
+	if len(*fired) != 1 || (*fired)[0][0] != "composition" || (*fired)[0][2] != kindless.ArtifactID {
+		t.Fatalf("modeless launch = %v, want the mentioned composition revision", *fired)
 	}
 }

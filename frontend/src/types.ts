@@ -41,11 +41,13 @@ type ChatEntry = {
   // chips with an Edit door into the editor; never model input.
   markdowns?: string[];
   // Composition project documents (cmp_ .json) saved into the conversation by
-  // the video composer — one per saved revision. Rendered as chips with an
-  // Edit door reopening that revision; never model input.
+  // the video composer — one per saved revision — or @-mentioned on a user
+  // turn. Rendered as chips with an Edit door reopening that revision; never
+  // model input.
   compositions?: string[];
   // Comic book documents (cbc_ .json) saved into the conversation by the
-  // comic editor — the same chip shape as compositions.
+  // comic editor, or @-mentioned on a user turn — the same chip shape as
+  // compositions.
   comics?: string[];
   // Timestamped-transcript artifacts (.vtt) produced by transcribe_audio —
   // "/atelier-artifact" URLs rendered as downloadable chips.

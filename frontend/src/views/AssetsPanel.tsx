@@ -469,12 +469,10 @@ export function AssetsPanel({app}: {app: AppModel}) {
                           </button>
                         ) : null}
                         {/* @-mentionability follows the kind (assetMentionKind):
-                            comics are mentionable — the backend reads the saved
-                            document for the model and open_editor opens the
-                            mentioned revision — while compositions are not (v1:
-                            a mention would fill no slot and the model cannot
-                            read the project, so the affordance would be a dead
-                            end). */}
+                            saved comics and compositions are mentionable — the
+                            backend reads the saved document into an outline for
+                            the model and open_editor opens the mentioned
+                            revision. */}
                         {assetMentionKind(asset.kind) ? (
                           <button
                             type="button"

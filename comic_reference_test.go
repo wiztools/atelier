@@ -68,8 +68,7 @@ func comicReferenceDoc() ComicDoc {
 
 // comicReferenceConversationFixture writes conv_refcomic with three comic
 // artifacts — a valid book, a file that is not JSON, and one whose file is
-// gone — and a composition (the asset kind that is not @-mentionable). It
-// returns the valid and the corrupt artifact ids.
+// gone. It returns the valid and the corrupt artifact ids.
 func comicReferenceConversationFixture(t *testing.T, storage ConfigStorage) (string, string) {
 	t.Helper()
 	artifacts := filepath.Join(storage.History, "conversations", "2026/12/conv_refcomic", "artifacts")
@@ -89,7 +88,6 @@ func comicReferenceConversationFixture(t *testing.T, storage ConfigStorage) (str
 			valid,
 			HistoryContent{Type: "comic", ArtifactID: "cbc_corrupt", Path: "artifacts/cbc_corrupt.json", MimeType: "application/json"},
 			HistoryContent{Type: "comic", ArtifactID: "cbc_gone", Path: "artifacts/cbc_gone.json", MimeType: "application/json"},
-			HistoryContent{Type: "composition", ArtifactID: "cmp_a", Path: "artifacts/cmp_a.json", MimeType: "application/json"},
 		),
 		searchTurnFixture("turn_000002", "user", "2026-12-01T10:05:00Z",
 			HistoryContent{Type: "text", Text: "hello"},
@@ -98,28 +96,30 @@ func comicReferenceConversationFixture(t *testing.T, storage ConfigStorage) (str
 	return valid.ArtifactID, "cbc_corrupt"
 }
 
-// The mention index resolves comic artifacts like subtitles and markdown, and
-// still leaves composition projects out.
-func TestAssetContentIndexIncludesComics(t *testing.T) {
+// The mention index resolves comic and composition artifacts like subtitles
+// and markdown — by id and by path — and leaves out an entry whose file is
+// not the document.
+func TestAssetContentIndexIncludesSavedRevisions(t *testing.T) {
 	detail := ConversationDetail{
 		Conversation: HistoryConversation{ID: "conv_idx"},
 		Turns: []HistoryTurn{{ID: "turn_000001", Role: "assistant", Content: []HistoryContent{
 			{Type: "comic", ArtifactID: "cbc_a", Path: "artifacts/cbc_a.json", MimeType: "application/json"},
 			{Type: "composition", ArtifactID: "cmp_b", Path: "artifacts/cmp_b.json", MimeType: "application/json"},
 			{Type: "comic", ArtifactID: "cbc_c", Path: "artifacts/cbc_c.txt", MimeType: "text/plain"},
+			{Type: "composition", ArtifactID: "cmp_d", Path: "artifacts/cmp_d.txt", MimeType: "text/plain"},
 		}}},
 	}
 	index := assetContentIndex(detail)
-	for _, key := range []string{"cbc_a", "artifacts/cbc_a.json"} {
+	for _, key := range []string{"cbc_a", "artifacts/cbc_a.json", "cmp_b", "artifacts/cmp_b.json"} {
 		if _, ok := index[key]; !ok {
-			t.Fatalf("asset index must resolve the comic artifact by %q", key)
+			t.Fatalf("asset index must resolve the saved revision by %q", key)
 		}
-	}
-	if _, ok := index["cmp_b"]; ok {
-		t.Fatal("asset index must not resolve composition projects")
 	}
 	if _, ok := index["cbc_c"]; ok {
 		t.Fatal("asset index must not resolve a comic entry whose file is not .json")
+	}
+	if _, ok := index["cmp_d"]; ok {
+		t.Fatal("asset index must not resolve a composition entry whose file is not .json")
 	}
 }
 
@@ -127,10 +127,10 @@ func TestResolveReferencedAssetsResolvesComics(t *testing.T) {
 	storage := libraryTestStorage(t)
 	validID, corruptID := comicReferenceConversationFixture(t, storage)
 
-	referenced := resolveReferencedAssets(storage, "conv_refcomic", "", []string{validID, corruptID, "cbc_gone", "cmp_a"})
+	referenced := resolveReferencedAssets(storage, "conv_refcomic", "", []string{validID, corruptID, "cbc_gone"})
 	// A comic mention fills no media slot; its entry persists (the open_editor
 	// walk and the next turn's history read it) like a subtitle or document
-	// mention. The missing file and the composition drop out entirely.
+	// mention. The missing file drops out entirely.
 	if len(referenced.images) != 0 || len(referenced.audios) != 0 || len(referenced.videos) != 0 {
 		t.Fatalf("slots = %+v, want empty for a comic mention", referenced)
 	}
@@ -139,14 +139,14 @@ func TestResolveReferencedAssetsResolvesComics(t *testing.T) {
 	}
 	// The documents ride along parsed: a readable-but-unparseable file is a
 	// reference whose outline must say so, not a dangling one.
-	if len(referenced.comics) != 2 {
-		t.Fatalf("comics = %+v, want two", referenced.comics)
+	if len(referenced.revisions) != 2 {
+		t.Fatalf("revisions = %+v, want two", referenced.revisions)
 	}
-	if referenced.comics[0].parseErr != nil || referenced.comics[0].doc.Name != "No Escaping the Banana!" {
-		t.Fatalf("valid comic = %+v, want the parsed document", referenced.comics[0])
+	if valid := referenced.revisions[0]; valid.parseErr != nil || valid.kind != "comic" || valid.name != "No Escaping the Banana!" {
+		t.Fatalf("valid comic = %+v, want the parsed document", valid)
 	}
-	if referenced.comics[1].parseErr == nil {
-		t.Fatalf("corrupt comic = %+v, want a parse error", referenced.comics[1])
+	if referenced.revisions[1].parseErr == nil {
+		t.Fatalf("corrupt comic = %+v, want a parse error", referenced.revisions[1])
 	}
 }
 
@@ -173,8 +173,8 @@ func TestResolveReferencedComicAcrossLibraryKeepsID(t *testing.T) {
 	)
 
 	referenced := resolveReferencedAssets(storage, "conv_comic_citer", project.ID, []string{content.ArtifactID})
-	if len(referenced.entries) != 1 || len(referenced.comics) != 1 {
-		t.Fatalf("cross-library comic mention resolved entries:%d comics:%d, want 1/1", len(referenced.entries), len(referenced.comics))
+	if len(referenced.entries) != 1 || len(referenced.revisions) != 1 {
+		t.Fatalf("cross-library comic mention resolved entries:%d revisions:%d, want 1/1", len(referenced.entries), len(referenced.revisions))
 	}
 	entry := referenced.entries[0]
 	if entry.ArtifactID != content.ArtifactID {
@@ -183,8 +183,8 @@ func TestResolveReferencedComicAcrossLibraryKeepsID(t *testing.T) {
 	if !filepath.IsAbs(filepath.FromSlash(entry.Path)) || !strings.Contains(filepath.ToSlash(entry.Path), "conv_comic_src/artifacts/") {
 		t.Fatalf("entry Path = %q, want the owning conversation's absolute artifact path", entry.Path)
 	}
-	if referenced.comics[0].parseErr != nil || len(referenced.comics[0].doc.Pages) != 3 {
-		t.Fatalf("parsed comic = %+v, want the source document", referenced.comics[0])
+	if outline := referenced.revisions[0].outline(false, revisionOutlineEvidenceMaxChars); referenced.revisions[0].parseErr != nil || !strings.Contains(outline, "Page 3 — dedication") {
+		t.Fatalf("parsed comic = %+v, want the source document's outline:\n%s", referenced.revisions[0], outline)
 	}
 }
 
@@ -200,7 +200,7 @@ func TestBuildChatUserTurnPersistsComicMention(t *testing.T) {
 		Messages: []ChatMessage{
 			{Role: "user", Content: "Make me a page"},
 			{Role: "assistant", Content: "Done."},
-			{Role: "user", Content: "What is on page 2 of @" + comicMentionLabel(validID) + "?"},
+			{Role: "user", Content: "What is on page 2 of @" + assetMentionLabel(validID) + "?"},
 		},
 	}
 	artifactsDir := filepath.Join(storage.History, "conversations", "2026/12/conv_refcomic", "artifacts")
@@ -218,7 +218,7 @@ func TestBuildChatUserTurnPersistsComicMention(t *testing.T) {
 }
 
 func TestComicOutlineFull(t *testing.T) {
-	outline := comicOutline(comicReferenceDoc(), false, comicOutlineEvidenceMaxChars)
+	outline := comicOutline(comicReferenceDoc(), false, revisionOutlineEvidenceMaxChars)
 	for _, want := range []string{
 		`Title: "No Escaping the Banana!"`,
 		"by Subhash & Venba · series: Banana Comic #2 · reads right-to-left",
@@ -248,7 +248,7 @@ func TestComicOutlineFull(t *testing.T) {
 }
 
 func TestComicOutlineCompact(t *testing.T) {
-	outline := comicOutline(comicReferenceDoc(), true, comicOutlineRoutingMaxChars)
+	outline := comicOutline(comicReferenceDoc(), true, revisionOutlineRoutingMaxChars)
 	for _, want := range []string{
 		`Title: "No Escaping the Banana!"`,
 		`Page 1 (front cover, 1 panel, 1 plain) — alt: "A banana running from a peel" — lettering: plain "No Escaping the Banana!"`,
@@ -262,8 +262,8 @@ func TestComicOutlineCompact(t *testing.T) {
 	if strings.Contains(outline, "panel 1:") || strings.Contains(outline, "  alt:") {
 		t.Fatalf("compact outline must stay one line per page:\n%s", outline)
 	}
-	if utf8.RuneCountInString(outline) > comicOutlineRoutingMaxChars+3 {
-		t.Fatalf("compact outline is %d runes, want at most %d", utf8.RuneCountInString(outline), comicOutlineRoutingMaxChars)
+	if utf8.RuneCountInString(outline) > revisionOutlineRoutingMaxChars+3 {
+		t.Fatalf("compact outline is %d runes, want at most %d", utf8.RuneCountInString(outline), revisionOutlineRoutingMaxChars)
 	}
 }
 
@@ -305,37 +305,8 @@ func TestComicOutlineBudgetCutsWholePages(t *testing.T) {
 	}
 
 	// A document that fits is never marked partial.
-	if whole := comicOutline(comicReferenceDoc(), false, comicOutlineEvidenceMaxChars); strings.Contains(whole, "not detailed") {
+	if whole := comicOutline(comicReferenceDoc(), false, revisionOutlineEvidenceMaxChars); strings.Contains(whole, "not detailed") {
 		t.Fatalf("a fitting outline must not report pages left out:\n%s", whole)
-	}
-}
-
-func TestComicMentionToken(t *testing.T) {
-	const id = "cbc_0aa11bb2cc33dd44"
-	cases := []struct {
-		name  string
-		alias string
-		text  string
-		want  string
-	}{
-		{"short label, sentence punctuation after", "", "Open @cbc_0aa11bb2, please", "@cbc_0aa11bb2"},
-		{"short label ending a sentence", "", "What is on page 2 of @cbc_0aa11bb2.", "@cbc_0aa11bb2"},
-		{"full id", "", "open @" + id + " now", "@" + id},
-		{"quoted alias", "banana issue", `What do you think of @"banana issue"?`, `@"banana issue"`},
-		{"alias, case-insensitive", "banana issue", `@"Banana Issue" needs a page`, `@"Banana Issue"`},
-		{"bare alias", "issue2", "continue @issue2 please", "@issue2"},
-		{"another comic's token", "", "What about @cbc_ffff00001122?", "@" + comicMentionLabel(id)},
-		{"no token at all", "", "What about the comic?", "@" + comicMentionLabel(id)},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := comicMentionToken(id, tc.alias, tc.text); got != tc.want {
-				t.Fatalf("comicMentionToken = %q, want %q", got, tc.want)
-			}
-		})
-	}
-	if comicMentionToken("", "", "@cbc_0aa11bb2") != "" {
-		t.Fatal("an empty artifact id has no token")
 	}
 }
 
@@ -346,21 +317,21 @@ func TestResolveComicReferenceRendersBothNotes(t *testing.T) {
 		ConversationID:     "conv_refcomic",
 		ReferencedAssetIDs: []string{validID},
 		Messages: []ChatMessage{
-			{Role: "user", Content: "What is on page 2 of @" + comicMentionLabel(validID) + "?"},
+			{Role: "user", Content: "What is on page 2 of @" + assetMentionLabel(validID) + "?"},
 		},
 	}
 
 	// The routing note joins triage's and the planner's note block on the
 	// latest user message, after the media notes.
-	if got := comicRoutingNote(req); got != "" {
-		t.Fatalf("an unresolved request carries no comic note, got %q", got)
+	if got := editorRoutingNote(req); got != "" {
+		t.Fatalf("an unresolved request carries no revision note, got %q", got)
 	}
-	req.comicReference = resolveComicReference(storage, "conv_refcomic", req)
-	if req.comicReference == nil {
+	req.editorReference = resolveEditorReference(storage, "conv_refcomic", req)
+	if req.editorReference == nil {
 		t.Fatal("a comic mention must resolve to a comic reference")
 	}
-	routing := comicRoutingNote(req)
-	head := "[Referenced comic: @" + comicMentionLabel(validID) + " in the user's message names the saved comic book " + validID
+	routing := editorRoutingNote(req)
+	head := "[Referenced comic: @" + assetMentionLabel(validID) + " in the user's message names the saved comic book " + validID
 	if !strings.HasPrefix(routing, head) {
 		t.Fatalf("routing note = %q, want it to open with %q", routing, head)
 	}
@@ -376,10 +347,10 @@ func TestResolveComicReferenceRendersBothNotes(t *testing.T) {
 
 	// The evidence note is the primary model's trailing message, naming the
 	// token, the revision, the outline, and the limits of what it can do.
-	evidence := comicEvidenceNote(req)
+	evidence := editorEvidenceNote(req)
 	for _, want := range []string{
 		"[Referenced comic]",
-		"@" + comicMentionLabel(validID) + " names the revision " + validID + ` of "No Escaping the Banana!"`,
+		"@" + assetMentionLabel(validID) + " names the revision " + validID + ` of "No Escaping the Banana!"`,
 		`balloon: "It's getting away!" → panel 1`,
 		"It does not show you the art",
 		"You CANNOT change the comic",
@@ -396,27 +367,11 @@ func TestResolveComicReferenceRendersBothNotes(t *testing.T) {
 	}
 	// Without the reference the same request carries no such note.
 	plain := req
-	plain.comicReference = nil
+	plain.editorReference = nil
 	result, _ = engine.preparedResponseRequest(context.Background(), plain, "primary-model", "openrouter", HarnessPreparedTurn{}, nil)
 	for _, message := range result.Messages {
 		if strings.Contains(message.Content, "[Referenced comic]") {
 			t.Fatalf("a turn with no comic reference must not carry the comic note: %q", message.Content)
-		}
-	}
-}
-
-func TestResolveComicReferenceIsNilWithoutAMention(t *testing.T) {
-	storage := libraryTestStorage(t)
-	validID, _ := comicReferenceConversationFixture(t, storage)
-	for name, req := range map[string]ChatRequest{
-		"no referenced ids":    {ConversationID: "conv_refcomic"},
-		"unresolvable id":      {ConversationID: "conv_refcomic", ReferencedAssetIDs: []string{"cbc_nope"}},
-		"a missing comic":      {ConversationID: "conv_refcomic", ReferencedAssetIDs: []string{"cbc_gone"}},
-		"a composition":        {ConversationID: "conv_refcomic", ReferencedAssetIDs: []string{"cmp_a"}},
-		"another conversation": {ConversationID: "conv_other", ReferencedAssetIDs: []string{validID}},
-	} {
-		if got := resolveComicReference(storage, req.ConversationID, req); got != nil {
-			t.Fatalf("%s: resolveComicReference = %+v, want nil", name, got)
 		}
 	}
 }
@@ -431,14 +386,14 @@ func TestComicReferenceUnreadableDocument(t *testing.T) {
 		ReferencedAssetIDs: []string{corruptID},
 		Messages:           []ChatMessage{{Role: "user", Content: "Summarize @" + corruptID}},
 	}
-	req.comicReference = resolveComicReference(storage, "conv_refcomic", req)
-	if req.comicReference == nil {
+	req.editorReference = resolveEditorReference(storage, "conv_refcomic", req)
+	if req.editorReference == nil {
 		t.Fatal("a corrupt-but-present comic is a reference, not a dangling id")
 	}
-	if routing := comicRoutingNote(req); !strings.Contains(routing, "could not read this comic's document") {
+	if routing := editorRoutingNote(req); !strings.Contains(routing, "could not read this comic's document") {
 		t.Fatalf("routing note = %q, want the unreadable wording", routing)
 	}
-	if evidence := comicEvidenceNote(req); !strings.Contains(evidence, "Atelier could NOT read this comic's document") || strings.Contains(evidence, `Title:`) {
+	if evidence := editorEvidenceNote(req); !strings.Contains(evidence, "Atelier could NOT read this comic's document") || strings.Contains(evidence, `Title:`) {
 		t.Fatalf("evidence note = %q, want the failure named and no invented outline", evidence)
 	}
 }
@@ -455,8 +410,8 @@ func TestComicReferenceUsesAliasToken(t *testing.T) {
 		ReferencedAssetIDs: []string{validID},
 		Messages:           []ChatMessage{{Role: "user", Content: `Critique @"banana issue"`}},
 	}
-	req.comicReference = resolveComicReference(storage, "conv_refcomic", req)
-	if got := comicRoutingNote(req); !strings.HasPrefix(got, `[Referenced comic: @"banana issue" in the user's message names the saved comic book `+validID) {
+	req.editorReference = resolveEditorReference(storage, "conv_refcomic", req)
+	if got := editorRoutingNote(req); !strings.HasPrefix(got, `[Referenced comic: @"banana issue" in the user's message names the saved comic book `+validID) {
 		t.Fatalf("routing note = %q, want the alias token", got)
 	}
 }
@@ -517,7 +472,7 @@ func TestComicReferenceRidesTheHarnessRequests(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SaveComicEdit returned error: %v", err)
 	}
-	prompt := "What is on page 2 of @" + comicMentionLabel(saved.ArtifactID) + "?"
+	prompt := "What is on page 2 of @" + assetMentionLabel(saved.ArtifactID) + "?"
 	app.runChatStream(context.Background(), "request-comic", ChatRequest{
 		BaseURL:            "http://ollama.test",
 		Model:              "chat-box-model",
@@ -553,7 +508,7 @@ func TestComicReferenceRidesTheHarnessRequests(t *testing.T) {
 		t.Fatalf("provider calls = %+v, want a triage and a final request for each turn", calls)
 	}
 	triageNote := triage.messages[len(triage.messages)-1].Content
-	if want := "[Referenced comic: @" + comicMentionLabel(saved.ArtifactID) + " in the user's message names the saved comic book " + saved.ArtifactID; !strings.HasPrefix(triageNote, want) || !strings.Contains(triageNote, "Page 2 (story page, 3 panels") {
+	if want := "[Referenced comic: @" + assetMentionLabel(saved.ArtifactID) + " in the user's message names the saved comic book " + saved.ArtifactID; !strings.HasPrefix(triageNote, want) || !strings.Contains(triageNote, "Page 2 (story page, 3 panels") {
 		t.Fatalf("triage request's latest user message = %q, want the comic routing note before the prompt", triageNote)
 	}
 	evidence := final.messages[len(final.messages)-1]

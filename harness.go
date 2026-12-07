@@ -474,10 +474,11 @@ func (h *HarnessEngine) RunChatStream(ctx context.Context, requestID string, req
 	// of one kind cannot pair with "the image" and flip generate_video to
 	// motion control.
 	attachedImages, attachedVideos, attachedAudios := resolveTurnMedia(req, h.config.Storage)
-	// An @-mentioned comic resolves once here: no model can open the project
-	// file, so its outline rides req to the triage, planner, and final-response
-	// prompts (comic_reference.go). Nil — and free — when none is mentioned.
-	req.comicReference = resolveComicReference(h.config.Storage, conversationID, req)
+	// An @-mentioned saved revision — a comic book or a video composition —
+	// resolves once here: no model can open the project file, so its outline
+	// rides req to the triage, planner, and final-response prompts
+	// (editor_reference.go). Nil — and free — when none is mentioned.
+	req.editorReference = resolveEditorReference(h.config.Storage, conversationID, req)
 	run := newHarnessRun(requestID, conversationID)
 	// Stream every step transition to the UI: the live harness panel renders
 	// these snapshots instead of fabricating in-flight state. The closure
@@ -2158,7 +2159,7 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 		images: turn.AttachedImages,
 		videos: turn.AttachedVideos,
 		audios: turn.AttachedAudios,
-	}, comicRoutingNote(req))
+	}, editorRoutingNote(req))
 	deadline := time.Now().Add(harnessChatMaxWallTime)
 	// triageTaskCorrected tracks whether the triage-toolTask routing
 	// correction has already been issued this turn — it fires once, so a
@@ -3075,10 +3076,11 @@ func (h *HarnessEngine) preparedResponseRequest(ctx context.Context, req ChatReq
 	if evidenceNote := projectInstructionsEvidenceNote(req.ProjectNotes); evidenceNote != "" && len(preparation.ToolResults) > 0 {
 		messages = append(messages, ChatMessage{Role: "user", Content: evidenceNote})
 	}
-	// An @-mentioned comic rides the same trailing-note channel: the primary
-	// model cannot open the project file, so its outline — and what the model
-	// can and cannot do with it — is delivered as a note (comic_reference.go).
-	if note := comicEvidenceNote(req); note != "" {
+	// An @-mentioned saved revision rides the same trailing-note channel: the
+	// primary model cannot open the project file, so its outline — and what
+	// the model can and cannot do with it — is delivered as a note
+	// (editor_reference.go).
+	if note := editorEvidenceNote(req); note != "" {
 		messages = append(messages, ChatMessage{Role: "user", Content: note})
 	}
 	// A local media edit with no ffmpeg CLI rides its own trailing user

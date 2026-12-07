@@ -66,8 +66,10 @@ type ToolOpenEditorResult struct {
 
 // editorOpenKind maps a history content entry onto the editor kind that opens
 // it: media map directly, a VTT/SRT transcript artifact opens in the subtitle
-// editor, a markdown artifact in the markdown editor. Empty when no built-in
-// editor reads the entry (plain .txt transcripts, thinking text).
+// editor, a markdown artifact in the markdown editor, a saved comic revision
+// in the comic editor, a saved composition revision in the video composer.
+// Empty when no built-in editor reads the entry (plain .txt transcripts,
+// thinking text).
 func editorOpenKind(content HistoryContent) string {
 	switch content.Type {
 	case "image", "video", "audio":
@@ -80,10 +82,24 @@ func editorOpenKind(content HistoryContent) string {
 		if markdownArtifactExtension(content) != "" {
 			return "markdown"
 		}
-	case "comic":
-		if comicArtifactExtension(content) != "" {
-			return "comic"
+	case "comic", "composition":
+		if savedRevisionExtension(content) != "" {
+			return content.Type
 		}
+	}
+	return ""
+}
+
+// savedRevisionExtension reports a saved editor revision's document extension
+// — ".json" when a comic or composition entry really is its document — the
+// comic/composition twin of editorOpenKind's other two-step reads. Empty for
+// every other kind of entry.
+func savedRevisionExtension(content HistoryContent) string {
+	switch content.Type {
+	case "comic":
+		return comicArtifactExtension(content)
+	case "composition":
+		return compositionArtifactExtension(content)
 	}
 	return ""
 }
@@ -103,11 +119,16 @@ func editorOpenKind(content HistoryContent) string {
 // the assistant turn lands, the bare ask reverts to the visual default. The
 // subtitle kind matches transcript artifacts carrying VTT/SRT content
 // (subtitleArtifactExtension), never plain .txt transcripts; the markdown
-// kind matches md_ artifacts (markdownArtifactExtension). Attachments,
-// @-mentions, and generated media all persist as artifacts, so every one of
-// them is openable; other text is skipped.
+// kind matches md_ artifacts (markdownArtifactExtension), and the comic and
+// composition kinds match saved revisions (savedRevisionExtension). Those two
+// reach this walk only through the user-turn branch: an explicit mode is
+// served by executeOpenEditor before it (seeded, or on the mentioned
+// revision), so what is left is the kindless open of a turn whose ONLY
+// artifact entry is a mentioned @cbc_… or @cmp_… — and that is the revision
+// to open. Attachments, @-mentions, and generated media all persist as
+// artifacts, so every one of them is openable; other text is skipped.
 func newestEditorArtifact(storage ConfigStorage, conversationID, kind string) (string, string, error) {
-	if kind != "" && kind != "image" && kind != "video" && kind != "audio" && kind != "subtitle" && kind != "markdown" && kind != "comic" {
+	if kind != "" && kind != "image" && kind != "video" && kind != "audio" && kind != "subtitle" && kind != "markdown" && kind != "comic" && kind != "composition" {
 		return "", "", fmt.Errorf("unknown editor kind %q", kind)
 	}
 	detail, err := getConversation(storage, conversationID)
@@ -158,8 +179,8 @@ func newestEditorArtifact(storage ConfigStorage, conversationID, kind string) (s
 				if content.Type != "markdown" || markdownArtifactExtension(content) == "" {
 					continue
 				}
-			} else if kind == "comic" {
-				if content.Type != "comic" || comicArtifactExtension(content) == "" {
+			} else if kind == "comic" || kind == "composition" {
+				if content.Type != kind || savedRevisionExtension(content) == "" {
 					continue
 				}
 			} else if kind != "" && content.Type != kind {
@@ -272,15 +293,15 @@ func comicSeedIDs(storage ConfigStorage, conversationID string) ([]string, error
 	return ids, nil
 }
 
-// mentionedComicArtifact finds the comic revision this turn @-mentioned: the
-// newest turn must be the user's, and its LAST comic entry with an artifact
-// id names the book — entries persist in mention order, so the last is the
-// most recently referenced, the pick newestEditorArtifact makes within a
-// kind. An entry whose file is gone on disk skips (the seed path still
-// serves the open). Empty when the turn mentions no saved comic: by tool
-// time the asking turn is always persisted, so that means the user did not
-// reference one.
-func mentionedComicArtifact(storage ConfigStorage, conversationID string) (string, error) {
+// mentionedEditorRevision finds the saved revision of a kind ("comic" or
+// "composition") this turn @-mentioned: the newest turn must be the user's,
+// and its LAST entry of that kind with an artifact id names the revision —
+// entries persist in mention order, so the last is the most recently
+// referenced, the pick newestEditorArtifact makes within a kind. An entry
+// whose file is gone on disk skips (the seed path still serves the open).
+// Empty when the turn mentions no such revision: by tool time the asking
+// turn is always persisted, so that means the user did not reference one.
+func mentionedEditorRevision(storage ConfigStorage, conversationID, kind string) (string, error) {
 	detail, err := getConversation(storage, conversationID)
 	if err != nil {
 		return "", err
@@ -290,7 +311,7 @@ func mentionedComicArtifact(storage ConfigStorage, conversationID string) (strin
 	}
 	artifactID := ""
 	for _, content := range detail.Turns[len(detail.Turns)-1].Content {
-		if content.ArtifactID == "" || comicArtifactExtension(content) == "" {
+		if content.ArtifactID == "" || content.Type != kind || savedRevisionExtension(content) == "" {
 			continue
 		}
 		path, err := contentArtifactPath(storage, conversationID, content)
@@ -314,9 +335,10 @@ func mentionedComicArtifact(storage ConfigStorage, conversationID string) (strin
 // seeded with the turn's referenced media (the seeded-only contract: media
 // land exactly as if picked, in reference order, and nothing is arranged —
 // for the comic that means the images wait in the unplaced tray, since
-// arranging the frames is the human's half of the loop). One qualification:
-// a comic the turn @-mentions is a saved revision, and mode "comic" opens
-// that revision (mentionedComicArtifact) rather than a seeded draft.
+// arranging the frames is the human's half of the loop). One qualification,
+// the same for both: a saved revision the turn @-mentions — a comic, a
+// composition — IS an artifact, and the mode opens that revision
+// (mentionedEditorRevision) rather than a seeded draft.
 func executeOpenEditor(tools HarnessToolExecutionContext, mode string) (ToolOpenEditorResult, string, error) {
 	if strings.TrimSpace(tools.ConversationID) == "" {
 		return ToolOpenEditorResult{}, "editor launch is unavailable", errors.New("open_editor opens a conversation asset, and no conversation is attached to this call")
@@ -325,6 +347,21 @@ func executeOpenEditor(tools HarnessToolExecutionContext, mode string) (ToolOpen
 		return ToolOpenEditorResult{}, "editor launch is unavailable", errors.New("open_editor is not available in this context")
 	}
 	if mode == "composition" {
+		// An @-mentioned saved composition opens THAT revision (the same rule
+		// as the comic branch below): the mention is the whole point of it
+		// (composition_reference.go), and a new draft seeded from the turn's
+		// media would be a different edit than the one the user named.
+		mentioned, err := mentionedEditorRevision(tools.Storage, tools.ConversationID, "composition")
+		if err != nil {
+			return ToolOpenEditorResult{}, "editor launch failed", err
+		}
+		if mentioned != "" {
+			if err := tools.OpenEditor("composition", tools.ConversationID, mentioned, nil); err != nil {
+				return ToolOpenEditorResult{}, "editor launch failed", err
+			}
+			summary := fmt.Sprintf("Opened the @-mentioned composition %s in the video composer on the user's screen — the saved revision itself, not a new draft. It was opened as-is — nothing was arranged, rendered, or modified; do not describe an edit or a render as done.", mentioned)
+			return ToolOpenEditorResult{Kind: "composition", ConversationID: tools.ConversationID, ArtifactID: mentioned}, summary, nil
+		}
 		seeds, err := compositionSeedIDs(tools.Storage, tools.ConversationID)
 		if err != nil {
 			return ToolOpenEditorResult{}, "editor launch failed", err
@@ -350,7 +387,7 @@ func executeOpenEditor(tools HarnessToolExecutionContext, mode string) (ToolOpen
 		// new draft from the conversation's images would open a different book
 		// than the one the user named. The seeds are the turn's images either
 		// way, so an unmentioned comic still opens the seeded draft.
-		mentioned, err := mentionedComicArtifact(tools.Storage, tools.ConversationID)
+		mentioned, err := mentionedEditorRevision(tools.Storage, tools.ConversationID, "comic")
 		if err != nil {
 			return ToolOpenEditorResult{}, "editor launch failed", err
 		}
@@ -387,7 +424,11 @@ func executeOpenEditor(tools HarnessToolExecutionContext, mode string) (ToolOpen
 	if err := tools.OpenEditor(kind, tools.ConversationID, artifactID, nil); err != nil {
 		return ToolOpenEditorResult{}, "editor launch failed", err
 	}
-	summary := fmt.Sprintf("Opened %s in the built-in %s editor on the user's screen. The asset was opened as-is — nothing was generated or modified; do not describe an edit as done.", artifactID, kind)
+	editor := kind + " editor"
+	if kind == "composition" {
+		editor = "video composer"
+	}
+	summary := fmt.Sprintf("Opened %s in the built-in %s on the user's screen. The asset was opened as-is — nothing was generated or modified; do not describe an edit as done.", artifactID, editor)
 	return ToolOpenEditorResult{Kind: kind, ConversationID: tools.ConversationID, ArtifactID: artifactID}, summary, nil
 }
 
@@ -401,14 +442,14 @@ func openEditorToolDefinition() HarnessToolDefinition {
 	return HarnessToolDefinition{
 		Name:        "open_editor",
 		Title:       "Open in editor",
-		Description: "Opens one of the conversation's assets in Atelier's built-in editor on the user's screen. mode \"image\" opens the image editor, \"video\" the video editor, \"audio\" the audio editor, \"subtitle\" the subtitle editor (a .vtt or .srt transcript artifact), \"markdown\" the markdown editor (a .md document artifact), \"composition\" the video composer — the multi-clip editing workspace, opened seeded with the turn's referenced video, images (as stills), and audio in reference order (nothing is arranged) — and \"comic\" the comic book editor (some users word it the \"comic composer\") — the page-and-panel workspace, opened seeded with the conversation's images (this turn's references first, then newer art first; nothing is arranged — the images wait in the unplaced tray); when the user @-mentions a saved comic (@cbc_…), mode \"comic\" opens that saved revision in the editor instead. Omit mode to open whichever editor matches the asset the user means — this turn's attachment when one exists, otherwise the conversation's newest image, video, or audio artifact. The asset is the newest artifact of that kind — this turn's attachment, an @-mentioned asset, or one from conversation history — and it is opened as-is, never modified or regenerated. Call this ONLY when the user asks to open an asset in an editor or workspace (e.g. \"open this in the video editor\", \"open the document in the markdown editor\", \"open the video composer\", \"open the comic editor\"); it does not perform edits — for a change the user described, use the edit or generation tools instead. When the user asks to JOIN or CONCATENATE clips into one rendered file with no editing workspace in the wording, that is join_videos/join_audios, not mode \"composition\" — the composer is for when the user names the composer or wants an editable composition.",
+		Description: "Opens one of the conversation's assets in Atelier's built-in editor on the user's screen. mode \"image\" opens the image editor, \"video\" the video editor, \"audio\" the audio editor, \"subtitle\" the subtitle editor (a .vtt or .srt transcript artifact), \"markdown\" the markdown editor (a .md document artifact), \"composition\" the video composer — the multi-clip editing workspace, opened seeded with the turn's referenced video, images (as stills), and audio in reference order (nothing is arranged) — and \"comic\" the comic book editor (some users word it the \"comic composer\") — the page-and-panel workspace, opened seeded with the conversation's images (this turn's references first, then newer art first; nothing is arranged — the images wait in the unplaced tray). When the user @-mentions a SAVED revision of either workspace — a comic (@cbc_…) or a composition (@cmp_…) — that mode opens the mentioned revision itself instead of a seeded draft. Omit mode to open whichever editor matches the asset the user means — this turn's attachment when one exists, otherwise the conversation's newest image, video, or audio artifact. The asset is the newest artifact of that kind — this turn's attachment, an @-mentioned asset, or one from conversation history — and it is opened as-is, never modified or regenerated. Call this ONLY when the user asks to open an asset in an editor or workspace (e.g. \"open this in the video editor\", \"open the document in the markdown editor\", \"open the video composer\", \"open the comic editor\"); it does not perform edits — for a change the user described, use the edit or generation tools instead. When the user asks to JOIN or CONCATENATE clips into one rendered file with no editing workspace in the wording, that is join_videos/join_audios, not mode \"composition\" — the composer is for when the user names the composer or wants an editable composition.",
 		Example:     `{"name":"open_editor","mode":"video"}`,
 		Risk:        HarnessToolRiskRead,
 		ParamSchema: map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"mode": enumParam(`Which editor to open — "image", "video", "audio", "subtitle" (a .vtt/.srt transcript artifact), "markdown" (a .md document artifact), "composition" (the video composer, seeded with this turn's referenced video, images, and audio), or "comic" (the comic book editor, seeded with the conversation's images — or the saved comic the user @-mentioned, opened as that revision). Omit when the user attached the asset this turn or the ask names the kind — omitting resolves this turn's attachment first, else the conversation's newest image, video, or audio artifact.`, "image", "video", "audio", "subtitle", "markdown", "composition", "comic"),
+				"mode": enumParam(`Which editor to open — "image", "video", "audio", "subtitle" (a .vtt/.srt transcript artifact), "markdown" (a .md document artifact), "composition" (the video composer, seeded with this turn's referenced video, images, and audio — or with the saved composition the user @-mentioned, opened as that revision), or "comic" (the comic book editor, seeded with the conversation's images — or the saved comic the user @-mentioned, opened as that revision). Omit when the user attached the asset this turn or the ask names the kind — omitting resolves this turn's attachment first, else the conversation's newest image, video, or audio artifact.`, "image", "video", "audio", "subtitle", "markdown", "composition", "comic"),
 			},
 			"required": []string{},
 		},
