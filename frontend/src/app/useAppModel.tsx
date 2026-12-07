@@ -271,6 +271,13 @@ export function useAppModel() {
     mentionMatchesState, mentionOpen, prompt, promptRef, restoreDraftFor, setMentionIndex, setPrompt,
     stagingAttachments, stashCurrentDraft, updateAttachments, waitForPendingAttaches,
   } = useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef, mentionCandidates, submitChat});
+  // A rename runs inside useConversations, which is called before
+  // useLibraries — the hook holding the project listings a project chat's row
+  // is rendered from — so it reaches that cache through this hoisted
+  // forwarder, resolved when a save runs.
+  function patchProjectConversationOnRename(conversationID: string, patch: Partial<main.ConversationSummary>) {
+    patchProjectConversation(conversationID, patch);
+  }
   const {
     cancelEditingConversationTitle, chatsOpen, confirmPurgeArchived, conversationList, conversations,
     copiedConversationID, copyConversationID, editingTitle, editingTitleID, handleConversationTitleKeyDown,
@@ -278,7 +285,7 @@ export function useAppModel() {
     purgeArchivedConversations, purgeBusy, refreshConversations, saveConversationTitle, setChatsOpen,
     setConfirmPurgeArchived, setConversations, setEditingTitle, setMoveDialogConversation,
     setOpenHistoryMenuID, showMoreConversations, startEditingConversationTitle, visibleConversations,
-  } = useConversations({composerDraftsRef, copyResetRef});
+  } = useConversations({composerDraftsRef, copyResetRef, patchProjectConversation: patchProjectConversationOnRename, setAssetsRefreshTick});
   const {
     historyQuery,
     historyResults,
@@ -375,7 +382,7 @@ export function useAppModel() {
     startEditingContainer, cancelEditingContainer, saveContainerName, toggleContainerMenu, closeContainerMenu,
     confirmDeleteContainer, toggleLibraryExpanded, toggleProjectExpanded,
     startNewChatInProject, revealConversationInProject, handleNewConversationAction, handleNewProjectAction, moveConversation,
-    forgetConversation, toggleLibrariesOpen, cancelCreatingLibrary, cancelCreatingProject, armContainerDelete,
+    forgetConversation, patchProjectConversation, toggleLibrariesOpen, cancelCreatingLibrary, cancelCreatingProject, armContainerDelete,
     armLibraryExport, confirmExportLibrary, importLibrary, applySidebarState,
     notesDialogProject, notesDraft, notesSaving, openProjectNotes, closeProjectNotes, saveProjectNotes,
     setNewLibraryName, setNewProjectName, setEditingContainerName, setNotesDraft,

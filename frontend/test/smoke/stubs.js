@@ -121,7 +121,7 @@
   const calls = [];
   const saves = [];
   window.__atelier = {
-    calls, listeners, saves, lastStream: null, lastRender: null, lastRenderId: null, lastComicSave: null, lastComicExport: null, seed: 'video',
+    calls, listeners, saves, renames: [], lastStream: null, lastRender: null, lastRenderId: null, lastComicSave: null, lastComicExport: null, seed: 'video',
     emit(name, payload) {
       const cbs = listeners[name] || [];
       cbs.forEach((cb) => cb(payload));
@@ -144,6 +144,20 @@
     ListConversations: () => conversations,
     ListLibraries: () => libraries,
     ListProjectConversations: (id) => conversations.filter((c) => c.projectId === id),
+    // A rename writes the record the way Go does — the title cleaned (inner
+    // whitespace collapsed) and the record marked updated — and answers with
+    // the summary. renames records what was asked; a title beginning with FAIL
+    // is refused, as Go refuses a rename while an edit is still running.
+    UpdateConversationTitle: (id, title) => {
+      window.__atelier.renames.push({id, title});
+      if (title.startsWith('FAIL')) {
+        return Promise.reject(new Error('an edit is still running in this conversation; finish or cancel it before renaming'));
+      }
+      const conversation = conversations.find((item) => item.id === id);
+      conversation.title = title.trim().split(/\s+/).join(' ');
+      conversation.updatedAt = at(5);
+      return conversation;
+    },
     GetConversation: (id) => details[id] || {conversation: {schemaVersion: 1, id, kind: 'chat', title: 'New chat', createdAt: at(4), updatedAt: at(4), provider: {}, defaults: {}, stats: {}}, turns: []},
     ListConversationAssets: (id) => assets.filter((a) => a.conversationId === id),
     ListLibraryAssets: () => libraryAssets,
@@ -262,7 +276,12 @@
   };
   const call = (name) => (...args) => {
     calls.push(name);
-    if (answers[name]) return Promise.resolve(JSON.parse(JSON.stringify(answers[name](...args) ?? null)));
+    if (answers[name]) {
+      const answer = answers[name](...args);
+      // A refused binding hands back its own rejected promise — the way a Go
+      // method's error reaches the app — instead of a cloned answer.
+      return answer instanceof Promise ? answer : Promise.resolve(JSON.parse(JSON.stringify(answer ?? null)));
+    }
     if (/^(List)/.test(name)) return Promise.resolve([]);
     if (/^Has/.test(name)) return Promise.resolve(false);
     return Promise.resolve(null);

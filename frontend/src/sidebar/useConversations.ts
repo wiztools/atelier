@@ -13,10 +13,16 @@ import {copyTextWithTextarea, isNearScrollBottom} from '../dom';
 // and purging archived conversations. Opening and archiving a conversation stay
 // in App: they reach the transcript, the stream, the composer, and the
 // libraries tree. copyResetRef is App's: the transcript's copy button shares
-// the one copied-indicator timer.
-function useConversations({composerDraftsRef, copyResetRef}: {
+// the one copied-indicator timer. A rename is the one write here that must
+// reach beyond this list, so App hands it the two hooks for that:
+// useLibraries' patchProjectConversation, because a project chat's row is
+// rendered only from that hook's cached listing, and the assets listing's
+// refresh, because a library's asset rows carry their conversation's title.
+function useConversations({composerDraftsRef, copyResetRef, patchProjectConversation, setAssetsRefreshTick}: {
   composerDraftsRef: {current: Record<string, ComposerDraft>};
   copyResetRef: {current: number | null};
+  patchProjectConversation: (conversationID: string, patch: Partial<main.ConversationSummary>) => void;
+  setAssetsRefreshTick: (update: (tick: number) => number) => void;
 }) {
   const [copiedConversationID, setCopiedConversationID] = useState('');
   const [conversations, setConversations] = useState<main.ConversationSummary[]>([]);
@@ -87,6 +93,17 @@ function useConversations({composerDraftsRef, copyResetRef}: {
     setEditingTitle('');
   }
 
+  // patchConversationSummary moves one row's summary to its next state in
+  // both listings a row is rendered from: the list here and, through the
+  // forwarder, useLibraries' project cache. The standalone list filters
+  // project chats out, so that cache is their only listing.
+  function patchConversationSummary(conversationID: string, patch: Partial<main.ConversationSummary>) {
+    setConversations((items) =>
+      asArray(items).map((item) => item.id === conversationID ? main.ConversationSummary.createFrom({...item, ...patch}) : item),
+    );
+    patchProjectConversation(conversationID, patch);
+  }
+
   async function saveConversationTitle(conversation: main.ConversationSummary) {
     const title = editingTitle.trim();
     if (!title || title === conversation.title) {
@@ -96,20 +113,18 @@ function useConversations({composerDraftsRef, copyResetRef}: {
     // Optimistic: the sidebar shows the new title immediately; the backend
     // response reconciles the normalized form (whitespace collapsed, capped
     // length), and a failure restores the previous title.
-    setConversations((items) =>
-      asArray(items).map((item) => item.id === conversation.id ? main.ConversationSummary.createFrom({...item, title}) : item),
-    );
+    patchConversationSummary(conversation.id, {title});
     cancelEditingConversationTitle();
     try {
       const updated = await UpdateConversationTitle(conversation.id, title);
-      setConversations((items) =>
-        asArray(items).map((item) => item.id === updated.id ? main.ConversationSummary.createFrom({...item, ...updated}) : item),
-      );
+      patchConversationSummary(updated.id, updated);
+      // A library's asset rows carry their conversation's title — the assets
+      // panel, the editors' media pickers — so those listings re-read it once
+      // the write lands.
+      setAssetsRefreshTick((tick) => tick + 1);
     } catch (error) {
       notifyError("Couldn't rename the conversation", error);
-      setConversations((items) =>
-        asArray(items).map((item) => item.id === conversation.id ? main.ConversationSummary.createFrom({...item, title: conversation.title}) : item),
-      );
+      patchConversationSummary(conversation.id, {title: conversation.title});
     }
   }
 

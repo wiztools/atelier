@@ -566,6 +566,48 @@ const SCENARIO = [
   })()`, 400],
   ['video-speed-undo', `__smoke.undo() && __smoke.waitFor(() => document.querySelector('.video-inspector')?.textContent.includes('2× whole clip'))`, 600],
   ['library-upload-editor-close', `document.querySelector('.video-editor') !== null && __smoke.click('button[aria-label="Close editor"]')`, 800],
+  // Renaming a chat, from each listing a row is drawn from. A project chat's
+  // row is rendered only from useLibraries' cached listing — the standalone
+  // list filters project chats out — so a save that patched that list alone
+  // left this row on its old title until something refreshed the tree: the
+  // rename showed only after a relaunch, though the record was written all
+  // along. The stub records what was asked and answers the way Go does, with
+  // the title's inner whitespace collapsed; the row reads that answer, which
+  // is what proves the backend's summary reached this listing too. Each row
+  // is reached by its position and each check reads only its own chat's
+  // asks, so a row left unrenamed fails at the step that checks it and
+  // nowhere later. The session leaves both chats renamed: a later step finds
+  // them as 'Final poster' and 'Storyboard ideas, revised'.
+  ['rename-project-open', `__smoke.renameEditor('.project-conversations', true)`, 300],
+  ['rename-project-sent', `__smoke.type('.project-conversations .history-item input', 'Final   poster') && __smoke.key('.project-conversations .history-item input', 'Enter')`, 600],
+  ['rename-project-checked', `(() => {
+    const row = document.querySelector('.project-conversations .history-open span')?.textContent;
+    const asked = JSON.stringify(window.__atelier.renames.filter((ask) => ask.id === 'conv_beta'));
+    return row === 'Final poster' && asked === '[{"id":"conv_beta","title":"Final   poster"}]';
+  })()`, 200],
+  // A refused save puts the previous title back in the same row and reports
+  // the failure. The error toast never auto-dismisses, so it is dismissed in
+  // the step that checks it.
+  ['rename-project-refused-open', `__smoke.renameEditor('.project-conversations', true)`, 300],
+  ['rename-project-refused-sent', `__smoke.type('.project-conversations .history-item input', 'FAIL nope') && __smoke.key('.project-conversations .history-item input', 'Enter')`, 600],
+  ['rename-project-refused-checked', `(() => {
+    const row = document.querySelector('.project-conversations .history-open span')?.textContent;
+    const asked = window.__atelier.renames.filter((ask) => ask.id === 'conv_beta');
+    const refused = row === 'Final poster' && asked.length === 2 && asked[1].title === 'FAIL nope'
+      && __smoke.find('.toast-error strong')?.textContent === "Couldn't rename the conversation";
+    return __smoke.dismissToasts() && refused;
+  })()`, 200],
+  // The standalone list's row, through the double-click that opens the same
+  // editor. It reads this hook's own listing, and keeps doing so, while the
+  // project listing holds its renamed row across the save.
+  ['rename-chat-open', `__smoke.renameEditor('.chats-body')`, 300],
+  ['rename-chat-sent', `__smoke.type('.chats-body .history-item input', 'Storyboard ideas, revised') && __smoke.key('.chats-body .history-item input', 'Enter')`, 600],
+  ['rename-chat-checked', `(() => {
+    const row = document.querySelector('.chats-body .history-open span')?.textContent;
+    const asked = JSON.stringify(window.__atelier.renames.filter((ask) => ask.id === 'conv_alpha'));
+    return row === 'Storyboard ideas, revised' && asked === '[{"id":"conv_alpha","title":"Storyboard ideas, revised"}]'
+      && document.querySelector('.project-conversations .history-open span')?.textContent === 'Final poster';
+  })()`, 200],
   ['search', `__smoke.click('[aria-label="Search chats"]') && new Promise((resolve) => setTimeout(() => resolve(__smoke.type('[aria-label="Search conversation history"]', 'poster')), 200))`, 1200],
   ['settings-providers', `__smoke.click('.settings-button')`, 1500],
   ['settings-models', `__smoke.click('button[aria-selected]', 'Models')`, 1200],
@@ -575,7 +617,11 @@ const SCENARIO = [
 
 // Installed on every document (it survives vite's dependency-optimization
 // reload). type() goes through the native value setter so React sees a real
-// input event.
+// input event — and on a CONTROLLED input that event's update is committed
+// before the dispatch returns (React flushes sync work at the end of an event
+// that touched a controlled component, to restore its value), so key() in the
+// same step sees the typed value. An ordinary click commits only in a
+// microtask, which is why a step waits for what a click opened.
 const IN_PAGE_HELPERS = `window.__smoke = {
   find(selector, text) {
     return [...document.querySelectorAll(selector)].find((el) => text === undefined || el.textContent.trim() === text || el.textContent.includes(text)) || null;
@@ -725,6 +771,42 @@ const IN_PAGE_HELPERS = `window.__smoke = {
         setTimeout(poll, 25);
       })();
     });
+  },
+  // scrolledQuiescent() resolves true once quietMs has passed with no scroll
+  // event anywhere in the document. The transcript follows a change with a
+  // SMOOTH scroll that keeps firing them for a while after a view returns, and
+  // a ⋮ menu closes on any scroll (it listens at window, captured), so a step
+  // that opens one waits for the scrolling to stop instead of opening into it
+  // and watching the menu vanish. It is always true.
+  scrolledQuiescent(quietMs = 150) {
+    return new Promise((resolve) => {
+      let last = performance.now();
+      const onScroll = () => { last = performance.now(); };
+      window.addEventListener('scroll', onScroll, true);
+      (function poll() {
+        if (performance.now() - last >= quietMs) {
+          window.removeEventListener('scroll', onScroll, true);
+          return resolve(true);
+        }
+        setTimeout(poll, 25);
+      })();
+    });
+  },
+  // renameEditor() resolves true once a row's title editor is open in the
+  // listing that selector holds — through the row's ⋮ menu's Rename, or
+  // through the row's double-click — waiting for the document to stop
+  // scrolling first (scrolledQuiescent) and for each click's commit.
+  async renameEditor(listing, throughMenu = false) {
+    await this.scrolledQuiescent();
+    if (throughMenu) {
+      if (!this.click(listing + ' button[aria-label^="More actions for"]') || !await this.waitFor('.history-menu.anchored')) return false;
+      if (!this.click('.history-menu button', 'Rename')) return false;
+    } else {
+      const row = this.find(listing + ' .history-open');
+      if (!row) return false;
+      row.dispatchEvent(new MouseEvent('dblclick', {bubbles: true, cancelable: true}));
+    }
+    return this.waitFor(listing + ' .history-item input');
   },
   // captioned() is the control whose caption — a leaf <span> or <label>
   // reading exactly the caption, or starting with it — sits in the same label

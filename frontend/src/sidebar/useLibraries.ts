@@ -473,6 +473,34 @@ function useLibraries(env: LibrariesEnvironment) {
     });
   }
 
+  // patchProjectConversation merges patch over a renamed conversation's row in
+  // whichever cached project listing holds it — the rename's twin of
+  // forgetConversation. A project chat's row is rendered ONLY from this cache
+  // (the standalone list filters project chats out), so a save that patched
+  // that list alone left the row on its old title until something refreshed
+  // the tree: the rename showed only after a relaunch, though the record was
+  // written all along. patch is whichever state the save has reached — the
+  // new title at once, the backend's summary once the write lands, the
+  // previous title again if it fails.
+  function patchProjectConversation(conversationID: string, patch: Partial<main.ConversationSummary>) {
+    setProjectConversations((current) => {
+      const next: Record<string, main.ConversationSummary[]> = {};
+      let patched = false;
+      for (const [projectID, members] of Object.entries(current)) {
+        next[projectID] = members.map((item) => {
+          if (item.id !== conversationID) {
+            return item;
+          }
+          patched = true;
+          return main.ConversationSummary.createFrom({...item, ...patch});
+        });
+      }
+      // A standalone chat is in none of these listings: the same state back,
+      // so nothing re-renders.
+      return patched ? next : current;
+    });
+  }
+
   function toggleLibrariesOpen() {
     setLibrariesOpen((open) => !open);
   }
@@ -620,6 +648,7 @@ function useLibraries(env: LibrariesEnvironment) {
     handleNewProjectAction,
     moveConversation,
     forgetConversation,
+    patchProjectConversation,
     toggleLibrariesOpen,
     cancelCreatingLibrary,
     cancelCreatingProject,
