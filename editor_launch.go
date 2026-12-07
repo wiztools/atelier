@@ -272,16 +272,51 @@ func comicSeedIDs(storage ConfigStorage, conversationID string) ([]string, error
 	return ids, nil
 }
 
+// mentionedComicArtifact finds the comic revision this turn @-mentioned: the
+// newest turn must be the user's, and its LAST comic entry with an artifact
+// id names the book — entries persist in mention order, so the last is the
+// most recently referenced, the pick newestEditorArtifact makes within a
+// kind. An entry whose file is gone on disk skips (the seed path still
+// serves the open). Empty when the turn mentions no saved comic: by tool
+// time the asking turn is always persisted, so that means the user did not
+// reference one.
+func mentionedComicArtifact(storage ConfigStorage, conversationID string) (string, error) {
+	detail, err := getConversation(storage, conversationID)
+	if err != nil {
+		return "", err
+	}
+	if len(detail.Turns) == 0 || detail.Turns[len(detail.Turns)-1].Role != "user" {
+		return "", nil
+	}
+	artifactID := ""
+	for _, content := range detail.Turns[len(detail.Turns)-1].Content {
+		if content.ArtifactID == "" || comicArtifactExtension(content) == "" {
+			continue
+		}
+		path, err := contentArtifactPath(storage, conversationID, content)
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		artifactID = content.ArtifactID
+	}
+	return artifactID, nil
+}
+
 // executeOpenEditor resolves the artifact and delivers the launch event. The
 // editors open by (conversationID, artifactID) — the same identity every other
 // editor entry point takes — and the hook indirection keeps the definition
 // testable without a Wails runtime, like every other capability hook on the
 // tool execution context. The video composer and the comic editor are the
-// exceptions: neither opens an artifact — each opens the workspace seeded
-// with the turn's referenced media (the seeded-only contract: media land
-// exactly as if picked, in reference order, and nothing is arranged — for
-// the comic that means the images wait in the unplaced tray, since arranging
-// the frames is the human's half of the loop).
+// exceptions: neither opens an artifact on its own — each opens the workspace
+// seeded with the turn's referenced media (the seeded-only contract: media
+// land exactly as if picked, in reference order, and nothing is arranged —
+// for the comic that means the images wait in the unplaced tray, since
+// arranging the frames is the human's half of the loop). One qualification:
+// a comic the turn @-mentions is a saved revision, and mode "comic" opens
+// that revision (mentionedComicArtifact) rather than a seeded draft.
 func executeOpenEditor(tools HarnessToolExecutionContext, mode string) (ToolOpenEditorResult, string, error) {
 	if strings.TrimSpace(tools.ConversationID) == "" {
 		return ToolOpenEditorResult{}, "editor launch is unavailable", errors.New("open_editor opens a conversation asset, and no conversation is attached to this call")
@@ -310,6 +345,22 @@ func executeOpenEditor(tools HarnessToolExecutionContext, mode string) (ToolOpen
 		return ToolOpenEditorResult{Kind: "composition", ConversationID: tools.ConversationID}, summary, nil
 	}
 	if mode == "comic" {
+		// An @-mentioned saved comic opens THAT revision: the reference is
+		// the whole point of the mention (comic_reference.go), and seeding a
+		// new draft from the conversation's images would open a different book
+		// than the one the user named. The seeds are the turn's images either
+		// way, so an unmentioned comic still opens the seeded draft.
+		mentioned, err := mentionedComicArtifact(tools.Storage, tools.ConversationID)
+		if err != nil {
+			return ToolOpenEditorResult{}, "editor launch failed", err
+		}
+		if mentioned != "" {
+			if err := tools.OpenEditor("comic", tools.ConversationID, mentioned, nil); err != nil {
+				return ToolOpenEditorResult{}, "editor launch failed", err
+			}
+			summary := fmt.Sprintf("Opened the @-mentioned comic %s in the comic editor on the user's screen — the saved revision itself, not a new draft. It was opened as-is — nothing was generated or modified; do not describe an edit as done.", mentioned)
+			return ToolOpenEditorResult{Kind: "comic", ConversationID: tools.ConversationID, ArtifactID: mentioned}, summary, nil
+		}
 		seeds, err := comicSeedIDs(tools.Storage, tools.ConversationID)
 		if err != nil {
 			return ToolOpenEditorResult{}, "editor launch failed", err
@@ -350,14 +401,14 @@ func openEditorToolDefinition() HarnessToolDefinition {
 	return HarnessToolDefinition{
 		Name:        "open_editor",
 		Title:       "Open in editor",
-		Description: "Opens one of the conversation's assets in Atelier's built-in editor on the user's screen. mode \"image\" opens the image editor, \"video\" the video editor, \"audio\" the audio editor, \"subtitle\" the subtitle editor (a .vtt or .srt transcript artifact), \"markdown\" the markdown editor (a .md document artifact), \"composition\" the video composer — the multi-clip editing workspace, opened seeded with the turn's referenced video, images (as stills), and audio in reference order (nothing is arranged) — and \"comic\" the comic book editor (some users word it the \"comic composer\") — the page-and-panel workspace, opened seeded with the conversation's images (this turn's references first, then newer art first; nothing is arranged — the images wait in the unplaced tray). Omit mode to open whichever editor matches the asset the user means — this turn's attachment when one exists, otherwise the conversation's newest image, video, or audio artifact. The asset is the newest artifact of that kind — this turn's attachment, an @-mentioned asset, or one from conversation history — and it is opened as-is, never modified or regenerated. Call this ONLY when the user asks to open an asset in an editor or workspace (e.g. \"open this in the video editor\", \"open the document in the markdown editor\", \"open the video composer\", \"open the comic editor\"); it does not perform edits — for a change the user described, use the edit or generation tools instead. When the user asks to JOIN or CONCATENATE clips into one rendered file with no editing workspace in the wording, that is join_videos/join_audios, not mode \"composition\" — the composer is for when the user names the composer or wants an editable composition.",
+		Description: "Opens one of the conversation's assets in Atelier's built-in editor on the user's screen. mode \"image\" opens the image editor, \"video\" the video editor, \"audio\" the audio editor, \"subtitle\" the subtitle editor (a .vtt or .srt transcript artifact), \"markdown\" the markdown editor (a .md document artifact), \"composition\" the video composer — the multi-clip editing workspace, opened seeded with the turn's referenced video, images (as stills), and audio in reference order (nothing is arranged) — and \"comic\" the comic book editor (some users word it the \"comic composer\") — the page-and-panel workspace, opened seeded with the conversation's images (this turn's references first, then newer art first; nothing is arranged — the images wait in the unplaced tray); when the user @-mentions a saved comic (@cbc_…), mode \"comic\" opens that saved revision in the editor instead. Omit mode to open whichever editor matches the asset the user means — this turn's attachment when one exists, otherwise the conversation's newest image, video, or audio artifact. The asset is the newest artifact of that kind — this turn's attachment, an @-mentioned asset, or one from conversation history — and it is opened as-is, never modified or regenerated. Call this ONLY when the user asks to open an asset in an editor or workspace (e.g. \"open this in the video editor\", \"open the document in the markdown editor\", \"open the video composer\", \"open the comic editor\"); it does not perform edits — for a change the user described, use the edit or generation tools instead. When the user asks to JOIN or CONCATENATE clips into one rendered file with no editing workspace in the wording, that is join_videos/join_audios, not mode \"composition\" — the composer is for when the user names the composer or wants an editable composition.",
 		Example:     `{"name":"open_editor","mode":"video"}`,
 		Risk:        HarnessToolRiskRead,
 		ParamSchema: map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"mode": enumParam(`Which editor to open — "image", "video", "audio", "subtitle" (a .vtt/.srt transcript artifact), "markdown" (a .md document artifact), "composition" (the video composer, seeded with this turn's referenced video, images, and audio), or "comic" (the comic book editor, seeded with the conversation's images). Omit when the user attached the asset this turn or the ask names the kind — omitting resolves this turn's attachment first, else the conversation's newest image, video, or audio artifact.`, "image", "video", "audio", "subtitle", "markdown", "composition", "comic"),
+				"mode": enumParam(`Which editor to open — "image", "video", "audio", "subtitle" (a .vtt/.srt transcript artifact), "markdown" (a .md document artifact), "composition" (the video composer, seeded with this turn's referenced video, images, and audio), or "comic" (the comic book editor, seeded with the conversation's images — or the saved comic the user @-mentioned, opened as that revision). Omit when the user attached the asset this turn or the ask names the kind — omitting resolves this turn's attachment first, else the conversation's newest image, video, or audio artifact.`, "image", "video", "audio", "subtitle", "markdown", "composition", "comic"),
 			},
 			"required": []string{},
 		},

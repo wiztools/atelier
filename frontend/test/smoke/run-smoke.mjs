@@ -138,6 +138,54 @@ const SCENARIO = [
   ['assets-panel', `__smoke.click('button[aria-label="Show assets panel"]')`, 1500],
   ['assets-image', `__smoke.click('button[aria-label="Open generated image 1"]')`, 800],
   ['preview-closed', `__smoke.click('button[aria-label="Close image preview"]')`, 600],
+  // A saved comic is @-mentionable like every other asset: its card carries
+  // the reference button, which puts the comic's token in the composer, and
+  // the typed menu lists the comic under its own glyph — never as an image
+  // thumbnail of its .json URL. A composition project is the one kind that is
+  // not: no button, and its token opens no menu.
+  ['assets-reference-buttons', `(() => {
+    const reference = (kind) => document.querySelectorAll('.asset-card.asset-' + kind + ' .asset-reference-button').length;
+    return document.querySelectorAll('.asset-card.asset-comic').length === 1 && reference('comic') === 1
+      && document.querySelectorAll('.asset-card.asset-composition').length === 1 && reference('composition') === 0 && reference('image') === 1;
+  })()`, 400],
+  ['assets-comic-referenced', `__smoke.click('.asset-card.asset-comic .asset-reference-button') && __smoke.waitFor(() => document.querySelector('textarea').value.includes('@cbc_89abcdef '))`, 800],
+  ['assets-comic-cleared', `__smoke.type('textarea', '')`, 400],
+  ['mention-comic-open', `__smoke.type('textarea', 'Look at @cbc') && __smoke.waitFor('.mention-list .mention-item')`, 600],
+  ['mention-comic-listed', `(() => {
+    const items = document.querySelectorAll('.mention-list .mention-item');
+    return items.length === 1 && items[0].querySelector('.mention-icon')?.textContent === '📚'
+      && items[0].querySelector('.mention-name')?.textContent === 'cbc_89abcdef'
+      && (items[0].querySelector('.mention-hint')?.textContent || '').startsWith('comic · ')
+      && items[0].querySelector('img') === null;
+  })()`, 400],
+  ['mention-comic-closed', `__smoke.key('textarea', 'Escape') && __smoke.type('textarea', '')`, 400],
+  ['mention-composition-absent', `__smoke.type('textarea', 'Look at @cmp')`, 600],
+  ['mention-composition-cleared', `!document.querySelector('.mention-list') && !document.querySelector('.mention-chip') && __smoke.type('textarea', '')`, 400],
+  // Sent, the mention rides the request as the comic's full id and the user's
+  // live message carries the comic's card at once — a comic reaches a message
+  // only by mention, so that card is how the reference shows before a reload.
+  // The turn is then ended the way the backend ends one.
+  ['comic-mention-sent', `__smoke.type('textarea', '@cbc_89abcdef what is on page 2?') && __smoke.key('textarea', 'Enter')`, 1200],
+  ['comic-mention-checked', `new Promise((resolve) => {
+    const started = performance.now();
+    (function checkTheRequest() {
+      const sent = window.__atelier.lastStream;
+      const last = sent && sent.messages[sent.messages.length - 1];
+      const carried = !!sent && JSON.stringify(sent.referencedAssetIds) === JSON.stringify(['cbc_89abcdef01234567'])
+        && last.content === '@cbc_89abcdef what is on page 2?';
+      const card = [...document.querySelectorAll('.chat-transcript-card')].some((el) => (el.querySelector('.chat-transcript-name')?.textContent || '').includes('📚 Comic · cbc_89abcdef'));
+      if (carried && card) {
+        const base = {requestID: sent.requestID, conversationId: sent.conversationId || 'conv_alpha'};
+        window.__atelier.emit('chat:chunk', {...base, content: 'Three panels, a balloon over the first.', done: false});
+        window.__atelier.emit('chat:chunk', {...base, done: true, model: 'qwen3:8b', provider: 'ollama'});
+        resolve(true);
+      } else if (performance.now() - started > 5000) {
+        resolve(false);
+      } else {
+        setTimeout(checkTheRequest, 20);
+      }
+    })();
+  })`, 2000],
   // The comic editor, on the draft ＋ New comic opens. The conversation's image
   // goes into the art tray through the tray's picker, the page is lettered
   // with plain text, Book Details is typed and applied and then filled from

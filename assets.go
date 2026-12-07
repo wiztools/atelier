@@ -131,6 +131,9 @@ func conversationAssetsFromDetail(detail ConversationDetail) []ConversationAsset
 // against conversation history. The per-kind slices hold data URLs (mention
 // order) for the tool attachment slots; entries holds the resolved history
 // content entries themselves, for persisting the references on the user turn.
+// comics holds the mentioned comic documents in mention order, parsed, for the
+// model-facing outline (comic_reference.go) — a comic fills no slot, so this
+// is the only thing its mention delivers beyond the persisted entry.
 // An entry only appears when its artifact re-read successfully — a dangling
 // reference (file missing on disk) yields nothing usable for a tool, nothing
 // walkable for the next turn, and nothing renderable in the panel, so it is
@@ -140,6 +143,7 @@ type referencedMedia struct {
 	audios  []string
 	videos  []string
 	entries []HistoryContent
+	comics  []referencedComic
 }
 
 // resolveReferencedAssets maps ReferencedAssetIDs to their artifacts. IDs are
@@ -213,6 +217,7 @@ func resolveReferencedAssets(storage ConfigStorage, conversationID, fallbackProj
 				Height:     asset.Height,
 			}
 		}
+		var data []byte
 		var dataURL string
 		var readErr error
 		switch content.Type {
@@ -232,10 +237,16 @@ func resolveReferencedAssets(storage ConfigStorage, conversationID, fallbackProj
 			// Same shape as a subtitle mention: no slot, just the persisted
 			// entry the markdown editor's record walk reads.
 			_, readErr = readTranscriptArtifact(storage, ownerID, content)
+		case "comic":
+			// No slot either, but the bytes are kept: a comic mention is
+			// READ for the model (comic_reference.go) — the outline is what
+			// makes the reference more than a persisted entry open_editor
+			// can walk to.
+			data, readErr = readTranscriptArtifact(storage, ownerID, content)
 		default:
 			continue
 		}
-		if readErr != nil || (dataURL == "" && content.Type != "transcript" && content.Type != "markdown") {
+		if readErr != nil || (dataURL == "" && content.Type != "transcript" && content.Type != "markdown" && content.Type != "comic") {
 			continue
 		}
 		switch content.Type {
@@ -245,6 +256,8 @@ func resolveReferencedAssets(storage ConfigStorage, conversationID, fallbackProj
 			out.audios = append(out.audios, dataURL)
 		case "video":
 			out.videos = append(out.videos, dataURL)
+		case "comic":
+			out.comics = append(out.comics, newReferencedComic(content, data))
 		}
 		out.entries = append(out.entries, content)
 	}
@@ -266,10 +279,10 @@ func readTranscriptArtifact(storage ConfigStorage, conversationID string, conten
 // libraryArtifactID keeps ArtifactID empty for legacy path-fallback asset IDs —
 // those are only meaningful inside their own conversation, so the absolute
 // Path key carries the cross-conversation reference instead. Modern IDs
-// (img_/aud_/vid_/md_<hex>, and ast_<hex> for uploaded library records) are
-// globally unique and pass through.
+// (img_/aud_/vid_/md_/ast_<hex>, and cbc_<hex> for saved comic revisions)
+// are globally unique and pass through.
 func libraryArtifactID(id string) string {
-	for _, prefix := range []string{"img_", "aud_", "vid_", "md_", "ast_"} {
+	for _, prefix := range []string{"img_", "aud_", "vid_", "md_", "ast_", "cbc_"} {
 		if strings.HasPrefix(id, prefix) {
 			return id
 		}
@@ -509,12 +522,16 @@ func cachedConversationAssets(conversationPath string, conversation HistoryConve
 // path-fallback IDs of pre-ID records resolve. The walk is newest-first, so
 // when a persisted mention re-references an older artifact (same ArtifactID,
 // another entry), the newest entry wins.
+//
+// Comic documents are indexed like subtitles and markdown: an @-mention of a
+// saved comic resolves here (comic_reference.go). Composition projects are
+// the one asset kind still left out — they are not @-mentionable.
 func assetContentIndex(detail ConversationDetail) map[string]HistoryContent {
 	index := map[string]HistoryContent{}
 	for i := len(detail.Turns) - 1; i >= 0; i-- {
 		for _, content := range detail.Turns[i].Content {
 			media := content.Type == "image" || content.Type == "audio" || content.Type == "video"
-			if !media && subtitleArtifactExtension(content) == "" && markdownArtifactExtension(content) == "" {
+			if !media && subtitleArtifactExtension(content) == "" && markdownArtifactExtension(content) == "" && comicArtifactExtension(content) == "" {
 				continue
 			}
 			if strings.TrimSpace(content.Path) == "" {

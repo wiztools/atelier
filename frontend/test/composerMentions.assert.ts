@@ -1,6 +1,7 @@
 import type {main} from '../wailsjs/go/models';
 import {
   MentionCandidate,
+  assetMentionKind,
   assetMentionLabel,
   assetTurnLabel,
   detectMentionAt,
@@ -94,3 +95,16 @@ same(assetTurnLabel('turn_000003'), 'turn 3', 'origin turns read as human number
 same(assetTurnLabel('turn_000120'), 'turn 120', 'leading zeros drop');
 same(assetTurnLabel('turn_000000'), 'turn_000000', 'turn zero is not a human turn number');
 same(assetTurnLabel('import'), 'import', 'unparsable ids pass through');
+
+// Every asset kind maps onto the menu's display kind, or to '' when it is not
+// @-mentionable. A comic lists under its own kind — never 'image', which
+// would thumbnail its .json URL — and a composition project does not list.
+same(assetMentionKind('image'), 'image', 'images list as images');
+same(assetMentionKind('audio'), 'audio', 'audio lists as audio');
+same(assetMentionKind('video'), 'video', 'video lists as video');
+same(assetMentionKind('transcript'), 'subtitle', 'a transcript artifact lists under the subtitle kind');
+same(assetMentionKind('markdown'), 'markdown', 'a document lists under the markdown kind');
+same(assetMentionKind('comic'), 'comic', 'a saved comic is @-mentionable under its own kind');
+same(assetMentionKind('composition'), '', 'a composition project is not @-mentionable');
+same(assetMentionKind(''), '', 'an unkinded asset is not @-mentionable');
+same(assetMentionKind('something-new'), '', 'an unknown kind is not @-mentionable');

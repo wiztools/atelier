@@ -87,6 +87,7 @@ import {
 import {parseHarnessRun} from '../usage/usageModel';
 import {
   MentionCandidate,
+  assetMentionKind,
   assetMentionLabel,
   assetTurnLabel,
   parseComposerMentions,
@@ -412,11 +413,11 @@ export function useAppModel() {
   // media. Mirrors the File-menu action refs: re-pointed at the latest
   // closures every render; the listener calls through the ref.
   const editorLaunchActionsRef = useRef({
-    openDocumentCompare, openNewComposition, openNewComic, openVideoEditor,
+    openDocumentCompare, openNewComposition, openNewComic, openComicEditor, openVideoEditor,
     openAudioEditor, openSubtitleEditor, openMarkdownEditor, openImageEditor,
   });
   editorLaunchActionsRef.current = {
-    openDocumentCompare, openNewComposition, openNewComic, openVideoEditor,
+    openDocumentCompare, openNewComposition, openNewComic, openComicEditor, openVideoEditor,
     openAudioEditor, openSubtitleEditor, openMarkdownEditor, openImageEditor,
   };
   // Restore the left navigation's collapsed/expanded sections from the last
@@ -629,8 +630,9 @@ export function useAppModel() {
       // The composer is the one kind that opens without an artifact — its
       // identity is the conversation, and the seeds ride the payload.
       const composition = kind === 'composition';
-      // The comic editor is the other kind that opens without an artifact —
-      // its seeds (this turn's images) ride the payload.
+      // The comic editor is the other kind that may open without an artifact —
+      // a seeded draft, whose seeds (this turn's images) ride the payload; a
+      // named revision arrives like every artifact editor's, by artifact id.
       const comic = kind === 'comic';
       // The compare workspace opens on two documents — before, then after —
       // riding the seeds the same way (compare_documents' launch).
@@ -651,8 +653,16 @@ export function useAppModel() {
         void actions.openNewComposition(conversationID, asArray(event?.seedArtifactIds));
         return;
       }
+      // The comic editor opens two ways: a seeded draft (no artifact — its
+      // seeds, the turn's images, ride the payload), or a NAMED revision when
+      // the turn @-mentioned a saved comic — then the event carries that
+      // artifact id and the editor opens the book itself.
       if (comic) {
-        void actions.openNewComic(conversationID, asArray(event?.seedArtifactIds));
+        if (artifactID) {
+          void actions.openComicEditor(conversationID, artifactID);
+        } else {
+          void actions.openNewComic(conversationID, asArray(event?.seedArtifactIds));
+        }
         return;
       }
       if (kind === 'video') {
@@ -2233,16 +2243,6 @@ export function useAppModel() {
       }
     }
 
-    const userEntry: ChatEntry = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      content: trimmed,
-      images: attachments.filter((item) => item.kind === 'image').map((item) => item.src),
-      audios: attachments.filter((item) => item.kind === 'audio').map((item) => item.src),
-      videos: attachments.filter((item) => item.kind === 'video').map((item) => item.src),
-      subtitles: attachments.filter((item) => item.kind === 'subtitle').map((item) => item.src),
-      markdowns: attachments.filter((item) => item.kind === 'markdown').map((item) => item.src),
-    };
     // @-mentioned assets ride the request as IDs (backend resolves them into
     // the tool attachment slots); the readable @token stays in the message
     // text for the model — multi-word names quoted (@"my clip.mp4") so the
@@ -2258,6 +2258,26 @@ export function useAppModel() {
         ),
       ),
     ];
+    // A comic reaches a user's message only by mention — it is never an
+    // attachment — so the live entry carries the mentioned comics' cards the
+    // way a reload's hydration will (historyComics), read off the asset
+    // listing the mention resolved against. An asset with no URL is a file
+    // gone from disk: the backend drops that reference, so no card shows.
+    const mentionedComics = referencedAssetIds.flatMap((id) => {
+      const asset = panelAssets.find((candidate) => candidate.id === id);
+      return asset && asset.kind === 'comic' && asset.url ? [asset.url] : [];
+    });
+    const userEntry: ChatEntry = {
+      id: `user-${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      images: attachments.filter((item) => item.kind === 'image').map((item) => item.src),
+      audios: attachments.filter((item) => item.kind === 'audio').map((item) => item.src),
+      videos: attachments.filter((item) => item.kind === 'video').map((item) => item.src),
+      subtitles: attachments.filter((item) => item.kind === 'subtitle').map((item) => item.src),
+      markdowns: attachments.filter((item) => item.kind === 'markdown').map((item) => item.src),
+      comics: mentionedComics,
+    };
     const requestID = `chat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     // Only data: URLs are valid model-input parts; a staged upload's artifact
     // URL is not (the backend resolves the bytes from disk for the tools).
@@ -2483,16 +2503,25 @@ export function useAppModel() {
       const labelled = asset.projectName ? `${asset.projectName} · ${chat}` : chat;
       return `${asset.role === 'user' ? 'attached' : 'generated'} · ${labelled}`;
     };
-    const assets: MentionCandidate[] = source.map((asset) => ({
-      // An aliased asset faces the menu under its alias — the name the user
-      // gave it — and the id prefix stays resolvable through the binding pool
-      // below, so old @id text in the prompt keeps resolving after the rename.
-      name: asset.alias || assetMentionLabel(asset),
-      src: asset.url ?? '',
-      payload: '',
-      kind: asset.kind === 'audio' ? 'audio' : asset.kind === 'video' ? 'video' : asset.kind === 'transcript' ? 'subtitle' : asset.kind === 'markdown' ? 'markdown' : 'image',
-      hint: asset.alias ? `alias · ${provenance(asset)}` : provenance(asset),
-    }));
+    const assets: MentionCandidate[] = [];
+    for (const asset of source) {
+      const kind = assetMentionKind(asset.kind);
+      // Composition projects are not @-mentionable (v1): the menu leaves
+      // them out, so they never surface as a dead candidate.
+      if (!kind) continue;
+      assets.push({
+        // An aliased asset faces the menu under its alias — the name the user
+        // gave it — and the id prefix stays resolvable through the binding pool
+        // below, so old @id text in the prompt keeps resolving after the rename.
+        name: asset.alias || assetMentionLabel(asset),
+        src: asset.url ?? '',
+        payload: '',
+        kind,
+        // A comic's glyph alone is easy to misread, and its hint would
+        // otherwise read like any generated asset's — so the hint names it.
+        hint: [kind === 'comic' ? 'comic' : '', asset.alias ? `alias · ${provenance(asset)}` : provenance(asset)].filter(Boolean).join(' · '),
+      });
+    }
     return [...attachmentsRef.current, ...assets];
   }
 
@@ -2509,8 +2538,11 @@ export function useAppModel() {
       // between two assets' labels can't happen; first-wins only guards an
       // alias that happens to spell another asset's id prefix). Bare alias
       // tokens only work when the alias has no whitespace — aliases may carry
-      // spaces, and those resolve as @"quoted alias" tokens only.
+      // spaces, and those resolve as @"quoted alias" tokens only. An asset
+      // that is not @-mentionable (a composition project) binds no label at
+      // all, so its token never rides the request.
       ...panelAssets.flatMap((asset) => {
+        if (!assetMentionKind(asset.kind)) return [];
         const entries: { label: string; assetID?: string }[] = [{ label: assetMentionLabel(asset), assetID: asset.id }];
         if (asset.alias) {
           entries.push({ label: asset.alias, assetID: asset.id });

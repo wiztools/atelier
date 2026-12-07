@@ -6258,7 +6258,7 @@ func TestMessagesWithAttachmentNotesStacksAvailableMedia(t *testing.T) {
 	result := messagesWithAttachmentNotes(messages, turnMediaSlots{
 		images: []string{"data:image/png;base64,aTE=", "data:image/png;base64,aTI="}, // first attached, second mentioned
 		videos: []string{"v1"},                                                       // history fallback
-	})
+	}, "")
 	latest := result[2]
 	if !strings.HasPrefix(latest.Content, "[Attachments: 1 image]\n[Available media: 1 image, 1 video]\n") {
 		t.Fatalf("latest user content = %q, want attachment note first, then available-media note", latest.Content)
@@ -6268,6 +6268,20 @@ func TestMessagesWithAttachmentNotesStacksAvailableMedia(t *testing.T) {
 	}
 	if result[1].Content != "The video has been generated based on your request." {
 		t.Fatalf("assistant history = %q, must be untouched", result[1].Content)
+	}
+
+	// An @-mentioned comic's note joins the block LAST — nearest the user's
+	// own words — and only when the turn mentions one.
+	withComic := messagesWithAttachmentNotes(messages, turnMediaSlots{
+		images: []string{"data:image/png;base64,aTE=", "data:image/png;base64,aTI="},
+		videos: []string{"v1"},
+	}, "[Referenced comic: @cbc_0aa11bb2 names a saved comic]")
+	if want := "[Attachments: 1 image]\n[Available media: 1 image, 1 video]\n[Referenced comic: @cbc_0aa11bb2 names a saved comic]\n"; !strings.HasPrefix(withComic[2].Content, want) {
+		t.Fatalf("latest user content = %q, want the comic note after the media notes", withComic[2].Content)
+	}
+	withoutComic := messagesWithAttachmentNotes(messages, turnMediaSlots{}, "[Referenced comic: x]")
+	if !strings.HasPrefix(withoutComic[2].Content, "[Attachments: 1 image]\n[Referenced comic: x]\n") {
+		t.Fatalf("latest user content = %q, want the comic note to ride without the media notes too", withoutComic[2].Content)
 	}
 }
 
@@ -6306,7 +6320,7 @@ func TestMessagesWithAttachmentNotesAnnotatesLatestUserOnly(t *testing.T) {
 		{Role: "assistant", Content: "sure"},                                                 // not a user turn
 		{Role: "user", Content: "Lipsync the audio to the video.", Audios: []string{"a"}, Videos: []string{"v"}},
 	}
-	result := messagesWithAttachmentNotes(messages, turnMediaSlots{})
+	result := messagesWithAttachmentNotes(messages, turnMediaSlots{}, "")
 
 	// Latest user message (index 2) gets the note and loses the bytes.
 	latest := result[2]

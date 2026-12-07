@@ -134,13 +134,47 @@ function assetTurnLabel(turnID: string): string {
   return Number.isFinite(n) && n > 0 ? `turn ${n}` : turnID;
 }
 
+// MentionKind is the menu's display kind: an attachment's kind, or 'comic'. A
+// saved comic book is an @-mentionable asset that is no attachment kind —
+// comics come out of the comic editor, never out of a message's attachments —
+// so the candidate type widens the kind instead of the attachment type.
+type MentionKind = Attachment['kind'] | 'comic';
+
 // MentionCandidate extends an in-composer attachment with the menu's provenance
 // label. Candidates carry no binding state: mention resolution happens at
 // render/send time from the text itself (parseComposerMentions against the
 // binding pool), so accepting one only inserts text.
-type MentionCandidate = Attachment & {
+type MentionCandidate = Omit<Attachment, 'kind'> & {
+  kind: MentionKind;
   hint?: string;
 };
+
+// assetMentionKind maps a conversation asset's kind onto the menu's display
+// kind, and '' for a kind that is not @-mentionable. Composition projects are
+// that kind (v1): a mention would fill no slot and the model cannot read the
+// project, so the menu leaves them out and a typed @cmp_… token stays plain
+// text rather than growing a chip the backend drops. Comics ARE mentionable:
+// the backend reads the saved document for the model and open_editor opens the
+// mentioned revision, so they list under their own kind — never under 'image',
+// which would try to thumbnail their .json URL.
+function assetMentionKind(kind: string): MentionKind | '' {
+  switch (kind) {
+    case 'image':
+      return 'image';
+    case 'audio':
+      return 'audio';
+    case 'video':
+      return 'video';
+    case 'transcript':
+      return 'subtitle';
+    case 'markdown':
+      return 'markdown';
+    case 'comic':
+      return 'comic';
+    default:
+      return '';
+  }
+}
 
 // assetMentionLabel derives the @-token for a conversation asset from its ID —
 // kind prefix plus enough hex to be unique in practice, and token-safe (no
@@ -164,5 +198,5 @@ function mentionMatches(query: string, items: MentionCandidate[]): MentionCandid
   return items.filter((item) => item.name.toLowerCase().includes(q));
 }
 
-export type {MentionMatch, ParsedMention, ComposerSegment, MentionCandidate};
-export {detectMentionAt, parseComposerMentions, assetTurnLabel, assetMentionLabel, mentionMatches};
+export type {MentionMatch, ParsedMention, ComposerSegment, MentionCandidate, MentionKind};
+export {detectMentionAt, parseComposerMentions, assetTurnLabel, assetMentionLabel, assetMentionKind, mentionMatches};

@@ -513,3 +513,168 @@ func TestOpenEditorGatewayDeliveryFailsWithoutUI(t *testing.T) {
 		t.Fatalf("gateway open_editor outcome = %+v, want a delivery failure", outcome)
 	}
 }
+
+// comicOpenFixture writes a conversation whose assistant turn saved two comics
+// (Issue A, then Issue B) and one image, then a user turn built by
+// userContents from the two comic entries — the record state while an open
+// ask's tools run. A nil userContents leaves the assistant turn newest.
+func comicOpenFixture(t *testing.T, config AppConfig, conversationID string, userContents func(comicA, comicB HistoryContent) []HistoryContent) (HistoryContent, HistoryContent) {
+	t.Helper()
+	artifacts := filepath.Join(config.Storage.History, "conversations", "2026/12", conversationID, "artifacts")
+	if err := os.MkdirAll(artifacts, 0755); err != nil {
+		t.Fatalf("MkdirAll artifacts: %v", err)
+	}
+	issueA := comicReferenceDoc()
+	issueA.Name = "Issue A"
+	issueB := comicReferenceDoc()
+	issueB.Name = "Issue B"
+	comicA, err := writeComicArtifact(artifacts, issueA)
+	if err != nil {
+		t.Fatalf("writeComicArtifact (A): %v", err)
+	}
+	comicB, err := writeComicArtifact(artifacts, issueB)
+	if err != nil {
+		t.Fatalf("writeComicArtifact (B): %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(artifacts, "img_att.png"), comicPNG(t), 0644); err != nil {
+		t.Fatalf("write img_att: %v", err)
+	}
+	turns := []HistoryTurn{searchTurnFixture("turn_000001", "assistant", "2026-12-01T10:00:00Z",
+		HistoryContent{Type: "text", Text: "Saved comic “Issue B”"},
+		comicA,
+		comicB,
+		HistoryContent{Type: "image", ArtifactID: "img_att", Path: "artifacts/img_att.png", MimeType: "image/png"},
+	)}
+	if userContents != nil {
+		turns = append(turns, searchTurnFixture("turn_000002", "user", "2026-12-01T10:05:00Z", userContents(comicA, comicB)...))
+	}
+	writeSearchConversation(t, config.Storage, "2026/12/"+conversationID,
+		searchConversationFixture(conversationID, "Comic open", "2026-12-01T10:00:00Z"),
+		turns...,
+	)
+	return comicA, comicB
+}
+
+func comicOpenTools(t *testing.T, config AppConfig, conversationID string) (HarnessToolExecutionContext, *[][]string) {
+	t.Helper()
+	tools := newHarnessToolExecutionContext(config)
+	tools.Storage = config.Storage
+	tools.ConversationID = conversationID
+	fired := &[][]string{}
+	tools.OpenEditor = func(kind, conversationID, artifactID string, seedArtifactIDs []string) error {
+		*fired = append(*fired, append([]string{kind, conversationID, artifactID}, seedArtifactIDs...))
+		return nil
+	}
+	return tools, fired
+}
+
+// TestOpenEditorComicOpensMentionedRevision pins the @-mention contract: a
+// turn that references a saved comic opens THAT revision in the comic editor
+// — the mention is the point — never a new draft seeded from the images.
+func TestOpenEditorComicOpensMentionedRevision(t *testing.T) {
+	config := newEditorLaunchTestConfig(t)
+	_, comicB := comicOpenFixture(t, config, "conv_comic_open", func(_, comicB HistoryContent) []HistoryContent {
+		return []HistoryContent{
+			{Type: "text", Text: "Open @" + comicMentionLabel(comicB.ArtifactID) + " in the comic editor"},
+			// The mention persists as a reference to the existing artifact.
+			comicB,
+		}
+	})
+	definition := openEditorDefinition(t, config)
+	if problems := definition.Validate("plan.tools[0].", HarnessToolCall{Name: "open_editor", Mode: "comic"}); problems != nil {
+		t.Fatalf("mode comic must validate, got %v", problems)
+	}
+
+	tools, fired := comicOpenTools(t, config, "conv_comic_open")
+	output, summary, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "open_editor", Mode: "comic"})
+	if err != nil {
+		t.Fatalf("open_editor comic returned error: %v", err)
+	}
+	typed, ok := output.(ToolOpenEditorResult)
+	if !ok || typed.Kind != "comic" || typed.ArtifactID != comicB.ArtifactID || typed.ConversationID != "conv_comic_open" {
+		t.Fatalf("comic result = %+v, want the mentioned revision", typed)
+	}
+	if len(*fired) != 1 || (*fired)[0][0] != "comic" || (*fired)[0][2] != comicB.ArtifactID || len((*fired)[0]) != 3 {
+		t.Fatalf("launch hook fired %v, want one comic launch on %s with no seeds", *fired, comicB.ArtifactID)
+	}
+	if !strings.Contains(summary, comicB.ArtifactID) || !strings.Contains(summary, "saved revision") || !strings.Contains(summary, "nothing was generated or modified") {
+		t.Fatalf("summary = %q, want the revision id, the not-a-new-draft note, and the opened-as-is caveat", summary)
+	}
+
+	// A kindless call rides the same rule: the user turn's own reference is
+	// the disambiguator, so "open it" resolves the mentioned comic.
+	if _, _, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "open_editor"}); err != nil {
+		t.Fatalf("modeless open returned error: %v", err)
+	}
+	if len(*fired) != 2 || (*fired)[1][0] != "comic" || (*fired)[1][2] != comicB.ArtifactID {
+		t.Fatalf("modeless launch = %v, want the mentioned comic revision", *fired)
+	}
+}
+
+// A turn that references no saved comic keeps the seeded-only contract: the
+// editor opens a draft seeded with the turn's images.
+func TestOpenEditorComicSeedsWithoutAMention(t *testing.T) {
+	config := newEditorLaunchTestConfig(t)
+	comicOpenFixture(t, config, "conv_comic_seed", func(_, _ HistoryContent) []HistoryContent {
+		return []HistoryContent{
+			{Type: "text", Text: "Open the comic editor for these"},
+			{Type: "image", ArtifactID: "img_turn", Path: "artifacts/img_turn.png", MimeType: "image/png"},
+		}
+	})
+	if err := os.WriteFile(filepath.Join(config.Storage.History, "conversations", "2026/12", "conv_comic_seed", "artifacts", "img_turn.png"), comicPNG(t), 0644); err != nil {
+		t.Fatalf("write img_turn: %v", err)
+	}
+	definition := openEditorDefinition(t, config)
+	tools, fired := comicOpenTools(t, config, "conv_comic_seed")
+	output, summary, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "open_editor", Mode: "comic"})
+	if err != nil {
+		t.Fatalf("open_editor comic returned error: %v", err)
+	}
+	if typed := output.(ToolOpenEditorResult); typed.ArtifactID != "" {
+		t.Fatalf("an unmentioned comic must open a seeded draft, got revision %q", typed.ArtifactID)
+	}
+	// This turn's image leads the tray, then the conversation's older art.
+	if len(*fired) != 1 || (*fired)[0][2] != "" || strings.Join((*fired)[0][3:], ",") != "img_turn,img_att" {
+		t.Fatalf("launch hook fired %v, want a seed-only launch carrying this turn's image then the older art", *fired)
+	}
+	if !strings.Contains(summary, "seeded with 2") || !strings.Contains(summary, "unplaced tray") {
+		t.Fatalf("summary = %q, want the seeding wording", summary)
+	}
+}
+
+func TestMentionedComicArtifact(t *testing.T) {
+	config := newEditorLaunchTestConfig(t)
+
+	// Two mentions resolve to the LAST — the most recently referenced.
+	_, lastMentioned := comicOpenFixture(t, config, "conv_comic_two", func(comicA, comicB HistoryContent) []HistoryContent {
+		return []HistoryContent{{Type: "text", Text: "Open either"}, comicA, comicB}
+	})
+	if got, err := mentionedComicArtifact(config.Storage, "conv_comic_two"); err != nil || got != lastMentioned.ArtifactID {
+		t.Fatalf("mentionedComicArtifact = %q, %v, want the last mention %q", got, err, lastMentioned.ArtifactID)
+	}
+
+	// An entry whose file is gone on disk skips, so the live mention before
+	// it is the one that names the book.
+	liveA, _ := comicOpenFixture(t, config, "conv_comic_skips_missing", func(comicA, comicB HistoryContent) []HistoryContent {
+		return []HistoryContent{
+			{Type: "text", Text: "Open it"},
+			comicA,
+			{Type: "comic", ArtifactID: "cbc_gone", Path: "artifacts/cbc_gone.json", MimeType: "application/json"},
+		}
+	})
+	if got, err := mentionedComicArtifact(config.Storage, "conv_comic_skips_missing"); err != nil || got != liveA.ArtifactID {
+		t.Fatalf("mentionedComicArtifact = %q, %v, want the live mention %q before the missing one", got, err, liveA.ArtifactID)
+	}
+
+	// A user turn with no comic, and a conversation whose newest turn is the
+	// assistant's, mention nothing.
+	comicOpenFixture(t, config, "conv_comic_unmentioned", func(_, _ HistoryContent) []HistoryContent {
+		return []HistoryContent{{Type: "text", Text: "Open the comic editor"}}
+	})
+	comicOpenFixture(t, config, "conv_comic_assistant_newest", nil)
+	for _, conversationID := range []string{"conv_comic_unmentioned", "conv_comic_assistant_newest"} {
+		if got, err := mentionedComicArtifact(config.Storage, conversationID); err != nil || got != "" {
+			t.Fatalf("mentionedComicArtifact(%s) = %q, %v, want none", conversationID, got, err)
+		}
+	}
+}

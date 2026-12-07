@@ -27,8 +27,14 @@
     id: 'lib_1', name: 'Studio', createdAt: at(1), updatedAt: at(1),
     projects: [{id: 'proj_1', libraryId: 'lib_1', name: 'Campaign', notes: 'Render video at 9:16.', createdAt: at(1), updatedAt: at(1)}],
   }];
+  // One saved comic revision and one composition project join the image: the
+  // comic is @-mentionable (its card carries the reference button and the
+  // typed menu lists it under its own glyph), the composition is the one kind
+  // that is not.
   const assets = [
     {id: 'img_0123456789abcdef', conversationId: 'conv_alpha', kind: 'image', mimeType: 'image/png', url: '/atelier-artifact/conv_alpha/img_0123456789abcdef.png', width: 1024, height: 1024, originTurnId: 'turn_000002', role: 'assistant', createdAt: at(2)},
+    {id: 'cbc_89abcdef01234567', conversationId: 'conv_alpha', kind: 'comic', mimeType: 'application/json', url: '/atelier-artifact/conv_alpha/cbc_89abcdef01234567.json', originTurnId: 'turn_000004', role: 'assistant', createdAt: at(4)},
+    {id: 'cmp_456789abcdef0123', conversationId: 'conv_alpha', kind: 'composition', mimeType: 'application/json', url: '/atelier-artifact/conv_alpha/cmp_456789abcdef0123.json', originTurnId: 'turn_000004', role: 'assistant', createdAt: at(4)},
   ];
   const libraryAssets = [
     {id: 'ast_0123456789abcdef', name: 'clip.mp4', conversationId: 'conv_beta', conversationTitle: 'Poster draft', kind: 'video', mimeType: 'video/mp4', url: '/atelier-artifact/lib_1/assets/ast_0123456789abcdef.mp4', originTurnId: '', role: 'upload', createdAt: at(3)},

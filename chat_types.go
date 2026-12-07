@@ -145,6 +145,16 @@ type ChatRequest struct {
 	// turn's media. IDs only — no media bytes ever ride this field, so
 	// nothing enters model context through it.
 	ReferencedAssetIDs []string `json:"referencedAssetIds,omitempty"`
+	// comicReference carries what the turn's @-mentioned comics resolved to —
+	// the two model-facing notes (comic_reference.go). Like ProjectNotes it is
+	// resolved server-side and never sent by the frontend, but inside
+	// RunChatStream rather than before it: a mention resolves against the
+	// conversation record, which exists only once the user turn is persisted.
+	// It rides the request for the same reason — req already flows unchanged
+	// into the triage, planner, and final-response builders. Unexported, so
+	// there is no wire spelling to keep honest and the Wails bindings, which
+	// reflect exported fields only, never see it.
+	comicReference *comicReference
 	// ProjectNotes carries the instruction block of the project this turn's
 	// conversation belongs to, resolved server-side at turn start
 	// (resolveTurnProjectNotes) and never sent by the frontend. It rides the

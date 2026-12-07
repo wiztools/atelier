@@ -2,7 +2,7 @@ import {useMemo, useRef, useState} from 'react';
 import {composerAcceptAttribute, composerHasMediaDrag, dropAcceptsFile} from '../mediaIntake';
 import {AudioPlayer} from '../media/AudioPlayer';
 import {LazyPanelVideo} from '../media/LazyPanelVideo';
-import {assetTurnLabel} from '../composerMentions';
+import {assetMentionKind, assetTurnLabel} from '../composerMentions';
 import {transcriptChipLabel} from '../historyContent';
 import {assetMatchesQuery} from '../assets/assetSearch';
 import {resolveAssetEditTarget} from '../assets/assetEditTarget';
@@ -468,10 +468,14 @@ export function AssetsPanel({app}: {app: AppModel}) {
                             </svg>
                           </button>
                         ) : null}
-                        {/* Compositions and comics are not @-mentionable (v1):
-                            a mention has no slot and the model cannot read the
-                            project, so the affordance would be a dead end. */}
-                        {asset.kind !== 'composition' && asset.kind !== 'comic' ? (
+                        {/* @-mentionability follows the kind (assetMentionKind):
+                            comics are mentionable — the backend reads the saved
+                            document for the model and open_editor opens the
+                            mentioned revision — while compositions are not (v1:
+                            a mention would fill no slot and the model cannot
+                            read the project, so the affordance would be a dead
+                            end). */}
+                        {assetMentionKind(asset.kind) ? (
                           <button
                             type="button"
                             className="asset-reference-button"
