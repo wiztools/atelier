@@ -165,17 +165,45 @@ func MP4HasAudioTrack(data []byte) bool {
 	return found
 }
 
+// mp4VideoTrackHeader returns the video track's tkhd payload — the box both
+// the presentation size and the turn matrix are read from. ok is false when
+// no video track or no usable header parses.
+func mp4VideoTrackHeader(data []byte) ([]byte, bool) {
+	trak, ok := mp4VideoTrak(data)
+	if !ok {
+		return nil, false
+	}
+	tkhd, ok := mp4ChildBox(trak, "tkhd")
+	if !ok || len(tkhd) < 4 {
+		return nil, false
+	}
+	return tkhd, true
+}
+
+// mp4TKHDFieldOffset places a tkhd field for the box's version. Offsets are
+// written against the version-0 layout; version 1 widens creation,
+// modification, and duration by four bytes each, so every later field — the
+// matrix and the width/height pair closing the box — sits twelve bytes on.
+func mp4TKHDFieldOffset(tkhd []byte, v0Offset int) int {
+	if tkhd[0] == 1 {
+		return v0Offset + 12
+	}
+	return v0Offset
+}
+
 // MP4VideoDimensions reads the video track's presentation size from tkhd —
 // width and height ride as 32-bit 16.16 fixed-point values. This is the
 // effective render size: a model whose video_size is "auto" inherits the
 // source clip's dimensions, and the output carries what was actually rendered.
+//
+// The pair is storage-oriented. A track carrying a quarter-turn matrix
+// (MP4VideoQuarterTurn — a phone's portrait clip) still writes the on-side
+// size here, the same pair ffprobe reports as width/height with the turn in
+// separate rotation metadata: a caller that needs the size a player shows
+// swaps the two on a quarter turn.
 func MP4VideoDimensions(data []byte) (float64, float64, bool) {
-	trak, ok := mp4VideoTrak(data)
+	tkhd, ok := mp4VideoTrackHeader(data)
 	if !ok {
-		return 0, 0, false
-	}
-	tkhd, ok := mp4ChildBox(trak, "tkhd")
-	if !ok || len(tkhd) < 4 {
 		return 0, 0, false
 	}
 	// tkhd payload: version(1) flags(3), then v0 [created(4) modified(4)
@@ -183,10 +211,7 @@ func MP4VideoDimensions(data []byte) (float64, float64, bool) {
 	// volume(2) reserved(2) matrix(36)] or v1 [created(8) modified(8)
 	// trackID(4) reserved(4) duration(8) + the same trailer], with width and
 	// height's 16.16 fixed-point pair closing the box.
-	widthOffset := 76
-	if tkhd[0] == 1 {
-		widthOffset = 88
-	}
+	widthOffset := mp4TKHDFieldOffset(tkhd, 76)
 	if len(tkhd) < widthOffset+8 {
 		return 0, 0, false
 	}
@@ -196,6 +221,36 @@ func MP4VideoDimensions(data []byte) (float64, float64, bool) {
 		return 0, 0, false
 	}
 	return width, height, true
+}
+
+// MP4VideoQuarterTurn reports whether the video track's tkhd matrix turns the
+// frames a quarter turn (90° or 270°) — how a phone records portrait video:
+// the frames, their coded size, and tkhd's presentation size are all stored
+// on their side, and the player applies the matrix at play time. ffmpeg's CLI
+// does the same before any -vf it is handed, so a filter scaling to a FIXED
+// size must be given the turned size or it squeezes the upright frame back
+// into the stored one. Only a matrix whose linear part is the exact ±1
+// off-diagonal pair counts: the identity, a half turn, a zeroed matrix, and
+// anything else keep the axes. Fail-soft false.
+func MP4VideoQuarterTurn(data []byte) bool {
+	tkhd, ok := mp4VideoTrackHeader(data)
+	if !ok {
+		return false
+	}
+	matrixOffset := mp4TKHDFieldOffset(tkhd, 40)
+	if len(tkhd) < matrixOffset+36 {
+		return false
+	}
+	// The matrix rides in row-vector order [a b u c d v tx ty w] — a point
+	// maps to (a·x + c·y, b·x + d·y), so a quarter turn is a = d = 0 with b
+	// and c at ±1 — as nine signed 16.16 values.
+	entry := func(index int) int32 {
+		offset := matrixOffset + index*4
+		return int32(binary.BigEndian.Uint32(tkhd[offset : offset+4]))
+	}
+	unit := int32(1 << 16)
+	turned := func(value int32) bool { return value == unit || value == -unit }
+	return entry(0) == 0 && entry(4) == 0 && turned(entry(1)) && turned(entry(3))
 }
 
 // MP4CodedVideoDimensions reads the video track's coded frame size from the

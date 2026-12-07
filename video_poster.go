@@ -14,9 +14,10 @@ package main
 // else macOS's bundled qlmanage via the QuickLook thumbnailer, else no poster.
 // The clip's own bytes decide the frame: 10% of its duration dodges both the
 // black first frame AI clips often start on and the end-of-clip seek that
-// yields nothing, and its tkhd display size resamples anamorphic sources to
-// what a player shows (a JPEG carries no aspect metadata to correct a squeeze
-// at view time). Both MP4 sniffers are the pricing/billing ones; a webm or
+// yields nothing, and its tkhd display size — the axes swapped on a
+// quarter-turned track, the phone-portrait shape (videoPosterDisplaySize) —
+// resamples anamorphic sources to what a player shows (a JPEG carries no
+// aspect metadata to correct a squeeze at view time). Both MP4 sniffers are the pricing/billing ones; a webm or
 // unparseable container falls back to a fixed 0.5s seek and container-blind
 // scaling, and a clip shorter than that seek retries once at 0.
 
@@ -141,9 +142,7 @@ func generateVideoPoster(config AppConfig, videoPath string) bool {
 		if duration, ok := mediasniff.MP4Duration(data); ok && duration > 0 {
 			seekAt = clampVideoPosterSeekSeconds(0.1 * duration)
 		}
-		if width, height, ok := mediasniff.MP4VideoDimensions(data); ok {
-			displayWidth, displayHeight = int(width), int(height)
-		}
+		displayWidth, displayHeight = videoPosterDisplaySize(data)
 	}
 	if resolved, ok := resolveLocalFFmpegBinary(config); ok {
 		if generateVideoPosterWithFFmpeg(resolved, videoPath, posterPath, seekAt, displayWidth, displayHeight) {
@@ -151,6 +150,27 @@ func generateVideoPoster(config AppConfig, videoPath string) bool {
 		}
 	}
 	return generateVideoPosterWithQuickLook(videoPath, posterPath)
+}
+
+// videoPosterDisplaySize reads the size a player shows the clip at, and
+// (0, 0) when the container does not say. tkhd's presentation size is the
+// right pair for every clip an editor or a model writes — and the WRONG one
+// for a phone's portrait clip: its tkhd still says 1920x1080 beside a
+// quarter-turn matrix, the frames are stored on their side, and the ffmpeg
+// CLI turns them upright BEFORE the poster's scale filter runs. Scaled to the
+// stored pair, the upright 1080x1920 frame was squeezed into 512x288 — every
+// portrait phone clip got a squat landscape thumbnail
+// (conv_540a02613076787b6e7b878d). So the axes swap on a quarter turn, and
+// the frame is resampled to the shape it plays at.
+func videoPosterDisplaySize(data []byte) (int, int) {
+	width, height, ok := mediasniff.MP4VideoDimensions(data)
+	if !ok {
+		return 0, 0
+	}
+	if mediasniff.MP4VideoQuarterTurn(data) {
+		width, height = height, width
+	}
+	return int(width), int(height)
 }
 
 // generateVideoPosterWithFFmpeg seeks to seekAt and decodes one frame through
@@ -288,10 +308,11 @@ func clampVideoPosterSeekSeconds(at float64) float64 {
 
 // ffmpegPosterArgs grabs one frame at a timestamp as a width-capped JPEG.
 // -ss before -i is a fast input seek. With the clip's display size known
-// (anamorphic included) the frame is resampled to ≤ videoPosterMaxWidth at
-// the DISPLAY aspect with SAR reset — a JPEG can't carry aspect metadata, so
-// the resample is what unsqueezes it. Without dimensions the scale
-// expression caps width and preserves the storage aspect.
+// (anamorphic included, a quarter-turned track swapped) the frame is
+// resampled to ≤ videoPosterMaxWidth at the DISPLAY aspect with SAR reset —
+// a JPEG can't carry aspect metadata, so the resample is what unsqueezes it.
+// Without dimensions the scale expression caps width and preserves the
+// storage aspect.
 func ffmpegPosterArgs(input string, seekAt string, output string, displayWidth, displayHeight int) []string {
 	args := []string{"-ss", seekAt, "-i", input}
 	if displayWidth > 0 && displayHeight > 0 {

@@ -1729,6 +1729,46 @@ func TestFFmpegScreenshotAnamorphicCorrection(t *testing.T) {
 			t.Fatalf("ffmpeg args = %q, matching coded and display sizes must not resample", args)
 		}
 	})
+	t.Run("MP4 sniff reads the quarter turn", func(t *testing.T) {
+		// The turn the ffprobe branch reads from rotation metadata rides tkhd's
+		// matrix here: a phone's portrait clip stores its frames on their side
+		// and ffmpeg turns them upright before the resample.
+		for _, tc := range []struct {
+			name string
+			clip []byte
+			// wantVF is the scale filter the capture must carry; "" is none.
+			wantVF string
+		}{
+			{name: "turned anamorphic swaps the display axes", clip: mediasnifftest.MP4WithTurnedSampleEntry(0, 1, 1280, 720, 960, 720), wantVF: "-vf scale=720:1280,setsar=1 "},
+			{name: "a turn alone is not a stretch", clip: mediasnifftest.MP4WithTurnedSampleEntry(0, 1, 1920, 1080, 1920, 1080), wantVF: ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				bin := filepath.Join(dir, "bin")
+				config := defaultAppConfig()
+				ffmpegPath := writeFakeWhisper(t, bin, "ffmpeg", fakeFFmpegScript)
+				stubLocalLookup(t, map[string]string{"ffmpeg": ffmpegPath, ffmpegPath: ffmpegPath})
+				config.Providers.Local.FFmpeg.Binary = ffmpegPath
+				clip := "data:video/mp4;base64," + base64.StdEncoding.EncodeToString(tc.clip)
+				result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+					AttachedVideos: []string{clip},
+				}, "screenshot_video", HarnessToolCall{At: "1"})
+				if result.Status != "completed" {
+					t.Fatalf("result = %+v (error %s)", result, result.Error)
+				}
+				args := fakeFFmpegArgs(t, bin)
+				if tc.wantVF == "" {
+					if strings.Contains(args, "scale=") {
+						t.Fatalf("ffmpeg args = %q, a turn alone must not resample", args)
+					}
+					return
+				}
+				if !strings.Contains(args, tc.wantVF) {
+					t.Fatalf("ffmpeg args = %q, want the turned display-size resample %q", args, tc.wantVF)
+				}
+			})
+		}
+	})
 }
 
 // TestFFmpegProbeAnamorphicEvidence pins probe_media's assessment of the

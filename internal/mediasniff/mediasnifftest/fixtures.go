@@ -92,6 +92,45 @@ func MP4Box(boxType string, payload []byte) []byte {
 	return append(out, payload...)
 }
 
+// tkhdBox builds a tkhd payload: zeroed through the fields no reader
+// consults, the nine-entry 16.16 matrix at its version's offset, and the
+// presentation size's 16.16 pair closing the box. Version 1 widens three
+// fields and so moves the matrix and the pair twelve bytes on — the layout
+// difference the readers resolve per field.
+func tkhdBox(version byte, width, height uint32, matrix [9]int32) []byte {
+	field := func(v0Offset int) int {
+		if version == 1 {
+			return v0Offset + 12
+		}
+		return v0Offset
+	}
+	tkhd := make([]byte, field(84))
+	tkhd[0] = version
+	for i, value := range matrix {
+		binary.BigEndian.PutUint32(tkhd[field(40)+i*4:], uint32(value))
+	}
+	binary.BigEndian.PutUint32(tkhd[field(76):], width<<16)
+	binary.BigEndian.PutUint32(tkhd[field(80):], height<<16)
+	return tkhd
+}
+
+// turnMatrix is tkhd's matrix for a quarter-turn count: 1 and 3 the two
+// sideways turns (1 is the bytes of a recorded phone portrait clip), 0 the
+// identity, 2 a half turn. Only the odd counts swap a frame's axes.
+func turnMatrix(quarterTurns int) [9]int32 {
+	const unit = 1 << 16
+	switch quarterTurns & 3 {
+	case 1:
+		return [9]int32{0, unit, 0, -unit, 0, 0, 0, 0, 1 << 30}
+	case 2:
+		return [9]int32{-unit, 0, 0, 0, -unit, 0, 0, 0, 1 << 30}
+	case 3:
+		return [9]int32{0, -unit, 0, unit, 0, 0, 0, 0, 1 << 30}
+	default:
+		return [9]int32{unit, 0, 0, 0, unit, 0, 0, 0, 1 << 30}
+	}
+}
+
 // MP4WithVideoTrack builds ftyp + moov{video trak, audio trak}. The
 // video track's tkhd carries the 16.16 fixed-point presentation size and its
 // stbl one stts entry per sampleCounts element (their sum is the frame
@@ -99,9 +138,7 @@ func MP4Box(boxType string, payload []byte) []byte {
 // A call with no sampleCounts omits the sample table entirely — the
 // frame-count-unparseable shape.
 func MP4WithVideoTrack(width, height uint32, sampleCounts ...uint32) []byte {
-	tkhd := make([]byte, 84) // v0 layout; width/height close the box as 16.16
-	binary.BigEndian.PutUint32(tkhd[76:80], width<<16)
-	binary.BigEndian.PutUint32(tkhd[80:84], height<<16)
+	tkhd := tkhdBox(0, width, height, [9]int32{})
 
 	videoHdlr := make([]byte, 24)
 	copy(videoHdlr[8:12], "vide")
@@ -139,9 +176,7 @@ func MP4AudioOnly() []byte {
 // MP4VideoOnly builds ftyp + moov{video trak} with no audio track —
 // the silent-clip shape the portion-speed audio sniff must recognize.
 func MP4VideoOnly() []byte {
-	tkhd := make([]byte, 84)
-	binary.BigEndian.PutUint32(tkhd[76:80], 1344<<16)
-	binary.BigEndian.PutUint32(tkhd[80:84], 768<<16)
+	tkhd := tkhdBox(0, 1344, 768, [9]int32{})
 	videoHdlr := make([]byte, 24)
 	copy(videoHdlr[8:12], "vide")
 	videoTrak := MP4Box("trak", append(MP4Box("tkhd", tkhd), MP4Box("mdia", MP4Box("hdlr", videoHdlr))...))
@@ -151,11 +186,23 @@ func MP4VideoOnly() []byte {
 // MP4WithSampleEntry builds ftyp + moov{video trak} whose tkhd carries
 // the display (presentation) size and whose stsd sample entry carries the
 // coded size — anamorphic when they differ (players stretch the coded frames
-// to the tkhd size), square when they match.
+// to the tkhd size), square when they match. The matrix stays zeroed.
 func MP4WithSampleEntry(displayWidth, displayHeight, codedWidth, codedHeight uint32) []byte {
-	tkhd := make([]byte, 84)
-	binary.BigEndian.PutUint32(tkhd[76:80], displayWidth<<16)
-	binary.BigEndian.PutUint32(tkhd[80:84], displayHeight<<16)
+	return mp4SampleEntryTrack(tkhdBox(0, displayWidth, displayHeight, [9]int32{}), codedWidth, codedHeight)
+}
+
+// MP4WithTurnedSampleEntry builds the same track the way a phone records
+// portrait video: tkhd carries a turn matrix beside a LANDSCAPE presentation
+// size and stsd the matching coded size — frames stored on their side, which
+// a player turns upright (a quarter-turned 1920x1080 pair shows as
+// 1080x1920). version selects the tkhd box version and quarterTurns the
+// matrix (turnMatrix); 0 and 2 keep the axes and serve as the unturned
+// controls.
+func MP4WithTurnedSampleEntry(version byte, quarterTurns int, displayWidth, displayHeight, codedWidth, codedHeight uint32) []byte {
+	return mp4SampleEntryTrack(tkhdBox(version, displayWidth, displayHeight, turnMatrix(quarterTurns)), codedWidth, codedHeight)
+}
+
+func mp4SampleEntryTrack(tkhd []byte, codedWidth, codedHeight uint32) []byte {
 	videoHdlr := make([]byte, 24)
 	copy(videoHdlr[8:12], "vide")
 	// A VisualSampleEntry fixed header: width/height ride as the uint16 pair

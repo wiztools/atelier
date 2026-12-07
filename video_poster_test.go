@@ -159,6 +159,37 @@ func TestFFmpegPosterArgs(t *testing.T) {
 	if !slices.Equal(blind, wantBlind) {
 		t.Errorf("ffmpegPosterArgs(no dims) = %v, want %v", blind, wantBlind)
 	}
+	// A phone's portrait clip: ffmpeg turns the stored frames upright
+	// before the filter runs, so the target is the TURNED size.
+	turned := ffmpegPosterArgs("/in.mov", "5.350", "/out.jpg", 1080, 1920)
+	if vf := turned[5]; vf != "scale=512:910,setsar=1" {
+		t.Errorf("ffmpegPosterArgs turned vf = %q, want scale=512:910,setsar=1", vf)
+	}
+}
+
+// TestVideoPosterDisplaySize pins the pair the poster scales to: tkhd's
+// presentation size for everything a model or an editor writes, the same
+// pair turned for a phone's portrait clip — whose tkhd still describes the
+// on-side frames, which ffmpeg turns upright before the scale filter runs.
+func TestVideoPosterDisplaySize(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		data  []byte
+		wantW int
+		wantH int
+	}{
+		{name: "generated landscape", data: mediasnifftest.MP4WithVideoTrack(1344, 768, 339), wantW: 1344, wantH: 768},
+		{name: "anamorphic reads the display pair", data: mediasnifftest.MP4WithSampleEntry(1280, 720, 960, 720), wantW: 1280, wantH: 720},
+		{name: "phone portrait clip", data: mediasnifftest.MP4WithTurnedSampleEntry(0, 1, 1920, 1080, 1920, 1080), wantW: 1080, wantH: 1920},
+		{name: "half turn keeps the axes", data: mediasnifftest.MP4WithTurnedSampleEntry(0, 2, 1920, 1080, 1920, 1080), wantW: 1920, wantH: 1080},
+		{name: "no video track", data: mediasnifftest.MP4AudioOnly(), wantW: 0, wantH: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if w, h := videoPosterDisplaySize(tt.data); w != tt.wantW || h != tt.wantH {
+				t.Fatalf("videoPosterDisplaySize = (%d, %d), want (%d, %d)", w, h, tt.wantW, tt.wantH)
+			}
+		})
+	}
 }
 
 func TestVideoPosterTargetSize(t *testing.T) {
@@ -300,6 +331,33 @@ func TestGenerateVideoPosterViaFFmpeg(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".poster-") {
 			t.Errorf("staging file %s left behind", e.Name())
 		}
+	}
+}
+
+// TestGenerateVideoPosterTurnedClip pins the conv_540a02613076787b6e7b878d
+// shape through the extractor orchestration: a phone's portrait clip stores
+// 1920x1080 frames with a quarter-turn matrix, and ffmpeg turns them upright
+// before the poster's scale filter runs — so the ffmpeg the poster launches
+// must be handed the TURNED size, or the upright frame is squeezed into a
+// landscape 512x288.
+func TestGenerateVideoPosterTurnedClip(t *testing.T) {
+	config, bin := ffmpegTestConfig(t, fakeFFmpegScript, "")
+	clip := filepath.Join(t.TempDir(), "IMG_2382.mov")
+	if err := os.WriteFile(clip, mediasnifftest.MP4WithTurnedSampleEntry(0, 1, 1920, 1080, 1920, 1080), 0o644); err != nil {
+		t.Fatalf("write clip: %v", err)
+	}
+	if !generateVideoPoster(config, clip) {
+		t.Fatalf("generateVideoPoster on a quarter-turned clip = false, want true")
+	}
+	if _, err := os.Stat(videoPosterPath(clip)); err != nil {
+		t.Fatalf("poster missing beside the turned clip: %v", err)
+	}
+	args := fakeFFmpegArgs(t, bin)
+	if !strings.Contains(args, "-vf scale=512:910,setsar=1 ") {
+		t.Fatalf("ffmpeg args = %q, want the upright frame resampled to 512x910", args)
+	}
+	if strings.Contains(args, "scale=512:288") {
+		t.Fatalf("ffmpeg args = %q, squeezed the upright frame into the stored 16:9", args)
 	}
 }
 

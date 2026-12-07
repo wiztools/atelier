@@ -1763,12 +1763,19 @@ func screenshotAspectCorrection(ctx context.Context, config AppConfig, input, so
 		}
 		displayWidth, displayHeight := int(math.Round(storedWidth)), int(math.Round(storedHeight))
 		if displayWidth != codedWidth || displayHeight != codedHeight {
-			return aspectCorrection{
+			correction := aspectCorrection{
 				StoredWidth:   codedWidth,
 				StoredHeight:  codedHeight,
 				DisplayWidth:  displayWidth,
 				DisplayHeight: displayHeight,
-			}, true
+			}
+			// The turn the ffprobe branch reads from rotation metadata rides
+			// tkhd's matrix here: the presentation pair describes the on-side
+			// frames, and ffmpeg turns them upright before the resample.
+			if mediasniff.MP4VideoQuarterTurn(data) {
+				correction.DisplayWidth, correction.DisplayHeight = displayHeight, displayWidth
+			}
+			return correction, true
 		}
 	}
 	return aspectCorrection{}, false
