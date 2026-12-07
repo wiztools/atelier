@@ -169,13 +169,19 @@
     SaveCompositionEdit: (req) => ({conversationId: req.conversationId, artifactId: 'cmp_5682abb1c3d4', url: '/atelier-artifact/conv_alpha/cmp_5682abb1c3d4.json', doc: req.doc, summary: 'Swim - BGM · audio-only mix'}),
     // The comic editor's bindings. A saved revision is echoed back as Go
     // echoes it (the server's normalization wins), and kept whole for the step
-    // that asserts on what the editor sent.
+    // that asserts on what the editor sent. Each save is its own revision —
+    // the first keeps the id the session has always seen — kept by id for the
+    // Use as source step that puts an earlier revision back on the stage.
     SeedComic: (req) => ({conversationId: req.conversationId, conversationTitle: 'Storyboard ideas', doc: comicSeedDoc, missingRefs: [], warnings: []}),
     ResolveComicMedia: (_conversationID, artifactID) => comicImage(artifactID),
     SaveComicEdit: (req) => {
       window.__atelier.lastComicSave = req;
-      return {conversationId: req.conversationId, artifactId: 'cbc_0123456789abcdef01234567', url: '/atelier-artifact/conv_alpha/cbc_0123456789abcdef01234567.json', doc: req.doc};
+      const count = (window.__atelier.comicSaves = (window.__atelier.comicSaves || 0) + 1);
+      const artifactId = count === 1 ? 'cbc_0123456789abcdef01234567' : `cbc_${String(count).padStart(32, '0')}`;
+      (window.__atelier.comicRevisions = window.__atelier.comicRevisions || {})[artifactId] = req.doc;
+      return {conversationId: req.conversationId, artifactId, url: `/atelier-artifact/conv_alpha/${artifactId}.json`, doc: req.doc};
     },
+    ResolveComicEditSource: (conversationId, artifactId) => ({conversationId, conversationTitle: 'Storyboard ideas', artifactId, url: `/atelier-artifact/conv_alpha/${artifactId}.json`, mimeType: 'application/json', doc: (window.__atelier.comicRevisions || {})[artifactId], missingRefs: [], warnings: []}),
     ListComicProfiles: () => comicProfiles,
     // As Go's normalizeComicProfile does, a profile saved without an id gets one.
     SaveComicProfile: (profile) => {

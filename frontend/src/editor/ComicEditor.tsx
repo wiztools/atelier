@@ -958,11 +958,20 @@ export function ComicEditor(props: {
     }
   };
 
+  // loadRevision is the save rows' "Use as source": an earlier revision
+  // becomes the editing baseline. The current doc lands on the undo stack
+  // first, so picking up an old revision is never destructive — the
+  // composer's and the document editors' rule. The snapshot is read BEFORE
+  // the stage moves: a functional updater can run at render time, after the
+  // revision has taken the stage, and would then push the revision itself.
   const loadRevision = async (artifactID: string) => {
     setLoadingRevision(true);
     try {
       const reloaded = await AppBindings.ResolveComicEditSource(conversationID, artifactID);
       const normalized = normalizeComicDoc(reloaded.doc);
+      const previous = docRef.current;
+      setUndoStack((stack) => [...stack, previous].slice(-undoLimit));
+      setRedoStack([]);
       setDoc(normalized);
       setBaseline(normalizeComicDoc(normalized));
       docRef.current = normalized;
@@ -970,8 +979,6 @@ export function ComicEditor(props: {
       setMissingRefs(new Set(asArray(reloaded.missingRefs)));
       setActivePageID(normalized.pages[0]?.id ?? '');
       setSelection({kind: 'doc'});
-      setUndoStack([]);
-      setRedoStack([]);
     } catch (error) {
       notifyError("Couldn't open that revision", error);
     } finally {

@@ -422,6 +422,40 @@ const SCENARIO = [
     if (!__smoke.click('.comic-modal-foot button', 'Close')) return false;
     return __smoke.waitFor(() => !document.querySelector('#comic-export-title'));
   })()`, 400],
+  // An earlier revision is a branch point, not a one-way door — the composer's
+  // and the document editors' rule. The book is lettered once more and saved
+  // as a second revision, so the Edits panel holds two rows; the earlier row's
+  // Use as source puts that revision back on the stage (its own button going
+  // disabled, the newer row's coming alive), and Undo brings the lettering
+  // back. Redo then returns to the revision, so the editor closes below with
+  // nothing unsaved.
+  ['comic-branch-edited', `(async () => {
+    const lettering = () => document.querySelectorAll('.comic-page-svg .comic-text-plain').length;
+    window.__smokeComicLettering = lettering();
+    if (!__smoke.click('button[aria-label^="Add plain text"]')) return false;
+    return __smoke.waitFor(() => lettering() === window.__smokeComicLettering + 1);
+  })()`, 400],
+  ['comic-branch-saved', `__smoke.click('.comic-toolbar button', 'Save revision')`, 1000],
+  ['comic-branch-source', `(async () => {
+    __smoke.dismissToasts();
+    // The newest row is the revision on the stage, so only the earlier row's button is live.
+    const buttons = [...document.querySelectorAll('.editor-op-list .editor-op-actions button')].filter((el) => el.textContent.trim() === 'Use as source');
+    if (buttons.length !== 2 || !buttons[0].disabled || buttons[1].disabled) return false;
+    const calledFrom = window.__atelier.calls.length;
+    buttons[1].click();
+    if (!await __smoke.waitFor(() => document.querySelectorAll('.comic-page-svg .comic-text-plain').length === window.__smokeComicLettering)) return false;
+    return window.__atelier.calls.slice(calledFrom).includes('ResolveComicEditSource') && buttons[1].disabled && !buttons[0].disabled;
+  })()`, 600],
+  ['comic-branch-undone', `(async () => {
+    if (!__smoke.click('.comic-toolbar button[title="Undo (⌘Z)"]')) return false;
+    if (!await __smoke.waitFor(() => document.querySelectorAll('.comic-page-svg .comic-text-plain').length === window.__smokeComicLettering + 1)) return false;
+    return __smoke.find('.comic-toolbar button[title="Redo (⇧⌘Z)"]')?.disabled === false;
+  })()`, 400],
+  ['comic-branch-redone', `(async () => {
+    if (!__smoke.click('.comic-toolbar button[title="Redo (⇧⌘Z)"]')) return false;
+    if (!await __smoke.waitFor(() => document.querySelectorAll('.comic-page-svg .comic-text-plain').length === window.__smokeComicLettering)) return false;
+    return __smoke.find('.comic-toolbar button[title="Redo (⇧⌘Z)"]')?.disabled === true;
+  })()`, 400],
   ['comic-closed', `__smoke.click('button[aria-label="Close editor"]') && __smoke.waitFor(() => !document.querySelector('.comic-editor'))`, 800],
   // The composer's preview freshness: render the seeded draft, land the
   // render, remove a clip — the Render button must light (its target only
