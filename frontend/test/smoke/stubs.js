@@ -164,6 +164,19 @@
     }),
     ResolveMarkdownEditSource: () => ({conversationId: 'conv_alpha', conversationTitle: 'Storyboard ideas', artifactId: 'md_0a1b2c3d', url: '/atelier-artifact/conv_alpha/md_0a1b2c3d.md', mimeType: 'text/markdown', format: 'markdown', text: '# Shot list\n\n- Opening wide on the city\n- Close-up on the poster\n', wordCount: 11}),
     ResolveVideoEditSource: (conversationId, artifactId) => ({conversationId: conversationId || '', conversationTitle: conversationId ? 'Poster draft' : 'clip.mp4', artifactId, url: `/atelier-artifact/lib_1/assets/${artifactId}.mp4`, mimeType: 'video/mp4', width: 1280, height: 720, mediaKind: 'video', durationSeconds: 6, sourceDigest: 'smoke-digest', thumbnails: []}),
+    // The video editor's render answers a COMPLETED operation, so the editor
+    // leaves its busy state at once; the request is kept for the step that
+    // asserts on what the Speed tab sent.
+    SubmitVideoEdit: (req) => {
+      window.__atelier.lastVideoEdit = req;
+      return {sessionConversationId: 'conv_edit', createdSession: false, parentConversationId: req.parentConversationId, operation: {
+        id: 'editop_smoke1', kind: req.speed ? 'video-speed' : req.trim ? 'video-trim' : 'video-reframe', status: 'completed',
+        createdAt: at(4), completedAt: at(4), inputArtifactId: req.inputArtifactId || req.sourceArtifactId, backend: 'ffmpeg', progress: 1,
+        resultArtifactId: 'vid_smoke1', resultPath: 'artifacts/vid_smoke1.mp4', resultMimeType: 'video/mp4',
+        resultUrl: '/atelier-artifact/conv_edit/artifacts/vid_smoke1.mp4', resultDurationSeconds: 3, notices: [],
+        speed: req.speed, trim: req.trim, reframe: req.reframe,
+      }};
+    },
     SearchConversations: () => ({results: [{conversation: conversations[1], titleMatched: true, matches: []}], truncated: false}),
     SeedComposition: (req) => ({conversationId: req.conversationId, conversationTitle: 'Storyboard ideas', doc: seeds[window.__atelier.seed], missingRefs: [], warnings: []}),
     SaveCompositionEdit: (req) => ({conversationId: req.conversationId, artifactId: 'cmp_5682abb1c3d4', url: '/atelier-artifact/conv_alpha/cmp_5682abb1c3d4.json', doc: req.doc, summary: 'Swim - BGM · audio-only mix'}),

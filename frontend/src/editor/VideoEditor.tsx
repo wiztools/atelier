@@ -7,7 +7,10 @@ import {EditsPanel} from './EditsPanel';
 import {EditKebabMenu} from './EditKebabMenu';
 import {EditorHeader} from './EditorHeader';
 import {VideoStage} from './VideoStage';
+import {VideoSpeedStage} from './VideoSpeedStage';
+import {VideoSpeedTimeline} from './VideoSpeedTimeline';
 import {VideoTimeline} from './VideoTimeline';
+import {formatTime as formatClock} from './VideoTimelineControls';
 import {VideoTrimStage} from './VideoTrimStage';
 import {VideoTrimTimeline} from './VideoTrimTimeline';
 import {mergeVideoEditOperations as mergeOperations, terminalVideoEditStatus as terminalStatus} from './videoEditState';
@@ -19,6 +22,28 @@ import {
   evaluateVideoReframe,
   validateVideoReframe,
 } from './videoReframe';
+import {
+  VideoSpeedDraft,
+  VideoSpeedParams,
+  addSpeedRange,
+  defaultVideoSpeedDraft,
+  formatVideoSpeed,
+  formatVideoSpeedNumber,
+  maxVideoSpeedRanges,
+  moveSpeedRange,
+  nearestRangeEdgeIndex,
+  nudgeSpeedRange,
+  rangeRenderedSeconds,
+  removeSpeedRange,
+  sameSpeedDraft,
+  setSpeedRangeEdge,
+  setSpeedRangeSpeed,
+  setWholeClipSpeed,
+  validateVideoSpeedParams,
+  videoSpeedOutputSeconds,
+  videoSpeedPresets,
+  videoSpeedSummary,
+} from './videoSpeedModel';
 import {
   VideoOutputPreset,
   changeVideoAspectWithOutput,
@@ -62,9 +87,13 @@ export type VideoEditorHandle = {
   draft?: DetachedDraft;
 };
 
-type VideoEditOperation = Omit<main.EditOperation, 'convertValues' | 'reframe' | 'trim'> & {
+// The editor's tools — one tab, one kind of edit, one undo stack each.
+type VideoTool = 'trim' | 'speed' | 'reframe';
+
+type VideoEditOperation = Omit<main.EditOperation, 'convertValues' | 'reframe' | 'trim' | 'speed'> & {
   reframe?: main.VideoReframeParams | VideoReframeParams;
   trim?: main.VideoTrimParams | VideoTrimParams;
+  speed?: main.VideoSpeedParams | VideoSpeedParams;
 };
 
 type VideoEditSessionState = Omit<main.EditSessionState, 'source' | 'operations' | 'convertValues'> & {
@@ -87,6 +116,7 @@ type VideoEditSubmitRequest = {
   lifecycle?: main.EditorSaveLifecycle;
   reframe?: VideoReframeParams;
   trim?: VideoTrimParams;
+  speed?: VideoSpeedParams;
 };
 
 const editEventOp = 'atelier:edit-op';
@@ -121,7 +151,35 @@ function operationTitle(op: VideoEditOperation): string {
       return 'Trim';
     }
   }
+  if (op.kind === 'video-speed' && op.speed) {
+    try {
+      const {ranges, source} = validateVideoSpeedParams(op.speed);
+      return `Speed · ${videoSpeedSummary(ranges, source.durationSeconds)} · renders ${videoSpeedOutputSeconds(ranges, source.durationSeconds).toFixed(1)}s`;
+    } catch {
+      return 'Speed';
+    }
+  }
   return op.kind || 'Video edit';
+}
+
+// toolOfOperation names the tool that made an operation, by its payload.
+function toolOfOperation(op: VideoEditOperation): VideoTool | '' {
+  if (op.trim) return 'trim';
+  if (op.speed) return 'speed';
+  if (op.reframe) return 'reframe';
+  return '';
+}
+
+// operationNouns words an operation's edit and its result for the stage note.
+function operationNouns(tool: VideoTool | ''): {kind: string; result: string} {
+  switch (tool) {
+    case 'trim':
+      return {kind: 'trim', result: 'trimmed'};
+    case 'speed':
+      return {kind: 'speed change', result: 'retimed'};
+    default:
+      return {kind: 'reframe', result: 'reframed'};
+  }
 }
 
 function statusLabel(status: string): string {
@@ -153,6 +211,77 @@ function sourceForParams(source: VideoEditSourceInfo): {width: number; height: n
 
 function releaseVideoPreview(url: string): void {
   void AppBindings.ReleaseVideoEditSourcePreview(url).catch(() => {});
+}
+
+// CommitField commits on blur or Enter, so typing never fights the model's
+// clamps mid-edit — "1" on the way to "1.5" must not remove a speed range,
+// since 1x is no retime. It shows the committed value until the user edits;
+// an unparseable entry restores it.
+function CommitField(props: {id: string; value: string; disabled: boolean; title?: string; onCommit: (text: string) => void}) {
+  const [text, setText] = useState(props.value);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (!editing) setText(props.value);
+  }, [props.value, editing]);
+  const commit = () => {
+    setEditing(false);
+    if (text.trim() !== props.value) props.onCommit(text.trim());
+    // The committed value wins: clamped, or restored when unparseable.
+    setText(props.value);
+  };
+  return (
+    <input
+      id={props.id}
+      type="text"
+      inputMode="decimal"
+      value={text}
+      disabled={props.disabled}
+      title={props.title}
+      onChange={(event) => setText(event.target.value)}
+      onFocus={() => setEditing(true)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
+// StageSourceNote states which clip the tool on screen will act on: the one
+// on stage, which stays the input until a result is adopted with "Use as
+// source". A finished result from ANOTHER tool that sits unadopted is the
+// trap — a trim just rendered, and a Speed render would quietly act on the
+// untrimmed clip — so the note names it and offers the adoption in place.
+// The trim tool iterates on its own draft over the same input, so only the
+// Speed tool carries the plain note when there is nothing to adopt.
+function StageSourceNote(props: {
+  tool: VideoTool;
+  duration: number;
+  newestResult?: VideoEditOperation;
+  stageShowsNewestResult: boolean;
+  busy: boolean;
+  onAdopt: (op: VideoEditOperation) => void;
+}) {
+  const newest = props.newestResult;
+  const adopt = newest && !props.stageShowsNewestResult && toolOfOperation(newest) !== props.tool ? newest : undefined;
+  if (!adopt && props.tool !== 'speed') return null;
+  return (
+    <div className={`video-source-note${adopt ? ' adopt' : ''}`}>
+      <span>
+        {props.tool === 'speed' ? 'Speed' : 'Reframe'} applies to the clip on stage · {formatTime(props.duration)}
+        {props.stageShowsNewestResult && newest ? ` · the ${operationNouns(toolOfOperation(newest)).result} result` : ''}
+        {adopt ? `. A newer ${operationNouns(toolOfOperation(adopt)).kind} result (${formatTime(adopt.resultDurationSeconds || props.duration)}) is not on stage yet — this render would skip it.` : ''}
+      </span>
+      {adopt ? (
+        <button type="button" disabled={props.busy} onClick={() => props.onAdopt(adopt)}>
+          Use the {operationNouns(toolOfOperation(adopt)).result} result as the source
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 // The Edits panel's height clamp needs this editor's content floor: header +
@@ -190,12 +319,20 @@ export function VideoEditor(props: {
   const [redoStack, setRedoStack] = useState<VideoReframeParams[]>([]);
   // The trim/cut tool's parallel draft. Both tools keep their state when the
   // other is active, exactly like the image editor's crop/inpaint pair.
-  const [tool, setTool] = useState<'reframe' | 'trim'>('trim');
+  const [tool, setTool] = useState<VideoTool>('trim');
   const [trimDraft, setTrimDraft] = useState<VideoTrimDraft>(() => defaultVideoTrimDraft());
   const [trimBaseline, setTrimBaseline] = useState<VideoTrimDraft>(() => defaultVideoTrimDraft());
   const [selectedCutIndex, setSelectedCutIndex] = useState(-1);
   const [trimUndoStack, setTrimUndoStack] = useState<VideoTrimDraft[]>([]);
   const [trimRedoStack, setTrimRedoStack] = useState<VideoTrimDraft[]>([]);
+  // The Speed tool keeps the same set. Its draft is the retime ranges
+  // themselves (videoSpeedModel), and the selection says whether the speed
+  // control edits one range or the whole clip (-1).
+  const [speedDraft, setSpeedDraft] = useState<VideoSpeedDraft>(() => defaultVideoSpeedDraft());
+  const [speedBaseline, setSpeedBaseline] = useState<VideoSpeedDraft>(() => defaultVideoSpeedDraft());
+  const [selectedSpeedIndex, setSelectedSpeedIndex] = useState(-1);
+  const [speedUndoStack, setSpeedUndoStack] = useState<VideoSpeedDraft[]>([]);
+  const [speedRedoStack, setSpeedRedoStack] = useState<VideoSpeedDraft[]>([]);
   // loadError is the session load's alone — it disables Render, so an action
   // failure (submit, "Use as source", a restore) toasts instead of landing here.
   const [loadError, setLoadError] = useState('');
@@ -209,6 +346,12 @@ export function VideoEditor(props: {
   const hydratedSession = useRef('');
   const markerMoveBaseline = useRef<VideoReframeParams | null>(null);
   const cutMoveBaseline = useRef<VideoTrimDraft | null>(null);
+  // Speed drags read and write the draft through a ref: pointer moves can
+  // arrive faster than React re-renders, and each must build on the last.
+  const speedDraftRef = useRef(speedDraft);
+  speedDraftRef.current = speedDraft;
+  const speedDragBaseline = useRef<VideoSpeedDraft | null>(null);
+  const speedDrag = useRef<{kind: 'in' | 'out' | 'move'; index: number} | null>(null);
   const previewResources = useRef(new Set<string>([props.handle.source.url, ...(props.handle.source.thumbnails || [])]));
   const pendingReleases = useRef(new Map<string, number>());
 
@@ -217,9 +360,12 @@ export function VideoEditor(props: {
   const busy = loading || submitting || runningOpID !== '';
   const outputNotice = outputForVideoPreset(params, outputPreset).notices;
   const duration = params.source.durationSeconds;
+  // The Speed tool reads its clip off the stage rather than the reframe
+  // params: a restored or re-opened op can put a different clip there.
+  const speedSource = sourceForParams(source);
   const dirty = useMemo(
-    () => (tool === 'trim' ? !sameTrimDraft(trimDraft, trimBaseline) : !sameVideoParams(params, baseline)),
-    [tool, params, baseline, trimDraft, trimBaseline],
+    () => (tool === 'trim' ? !sameTrimDraft(trimDraft, trimBaseline) : tool === 'speed' ? !sameSpeedDraft(speedDraft, speedBaseline) : !sameVideoParams(params, baseline)),
+    [tool, params, baseline, trimDraft, trimBaseline, speedDraft, speedBaseline],
   );
   const orderedOps = useMemo(() => [...ops].reverse(), [ops]);
   const runningOp = runningOpID ? ops.find((op) => op.id === runningOpID) : undefined;
@@ -231,6 +377,18 @@ export function VideoEditor(props: {
   const playheadRegion = regionIndexAt(trimDraft, duration, currentTime);
   const trimKept = useMemo(() => keptSeconds(trimDraft, duration), [trimDraft, duration]);
   const trimNoOp = trimSegments.length === 1 && trimSegments[0].startSeconds <= 0.001 && trimSegments[0].endSeconds >= duration - 0.001;
+  // Speed-tool derived views: the render's length, and the range the speed
+  // control edits (none selected: the whole clip).
+  const speedNoOp = speedDraft.length === 0;
+  const speedOutput = videoSpeedOutputSeconds(speedDraft, speedSource.durationSeconds);
+  const selectedSpeedRange = selectedSpeedIndex >= 0 && selectedSpeedIndex < speedDraft.length ? speedDraft[selectedSpeedIndex] : undefined;
+  // With nothing selected the control reads the whole clip: its one range
+  // when the clip is retimed whole, else the normal-speed base.
+  const speedTarget = selectedSpeedRange?.speed ?? (speedDraft.length === 1 && speedDraft[0].startSeconds <= 0 && speedDraft[0].endSeconds >= speedSource.durationSeconds ? speedDraft[0].speed : 1);
+  // The newest finished result, and whether the stage shows it: every tool
+  // renders the clip on stage, which stays the input until "Use as source".
+  const newestResult = useMemo(() => [...ops].reverse().find((op) => op.status === 'completed' && op.resultUrl && op.resultArtifactId), [ops]);
+  const stageShowsNewestResult = newestResult !== undefined && newestResult.resultArtifactId === source.artifactId;
 
   useEffect(() => {
     props.onDirtyChange?.(dirty);
@@ -272,9 +430,11 @@ export function VideoEditor(props: {
       .then(async (state) => {
         if (cancelled) return;
         const merged = mergeOperations(state.operations || [], Array.from(eventOperations.current.values()).filter((op) => (state.operations || []).some((item) => item.id === op.id)));
-        const restoredReframe = [...merged].reverse().find((op) => op.reframe);
-        const restoredTrim = [...merged].reverse().find((op) => op.trim);
-        const nextSource = await AppBindings.ResolveVideoEditInput(sessionID, restoredReframe?.inputArtifactId || restoredTrim?.inputArtifactId || state.source.artifactId) as VideoEditSourceInfo;
+        // The newest recorded operation that carries a payload names the tool
+        // the session was last edited with; its params restore as the
+        // baseline.
+        const restored = merged.filter((op) => op.reframe || op.trim || op.speed).pop();
+        const nextSource = await AppBindings.ResolveVideoEditInput(sessionID, restored?.inputArtifactId || state.source.artifactId) as VideoEditSourceInfo;
         if (cancelled) {
           for (const thumbnail of nextSource.thumbnails || []) releaseVideoPreview(thumbnail);
           return;
@@ -292,10 +452,16 @@ export function VideoEditor(props: {
         });
         setSource(nextSource);
         if (hydratedSession.current !== sessionID) {
-          // The newest recorded operation names the tool the session was last
-          // edited with; its params restore as the baseline.
-          if (restoredTrim && restoredTrim.trim && (!restoredReframe || merged.indexOf(restoredTrim) > merged.indexOf(restoredReframe))) {
-            const draft = draftFromSegments(validateVideoTrimParams(restoredTrim.trim).segments, sourceForParams(nextSource).durationSeconds);
+          if (restored?.speed) {
+            const draft = validateVideoSpeedParams(restored.speed).ranges;
+            setTool('speed');
+            setSpeedDraft(draft);
+            setSpeedBaseline(draft);
+            setSelectedSpeedIndex(-1);
+            setSpeedUndoStack([]);
+            setSpeedRedoStack([]);
+          } else if (restored?.trim) {
+            const draft = draftFromSegments(validateVideoTrimParams(restored.trim).segments, sourceForParams(nextSource).durationSeconds);
             setTool('trim');
             setTrimDraft(draft);
             setTrimBaseline(draft);
@@ -303,7 +469,7 @@ export function VideoEditor(props: {
             setTrimUndoStack([]);
             setTrimRedoStack([]);
           } else {
-            const next = restoredReframe?.reframe ? validateVideoReframe(restoredReframe.reframe) : defaultVideoReframeParams(sourceForParams(nextSource));
+            const next = restored?.reframe ? validateVideoReframe(restored.reframe) : defaultVideoReframeParams(sourceForParams(nextSource));
             setTool('reframe');
             setParams(next);
             setBaseline(next);
@@ -512,6 +678,119 @@ export function VideoEditor(props: {
     cutMoveBaseline.current = null;
   }
 
+  // Speed-tool draft edits. A discrete change commits straight onto the undo
+  // stack; a timeline drag runs live and commits once on release (the cut
+  // markers' idiom).
+  function commitSpeed(next: VideoSpeedDraft, selectIndex = selectedSpeedIndex) {
+    if (sameSpeedDraft(speedDraftRef.current, next)) {
+      setSelectedSpeedIndex(selectIndex);
+      return;
+    }
+    setSpeedUndoStack((list) => [...list.slice(-99), speedDraftRef.current]);
+    setSpeedRedoStack([]);
+    setSpeedDraft(next);
+    setSelectedSpeedIndex(selectIndex);
+  }
+
+  function undoSpeed() {
+    const previous = speedUndoStack[speedUndoStack.length - 1];
+    if (!previous) return;
+    setSpeedRedoStack((list) => [...list, speedDraft]);
+    setSpeedUndoStack((list) => list.slice(0, -1));
+    setSpeedDraft(previous);
+    setSelectedSpeedIndex(-1);
+  }
+
+  function redoSpeed() {
+    const next = speedRedoStack[speedRedoStack.length - 1];
+    if (!next) return;
+    setSpeedUndoStack((list) => [...list, speedDraft]);
+    setSpeedRedoStack((list) => list.slice(0, -1));
+    setSpeedDraft(next);
+    setSelectedSpeedIndex(-1);
+  }
+
+  function resetSpeedDraft() {
+    commitSpeed(defaultVideoSpeedDraft(), -1);
+  }
+
+  // applySpeed is the preset row and the speed field: it edits the selected
+  // range or, with nothing selected, retimes the whole clip with one range
+  // (1x clears it).
+  function applySpeed(speed: number) {
+    const current = speedDraftRef.current;
+    const index = selectedSpeedIndex;
+    if (index >= 0 && index < current.length) {
+      const next = setSpeedRangeSpeed(current, index, speed);
+      // A range set to 1x — or fused into an equal-speed neighbour — is
+      // gone; otherwise it stays selected.
+      commitSpeed(next, next.length === current.length ? index : -1);
+      return;
+    }
+    commitSpeed(setWholeClipSpeed(current, speedSource.durationSeconds, speed), -1);
+  }
+
+  function addSpeedRangeAtPlayhead() {
+    const added = addSpeedRange(speedDraftRef.current, speedSource.durationSeconds, currentTime);
+    if (added) commitSpeed(added.draft, added.index);
+  }
+
+  function removeSelectedSpeedRange() {
+    if (selectedSpeedIndex < 0 || selectedSpeedIndex >= speedDraftRef.current.length) return;
+    commitSpeed(removeSpeedRange(speedDraftRef.current, selectedSpeedIndex), -1);
+  }
+
+  // setSpeedRangeBound is the Start/End fields: a typed edge, clamped the way
+  // a dragged one is.
+  function setSpeedRangeBound(edge: 'in' | 'out', text: string) {
+    const index = selectedSpeedIndex;
+    const seconds = Number.parseFloat(text);
+    if (index < 0 || index >= speedDraftRef.current.length || !Number.isFinite(seconds)) return;
+    const next = setSpeedRangeEdge(speedDraftRef.current, speedSource.durationSeconds, index, edge, seconds);
+    commitSpeed(next, nearestRangeEdgeIndex(next, edge, seconds));
+  }
+
+  function nudgeSelectedSpeedRange(seconds: number) {
+    const current = speedDraftRef.current;
+    const index = selectedSpeedIndex;
+    if (seconds === 0 || index < 0 || index >= current.length) return;
+    const next = nudgeSpeedRange(current, speedSource.durationSeconds, index, seconds);
+    commitSpeed(next, nearestRangeEdgeIndex(next, 'in', current[index].startSeconds + seconds));
+  }
+
+  function beginSpeedDrag(index: number, kind: 'in' | 'out' | 'move') {
+    if (!speedDragBaseline.current) speedDragBaseline.current = speedDraftRef.current;
+    speedDrag.current = {kind, index};
+  }
+
+  function dragSpeedTo(targetSeconds: number) {
+    const drag = speedDrag.current;
+    if (!drag || drag.index < 0 || drag.index >= speedDraftRef.current.length) return;
+    const next = drag.kind === 'move'
+      ? moveSpeedRange(speedDraftRef.current, speedSource.durationSeconds, drag.index, targetSeconds)
+      : setSpeedRangeEdge(speedDraftRef.current, speedSource.durationSeconds, drag.index, drag.kind, targetSeconds);
+    // A merge can shift the indexes: keep hold of the dragged range.
+    drag.index = nearestRangeEdgeIndex(next, drag.kind === 'out' ? 'out' : 'in', targetSeconds);
+    speedDraftRef.current = next;
+    setSpeedDraft(next);
+    setSelectedSpeedIndex(drag.index);
+  }
+
+  function finishSpeedDrag(cancelled: boolean) {
+    const before = speedDragBaseline.current;
+    speedDragBaseline.current = null;
+    speedDrag.current = null;
+    if (!before) return;
+    if (cancelled) {
+      speedDraftRef.current = before;
+      setSpeedDraft(before);
+      return;
+    }
+    if (sameSpeedDraft(before, speedDraftRef.current)) return;
+    setSpeedUndoStack((list) => [...list.slice(-99), before]);
+    setSpeedRedoStack([]);
+  }
+
   async function submit() {
     if (submitLock.current || busy) return;
     submitLock.current = true;
@@ -520,7 +799,8 @@ export function VideoEditor(props: {
       const submittedTrim = tool === 'trim'
         ? validateVideoTrimParams({version: 1, source: sourceForParams(source), segments: segmentsFromDraft(trimDraft, duration)})
         : undefined;
-      const submittedReframe = tool === 'trim' ? undefined : validateVideoReframe(params);
+      const submittedSpeed = tool === 'speed' ? validateVideoSpeedParams({version: 1, source: speedSource, ranges: speedDraft}) : undefined;
+      const submittedReframe = tool === 'trim' || tool === 'speed' ? undefined : validateVideoReframe(params);
       const hostID = parentIDRef.current;
       const request: VideoEditSubmitRequest = {
         parentConversationId: hostID,
@@ -534,6 +814,7 @@ export function VideoEditor(props: {
         } : {}),
         reframe: submittedReframe,
         trim: submittedTrim,
+        speed: submittedSpeed,
       };
       const state = await AppBindings.SubmitVideoEdit(main.VideoEditSubmitRequest.createFrom(request));
       const effectiveParentID = state.parentConversationId || hostID;
@@ -563,6 +844,7 @@ export function VideoEditor(props: {
         };
       });
       if (submittedTrim) setTrimBaseline(trimDraft);
+      if (submittedSpeed) setSpeedBaseline(speedDraft);
       if (submittedReframe) setBaseline(submittedReframe);
       if (state.createdSession) {
         hydratedSession.current = state.sessionConversationId;
@@ -573,7 +855,7 @@ export function VideoEditor(props: {
         setSource((current) => ({...current, artifactId: state.operation.inputArtifactId || current.artifactId, url: state.sourceUrl || current.url}));
       }
     } catch (error) {
-      notifyError(tool === 'trim' ? "Couldn't start the trim" : "Couldn't start the reframe", error);
+      notifyError(tool === 'trim' ? "Couldn't start the trim" : tool === 'speed' ? "Couldn't change the speed" : "Couldn't start the reframe", error);
     } finally {
       submitLock.current = false;
       setSubmitting(false);
@@ -617,12 +899,17 @@ export function VideoEditor(props: {
     setBaseline(nextParams);
     setTrimDraft(nextTrim);
     setTrimBaseline(nextTrim);
+    setSpeedDraft(defaultVideoSpeedDraft());
+    setSpeedBaseline(defaultVideoSpeedDraft());
     setUndoStack([]);
     setRedoStack([]);
     setTrimUndoStack([]);
     setTrimRedoStack([]);
+    setSpeedUndoStack([]);
+    setSpeedRedoStack([]);
     setSelectedMarkerIndex(0);
     setSelectedCutIndex(-1);
+    setSelectedSpeedIndex(-1);
     setCurrentTime(0);
     setCompareOpID('');
   }
@@ -667,6 +954,27 @@ export function VideoEditor(props: {
     }
   }
 
+  // editSpeed is editCuts' speed sibling: restore the op's ranges onto its
+  // input clip so the user can adjust and re-render them.
+  async function editSpeed(op: VideoEditOperation) {
+    if (!op.speed || !op.inputArtifactId || busy) return;
+    try {
+      const input = await AppBindings.ResolveVideoEditInput(sessionID, op.inputArtifactId);
+      const draft = validateVideoSpeedParams(op.speed).ranges;
+      setSource(input);
+      setTool('speed');
+      setSpeedDraft(draft);
+      setSpeedBaseline(draft);
+      setSelectedSpeedIndex(-1);
+      setCurrentTime(0);
+      setPlaying(false);
+      setSpeedUndoStack([]);
+      setSpeedRedoStack([]);
+    } catch (error) {
+      notifyError("Couldn't open the speed editor", error);
+    }
+  }
+
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (props.suspended) return;
@@ -677,6 +985,8 @@ export function VideoEditor(props: {
         event.preventDefault();
         if (tool === 'trim') {
           if (event.shiftKey) redoTrim(); else undoTrim();
+        } else if (tool === 'speed') {
+          if (event.shiftKey) redoSpeed(); else undoSpeed();
         } else if (event.shiftKey) redo(); else undo();
       } else if (event.key === ' ') {
         event.preventDefault();
@@ -689,6 +999,12 @@ export function VideoEditor(props: {
           nudgeSelectedCut(event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0);
           return;
         }
+        if (tool === 'speed') {
+          // Arrows slide the selected range by one frame (shift: ten).
+          const step = event.shiftKey ? 10 : 1;
+          nudgeSelectedSpeedRange((event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0) / 30);
+          return;
+        }
         const step = event.shiftKey ? 10 : 1;
         nudgeSelected(event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
           event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0);
@@ -696,7 +1012,8 @@ export function VideoEditor(props: {
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [props.suspended, tool, params, busy, undoStack, redoStack, selectedMarkerIndex, trimDraft, trimUndoStack, trimRedoStack, selectedCutIndex]);
+  }, [props.suspended, tool, params, busy, undoStack, redoStack, selectedMarkerIndex, trimDraft, trimUndoStack, trimRedoStack, selectedCutIndex,
+    speedDraft, speedUndoStack, speedRedoStack, selectedSpeedIndex, speedSource.durationSeconds]);
 
   async function addToOriginal(op: VideoEditOperation) {
     if (!sessionID || op.adoptedAt) return;
@@ -720,7 +1037,7 @@ export function VideoEditor(props: {
     if (!op.resultUrl) return;
     // trackSave owns the whole save-dialog outcome (saved / cancelled / failed)
     // as toasts and never rejects.
-    await trackSave('video', AppBindings.SaveVideo(main.SaveVideoRequest.createFrom({path: op.resultUrl, suggestedName: op.trim ? 'trimmed-video.mp4' : 'reframed-video.mp4'})));
+    await trackSave('video', AppBindings.SaveVideo(main.SaveVideoRequest.createFrom({path: op.resultUrl, suggestedName: op.trim ? 'trimmed-video.mp4' : op.speed ? 'retimed-video.mp4' : 'reframed-video.mp4'})));
   }
 
   // Delete one edit from the session — its turn and the files it owns (the
@@ -750,12 +1067,17 @@ export function VideoEditor(props: {
           setBaseline(next);
           setTrimDraft(nextTrim);
           setTrimBaseline(nextTrim);
+          setSpeedDraft(defaultVideoSpeedDraft());
+          setSpeedBaseline(defaultVideoSpeedDraft());
           setUndoStack([]);
           setRedoStack([]);
           setTrimUndoStack([]);
           setTrimRedoStack([]);
+          setSpeedUndoStack([]);
+          setSpeedRedoStack([]);
           setSelectedMarkerIndex(0);
           setSelectedCutIndex(-1);
+          setSelectedSpeedIndex(-1);
           setCurrentTime(0);
           setPlaying(false);
           void AppBindings.ResolveVideoEditInput(sessionID, fallback.artifactId)
@@ -795,6 +1117,18 @@ export function VideoEditor(props: {
               skipRanges={skipRangesForPlayback(trimDraft, duration)}
               duration={duration}
               onTimeChange={(time) => setCurrentTime(Math.min(duration, Math.max(0, time)))}
+              onPlayingChange={setPlaying}
+              onMutedChange={setPreviewMuted}
+            />
+          ) : tool === 'speed' ? (
+            <VideoSpeedStage
+              sourceUrl={source.url}
+              currentTime={currentTime}
+              playing={playing}
+              muted={previewMuted}
+              draft={speedDraft}
+              duration={speedSource.durationSeconds}
+              onTimeChange={(time) => setCurrentTime(Math.min(speedSource.durationSeconds, Math.max(0, time)))}
               onPlayingChange={setPlaying}
               onMutedChange={setPreviewMuted}
             />
@@ -838,6 +1172,30 @@ export function VideoEditor(props: {
               onCancelCutMove={cancelCutMove}
               onToggleRegionRemoved={togglePlayheadRegion}
             />
+          ) : tool === 'speed' ? (
+            <VideoSpeedTimeline
+              draft={speedDraft}
+              duration={speedSource.durationSeconds}
+              currentTime={currentTime}
+              playing={playing}
+              muted={previewMuted}
+              busy={busy}
+              selectedIndex={selectedSpeedIndex}
+              thumbnails={source.thumbnails || []}
+              onSeek={(time) => {
+                setPlaying(false);
+                setCurrentTime(Math.min(speedSource.durationSeconds, Math.max(0, time)));
+                setSelectedSpeedIndex(-1);
+              }}
+              onTogglePlay={() => setPlaying((value) => !value)}
+              onToggleMuted={() => setPreviewMuted((value) => !value)}
+              onAddRange={addSpeedRangeAtPlayhead}
+              onRemoveRange={removeSelectedSpeedRange}
+              onSelectRange={setSelectedSpeedIndex}
+              onDragStart={beginSpeedDrag}
+              onDragMove={dragSpeedTo}
+              onDragEnd={finishSpeedDrag}
+            />
           ) : (
             <VideoTimeline
               params={params}
@@ -867,6 +1225,7 @@ export function VideoEditor(props: {
         <aside className="editor-inspector video-inspector">
           <div className="editor-tool-selector" role="group" aria-label="Editing tool">
             <button type="button" className={tool === 'trim' ? 'active' : ''} aria-pressed={tool === 'trim'} disabled={busy} onClick={() => setTool('trim')}>Trim &amp; cut</button>
+            <button type="button" className={tool === 'speed' ? 'active' : ''} aria-pressed={tool === 'speed'} disabled={busy} onClick={() => setTool('speed')}>Speed</button>
             <button type="button" className={tool === 'reframe' ? 'active' : ''} aria-pressed={tool === 'reframe'} disabled={busy} onClick={() => setTool('reframe')}>Reframe</button>
           </div>
           {tool === 'trim' ? <>
@@ -900,7 +1259,63 @@ export function VideoEditor(props: {
             >
               {loading ? 'Loading…' : busy ? 'Rendering…' : 'Trim video'}
             </button>
+          </> : tool === 'speed' ? <>
+            <StageSourceNote tool="speed" duration={speedSource.durationSeconds} newestResult={newestResult} stageShowsNewestResult={stageShowsNewestResult} busy={busy} onAdopt={(op) => void useAsSource(op)} />
+            <div className="video-framing-summary" aria-live="polite">
+              <strong>Renders {formatClock(speedOutput)}</strong>
+              <span>{speedDraft.length ? videoSpeedSummary(speedDraft, speedSource.durationSeconds) : 'Normal speed'}</span>
+            </div>
+            <div className="video-framing-summary">
+              <strong>{selectedSpeedRange ? `Range ${selectedSpeedIndex + 1} of ${speedDraft.length}` : 'Whole clip'}</strong>
+              <span>
+                {selectedSpeedRange
+                  ? `${formatClock(selectedSpeedRange.startSeconds)} – ${formatClock(selectedSpeedRange.endSeconds)} · renders ${formatClock(rangeRenderedSeconds(selectedSpeedRange))}`
+                  : speedDraft.length > 0 ? `${speedDraft.length} ranges set — select one on the timeline to edit it` : 'One speed for the entire clip'}
+              </span>
+            </div>
+            <div className="video-speed-presets" role="group" aria-label="Playback speed">
+              {videoSpeedPresets.map((preset) => (
+                <button key={preset} type="button" className={speedTarget === preset ? 'active' : ''} disabled={busy} onClick={() => applySpeed(preset)}>
+                  {formatVideoSpeed(preset)}
+                </button>
+              ))}
+            </div>
+            <label className="field" htmlFor="video-speed-value" title="Playback multiplier: 2 plays twice as fast, 0.5 at half speed (slow motion); 1 is normal speed">
+              Speed
+              <CommitField id="video-speed-value" value={formatVideoSpeedNumber(speedTarget)} disabled={busy} onCommit={(text) => applySpeed(Number.parseFloat(text))} />
+            </label>
+            {selectedSpeedRange ? (
+              <div className="two-column">
+                <label className="field" htmlFor="video-speed-start">
+                  Start (s)
+                  <CommitField id="video-speed-start" value={String(Math.round(selectedSpeedRange.startSeconds * 1000) / 1000)} disabled={busy} onCommit={(text) => setSpeedRangeBound('in', text)} />
+                </label>
+                <label className="field" htmlFor="video-speed-end">
+                  End (s)
+                  <CommitField id="video-speed-end" value={String(Math.round(selectedSpeedRange.endSeconds * 1000) / 1000)} disabled={busy} onCommit={(text) => setSpeedRangeBound('out', text)} />
+                </label>
+              </div>
+            ) : null}
+            <div className="editor-tool-group">
+              <button type="button" disabled={busy || speedDraft.length >= maxVideoSpeedRanges} onClick={addSpeedRangeAtPlayhead}>＋ Range at playhead</button>
+              <button type="button" disabled={busy || selectedSpeedIndex < 0} onClick={removeSelectedSpeedRange}>－ Remove range</button>
+            </div>
+            <p className="hint">Pick a speed for the whole clip, or add a range to retime part of it — footage outside every range plays at normal speed. On the timeline, drag a range to move it, drag an edge to resize it, click it to select. The preview plays at each range's speed; slow motion repeats frames rather than interpolating them.</p>
+            <div className="editor-tool-group">
+              <button type="button" disabled={busy || !speedUndoStack.length} onClick={undoSpeed}>Undo</button>
+              <button type="button" disabled={busy || !speedRedoStack.length} onClick={redoSpeed}>Redo</button>
+              <button type="button" disabled={busy} onClick={resetSpeedDraft}>Reset</button>
+            </div>
+            <button
+              type="button"
+              className="editor-generate"
+              disabled={busy || Boolean(loadError) || speedNoOp}
+              onClick={() => void submit()}
+            >
+              {loading ? 'Loading…' : busy ? 'Rendering…' : 'Change speed'}
+            </button>
           </> : <>
+          <StageSourceNote tool="reframe" duration={duration} newestResult={newestResult} stageShowsNewestResult={stageShowsNewestResult} busy={busy} onAdopt={(op) => void useAsSource(op)} />
           <div className="field">
             <label htmlFor="video-aspect">Aspect ratio</label>
             <select id="video-aspect" value={params.aspectRatio} disabled={busy} onChange={(event) => changeAspect(event.target.value as VideoReframeAspectRatio)}>
@@ -988,6 +1403,7 @@ export function VideoEditor(props: {
                   <div className="editor-op-actions">
                     {op.reframe ? <button type="button" disabled={busy} onClick={() => void editFraming(op)}>Edit framing</button> : null}
                     {op.trim ? <button type="button" disabled={busy} onClick={() => void editCuts(op)}>Edit cuts</button> : null}
+                    {op.speed ? <button type="button" disabled={busy} onClick={() => void editSpeed(op)}>Edit speed</button> : null}
                     {op.status === 'completed' ? (
                       <>
                         <button type="button" onClick={() => void useAsSource(op)} disabled={busy || source.artifactId === op.resultArtifactId}>Use as source</button>

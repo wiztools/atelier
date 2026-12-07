@@ -1024,7 +1024,7 @@ func editOperationContents(op EditOperation) []HistoryContent {
 }
 
 func editResultMediaKind(op EditOperation) string {
-	if strings.HasPrefix(op.ResultMimeType, "video/") || op.Kind == editOperationKindReframe || op.Kind == editOperationKindTrim {
+	if strings.HasPrefix(op.ResultMimeType, "video/") || op.Kind == editOperationKindReframe || op.Kind == editOperationKindTrim || op.Kind == editOperationKindSpeed {
 		return "video"
 	}
 	if strings.HasPrefix(op.ResultMimeType, "audio/") || op.Kind == editOperationKindAudioTrim {
@@ -1663,6 +1663,11 @@ func editOperationAdoptionSummary(op EditOperation) string {
 			return "trim"
 		}
 		return fmt.Sprintf("trim: %s", videoTrimSummary(*op.Trim))
+	case editOperationKindSpeed:
+		if op.Speed == nil {
+			return "speed"
+		}
+		return fmt.Sprintf("speed: %s", videoSpeedSummary(*op.Speed))
 	case editOperationKindAudioTrim:
 		if op.AudioTrim == nil {
 			return "trim"

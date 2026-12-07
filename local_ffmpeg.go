@@ -3777,7 +3777,7 @@ func transformVideoToolDefinition() HarnessToolDefinition {
 			if (call.Width > 0 && call.Width%2 != 0) || (call.Height > 0 && call.Height%2 != 0) {
 				return []string{prefix + ".width and .height must be even pixel counts for transform_video (video encoders require even dimensions)"}
 			}
-			if call.Speed != 0 && (call.Speed < 0.25 || call.Speed > 8) {
+			if call.Speed != 0 && (call.Speed < videoSpeedMin || call.Speed > videoSpeedMax) {
 				return []string{prefix + ".speed must be a playback multiplier between 0.25 and 8 for transform_video (2 plays twice as fast, 0.5 at half speed)"}
 			}
 			if call.Speed == 1 {

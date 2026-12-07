@@ -521,6 +521,50 @@ const SCENARIO = [
     edit.click();
     return true;
   })()`, 1200],
+  // The Video Editor's Speed tab is its own tool: the preset row retimes the
+  // whole clip in one click, and the summary, the band on the timeline, and
+  // the request the render sends all read the same range. SubmitVideoEdit
+  // answers a completed operation, so the Edits row names the speed edit at
+  // once. 1x clears the ranges; the clip is put back to the rendered speed
+  // before the close, which would otherwise raise the discard confirmation.
+  ['video-speed-open', `__smoke.click('.editor-tool-selector button', 'Speed') && __smoke.waitFor('.video-speed-presets')`, 600],
+  ['video-speed-preset', `__smoke.click('.video-speed-presets button', '2×') && __smoke.waitFor(() => document.querySelector('.video-timeline-range.speed') !== null)`, 600],
+  ['video-speed-checked', `(() => {
+    const summary = [...document.querySelectorAll('.video-inspector .video-framing-summary')].map((el) => el.textContent).join(' | ');
+    const render = __smoke.find('.video-inspector button.editor-generate');
+    return summary.includes('Renders 0:03.0') && summary.includes('2× whole clip') && summary.includes('Whole clip')
+      && document.querySelectorAll('.video-timeline-range.speed').length === 1
+      && __smoke.find('.video-speed-presets button.active')?.textContent === '2×'
+      && render !== null && !render.disabled && render.textContent === 'Change speed';
+  })()`, 600],
+  ['video-speed-render', `__smoke.click('.video-inspector button.editor-generate', 'Change speed')`, 1200],
+  ['video-speed-sent', `(() => {
+    const req = window.__atelier.lastVideoEdit;
+    const row = __smoke.find('.editor-op-title');
+    return !!req && req.trim === undefined && req.reframe === undefined && req.speed.version === 1 && req.speed.source.durationSeconds === 6
+      && JSON.stringify(req.speed.ranges) === JSON.stringify([{startSeconds: 0, endSeconds: 6, speed: 2}])
+      && row !== null && row.textContent.startsWith('Speed · 2× whole clip · renders 3.0s');
+  })()`, 800],
+  ['video-speed-normal', `__smoke.click('.video-speed-presets button', '1×') && __smoke.waitFor(() => document.querySelector('.video-timeline-range.speed') === null)`, 600],
+  ['video-speed-cleared', `(() => {
+    const summary = [...document.querySelectorAll('.video-inspector .video-framing-summary')].map((el) => el.textContent).join(' | ');
+    const render = __smoke.find('.video-inspector button.editor-generate');
+    return summary.includes('Renders 0:06.0') && summary.includes('Normal speed') && render !== null && render.disabled;
+  })()`, 400],
+  ['video-speed-restored', `__smoke.click('.video-speed-presets button', '2×') && __smoke.waitFor(() => document.querySelector('.video-timeline-range.speed') !== null)`, 600],
+  // A band's edge resizes its range: dragging the left edge a quarter of the
+  // way in leaves about the first 1.5s at normal speed (the pointer math is
+  // exact to the millisecond, 1.503s here), and the selection follows the
+  // dragged range. Undo (the editor's Cmd+Z) returns the rendered whole-clip
+  // range, so the close that follows has nothing to confirm.
+  ['video-speed-edge-drag', `__smoke.drag('.video-timeline-range.speed', undefined, 0, 0.25) && __smoke.waitFor(() => /2× from 1\\.5\\d*s to 6s/.test(document.querySelector('.video-inspector')?.textContent || ''))`, 800],
+  ['video-speed-drag-checked', `(() => {
+    const inspector = document.querySelector('.video-inspector');
+    return inspector !== null && inspector.textContent.includes('Range 1 of 1')
+      && __smoke.find('.video-speed-presets button.active')?.textContent === '2×'
+      && document.querySelector('.video-timeline-range.speed.selected') !== null;
+  })()`, 400],
+  ['video-speed-undo', `__smoke.undo() && __smoke.waitFor(() => document.querySelector('.video-inspector')?.textContent.includes('2× whole clip'))`, 600],
   ['library-upload-editor-close', `document.querySelector('.video-editor') !== null && __smoke.click('button[aria-label="Close editor"]')`, 800],
   ['search', `__smoke.click('[aria-label="Search chats"]') && new Promise((resolve) => setTimeout(() => resolve(__smoke.type('[aria-label="Search conversation history"]', 'poster')), 200))`, 1200],
   ['settings-providers', `__smoke.click('.settings-button')`, 1500],
@@ -571,6 +615,22 @@ const IN_PAGE_HELPERS = `window.__smoke = {
   // keystrokes aimed at form controls.
   undo() {
     document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'z', metaKey: true, bubbles: true, cancelable: true}));
+    return true;
+  },
+  // drag() is a pointer press, two moves, and a release over ONE element, at
+  // fractions of its width — the video Speed tab's range bands resize and
+  // slide through their own pointer handlers. A synthetic pointer has no
+  // active pointer to capture, so every event is delivered to the element
+  // itself; the handler tolerates the failed capture.
+  drag(selector, text, fromRatio, toRatio) {
+    const el = this.find(selector, text);
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const at = (ratio) => ({bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 1, clientX: rect.left + rect.width * ratio, clientY: rect.top + rect.height / 2});
+    el.dispatchEvent(new PointerEvent('pointerdown', at(fromRatio)));
+    el.dispatchEvent(new PointerEvent('pointermove', at((fromRatio + toRatio) / 2)));
+    el.dispatchEvent(new PointerEvent('pointermove', at(toRatio)));
+    el.dispatchEvent(new PointerEvent('pointerup', at(toRatio)));
     return true;
   },
   // select() picks an option in the first <select> offering it, through the

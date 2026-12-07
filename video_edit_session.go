@@ -28,6 +28,7 @@ type VideoEditSubmitRequest struct {
 	Lifecycle             *EditorSaveLifecycle `json:"lifecycle,omitempty"`
 	Reframe               *VideoReframeParams  `json:"reframe,omitempty"`
 	Trim                  *VideoTrimParams     `json:"trim,omitempty"`
+	Speed                 *VideoSpeedParams    `json:"speed,omitempty"`
 }
 
 type videoPreviewJob struct {
@@ -384,14 +385,27 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 	}
 	a.editSubmitMu.Lock()
 	defer a.editSubmitMu.Unlock()
-	if req.Reframe == nil && req.Trim == nil {
-		return EditOperationState{}, errors.New("reframe or trim parameters are required")
+	// Exactly one tool's parameters per submit: a render is one kind of edit.
+	// (Plain nil checks: a typed nil pointer in an interface is not nil.)
+	submitted := 0
+	if req.Reframe != nil {
+		submitted++
 	}
-	if req.Reframe != nil && req.Trim != nil {
-		return EditOperationState{}, errors.New("submit either reframe or trim parameters, not both")
+	if req.Trim != nil {
+		submitted++
+	}
+	if req.Speed != nil {
+		submitted++
+	}
+	if submitted == 0 {
+		return EditOperationState{}, errors.New("reframe, trim, or speed parameters are required")
+	}
+	if submitted > 1 {
+		return EditOperationState{}, errors.New("submit reframe, trim, or speed parameters — one tool per render, not several")
 	}
 	var reframe *VideoReframeParams
 	var trim *VideoTrimParams
+	var speed *VideoSpeedParams
 	if req.Reframe != nil {
 		validated, err := validateVideoReframe(*req.Reframe)
 		if err != nil {
@@ -405,6 +419,13 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 			return EditOperationState{}, err
 		}
 		trim = &validated
+	}
+	if req.Speed != nil {
+		validated, err := validateVideoSpeed(*req.Speed)
+		if err != nil {
+			return EditOperationState{}, err
+		}
+		speed = &validated
 	}
 	parentID := strings.TrimSpace(req.ParentConversationID)
 	sessionID := strings.TrimSpace(req.SessionConversationID)
@@ -511,7 +532,7 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 		if err != nil {
 			return EditOperationState{}, err
 		}
-		if err := checkVideoEditSourceMatch(reframe, trim, probe, "the normalized source", "reopen the editor"); err != nil {
+		if err := checkVideoEditSourceMatch(reframe, trim, speed, probe, "the normalized source", "reopen the editor"); err != nil {
 			return EditOperationState{}, err
 		}
 		var discardParent func()
@@ -573,7 +594,7 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 	if err != nil {
 		return EditOperationState{}, err
 	}
-	if err := checkVideoEditSourceMatch(reframe, trim, probe, "the selected video source", "use the result as source again and retry"); err != nil {
+	if err := checkVideoEditSourceMatch(reframe, trim, speed, probe, "the selected video source", "use the result as source again and retry"); err != nil {
 		return EditOperationState{}, err
 	}
 	op := EditOperation{
@@ -589,6 +610,11 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 		op.Kind = editOperationKindTrim
 		op.Reframe = nil
 		op.Trim = trim
+	}
+	if speed != nil {
+		op.Kind = editOperationKindSpeed
+		op.Reframe = nil
+		op.Speed = speed
 	}
 	turn := HistoryTurn{
 		SchemaVersion:  1,
@@ -632,8 +658,9 @@ func (a *App) SubmitVideoEdit(req VideoEditSubmitRequest) (EditOperationState, e
 
 // checkVideoEditSourceMatch refuses a submit whose parameters were derived from
 // a different copy of the source than the one that will render — a stale draft
-// must fail with guidance instead of cutting or framing the wrong pixels.
-func checkVideoEditSourceMatch(reframe *VideoReframeParams, trim *VideoTrimParams, probe ToolProbeResult, where, remedy string) error {
+// must fail with guidance instead of cutting, retiming, or framing the wrong
+// pixels.
+func checkVideoEditSourceMatch(reframe *VideoReframeParams, trim *VideoTrimParams, speed *VideoSpeedParams, probe ToolProbeResult, where, remedy string) error {
 	if reframe != nil {
 		if reframe.Source.Width != probe.Width || reframe.Source.Height != probe.Height {
 			return fmt.Errorf("the submitted framing targets %dx%d, but %s is %dx%d — %s", reframe.Source.Width, reframe.Source.Height, where, probe.Width, probe.Height, remedy)
@@ -648,6 +675,14 @@ func checkVideoEditSourceMatch(reframe *VideoReframeParams, trim *VideoTrimParam
 		}
 		if absDurationDelta(trim.Source.DurationSeconds, probe.Duration) > 0.25 {
 			return fmt.Errorf("the submitted trim duration no longer matches %s — %s", where, remedy)
+		}
+	}
+	if speed != nil {
+		if speed.Source.Width != probe.Width || speed.Source.Height != probe.Height {
+			return fmt.Errorf("the submitted speed targets %dx%d, but %s is %dx%d — %s", speed.Source.Width, speed.Source.Height, where, probe.Width, probe.Height, remedy)
+		}
+		if absDurationDelta(speed.Source.DurationSeconds, probe.Duration) > 0.25 {
+			return fmt.Errorf("the submitted speed duration no longer matches %s — %s", where, remedy)
 		}
 	}
 	return nil
@@ -795,6 +830,15 @@ func (a *App) executeVideoEditOperation(ctx context.Context, cancel context.Canc
 		if buildErr == nil {
 			processDuration, buildErr = videoTrimKeptSeconds(*op.Trim)
 		}
+	case op.Speed != nil:
+		// Likewise on the output timeline: each range renders its source
+		// stretch divided by its speed, and the pinned frame rate is the
+		// probed source's.
+		staged = filepath.Join(staging, "retimed.mp4")
+		args, buildErr = videoSpeedFFmpegArgs(*op.Speed, inputPath, staged, hasAudio, probe.FPS)
+		if buildErr == nil {
+			processDuration, buildErr = videoSpeedOutputSeconds(*op.Speed)
+		}
 	default:
 		buildErr = fmt.Errorf("operation %s carries no render payload", op.Kind)
 	}
@@ -861,8 +905,8 @@ func (a *App) executeVideoEditOperation(ctx context.Context, cancel context.Canc
 		op.ResultWidth = op.Reframe.Output.Width
 		op.ResultHeight = op.Reframe.Output.Height
 		op.ResultDurationSeconds = probe.Duration
-	case op.Trim != nil:
-		// Trim changes time, never geometry.
+	case op.Trim != nil, op.Speed != nil:
+		// Trim and speed change time, never geometry.
 		op.ResultWidth = probe.Width
 		op.ResultHeight = probe.Height
 		op.ResultDurationSeconds = processDuration
@@ -875,8 +919,10 @@ func (a *App) executeVideoEditOperation(ctx context.Context, cancel context.Canc
 }
 
 // verifyVideoEditResult refuses a render that did not preserve what its
-// operation promised: reframe keeps duration and swaps geometry, trim keeps
-// geometry and lands on the kept duration — both keep the audio track.
+// operation promised: reframe keeps duration and swaps geometry; trim and
+// speed keep geometry and land on their retimed duration (the kept seconds,
+// or the source with each range divided by its speed) — all keep the audio
+// track.
 func verifyVideoEditResult(op EditOperation, result, source ToolProbeResult, hasAudio bool, expectedDuration float64) error {
 	if hasAudio && result.AudioCodec == "" {
 		return errors.New("the rendered video lost the audio track")
@@ -887,7 +933,7 @@ func verifyVideoEditResult(op EditOperation, result, source ToolProbeResult, has
 		}
 		return nil
 	}
-	if op.Trim != nil {
+	if op.Trim != nil || op.Speed != nil {
 		if result.Width != source.Width || result.Height != source.Height || absDurationDelta(result.Duration, expectedDuration) > 0.25 {
 			return errors.New("the rendered video did not preserve the requested dimensions, duration, or audio")
 		}

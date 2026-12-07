@@ -198,7 +198,7 @@ func TestVideoTrimSubmitGuards(t *testing.T) {
 			},
 		}
 	}
-	if _, err := app.SubmitVideoEdit(VideoEditSubmitRequest{ParentConversationID: parent, SourceArtifactID: artifact, Reframe: &params, Trim: trim(0, 1, info.Width, info.Height, info.DurationSeconds)}); err == nil || !strings.Contains(err.Error(), "not both") {
+	if _, err := app.SubmitVideoEdit(VideoEditSubmitRequest{ParentConversationID: parent, SourceArtifactID: artifact, Reframe: &params, Trim: trim(0, 1, info.Width, info.Height, info.DurationSeconds)}); err == nil || !strings.Contains(err.Error(), "one tool per render") {
 		t.Fatalf("accepted both payloads: %v", err)
 	}
 	stale := trim(0, 1, info.Width+2, info.Height, info.DurationSeconds)
@@ -221,6 +221,47 @@ func TestVideoTrimSubmitGuards(t *testing.T) {
 	op := waitForEditTerminal(t, config.Storage, state.SessionConversationID, state.Operation.ID)
 	if op.Status != editOperationStatusCancelled {
 		t.Fatalf("trim render status %s: %s", op.Status, op.Error)
+	}
+}
+
+// TestVideoSpeedSubmitGuards is the trim guard test's speed sibling: one
+// payload per submit, the stale-source guard, a refused normal-speed range,
+// and a queued speed render that cancels like the others.
+func TestVideoSpeedSubmitGuards(t *testing.T) {
+	app, config, parent, artifact, info, params := videoSessionTestApp(t, "cancel")
+	speed := func(start, end, rate float64, sourceWidth, sourceHeight int, duration float64) *VideoSpeedParams {
+		return &VideoSpeedParams{
+			Version: 1,
+			Source:  VideoReframeSource{Width: sourceWidth, Height: sourceHeight, DurationSeconds: duration},
+			Ranges:  []VideoSpeedRange{{StartSeconds: start, EndSeconds: end, Speed: rate}},
+		}
+	}
+	if _, err := app.SubmitVideoEdit(VideoEditSubmitRequest{ParentConversationID: parent, SourceArtifactID: artifact, Reframe: &params, Speed: speed(0, 2, 2, info.Width, info.Height, info.DurationSeconds)}); err == nil || !strings.Contains(err.Error(), "one tool per render") {
+		t.Fatalf("accepted both payloads: %v", err)
+	}
+	if _, err := app.SubmitVideoEdit(VideoEditSubmitRequest{ParentConversationID: parent, SourceArtifactID: artifact}); err == nil || !strings.Contains(err.Error(), "parameters are required") {
+		t.Fatalf("accepted a submit with no payload: %v", err)
+	}
+	stale := speed(0, 2, 2, info.Width+2, info.Height, info.DurationSeconds)
+	if _, err := app.SubmitVideoEdit(VideoEditSubmitRequest{ParentConversationID: parent, SourceArtifactID: artifact, SourceDigest: info.SourceDigest, Speed: stale}); err == nil || !strings.Contains(err.Error(), "speed targets") {
+		t.Fatalf("accepted stale speed source: %v", err)
+	}
+	if _, err := app.SubmitVideoEdit(VideoEditSubmitRequest{ParentConversationID: parent, SourceArtifactID: artifact, SourceDigest: info.SourceDigest, Speed: speed(0, 2, 1, info.Width, info.Height, info.DurationSeconds)}); err == nil {
+		t.Fatal("accepted a normal-speed range")
+	}
+	state, err := app.SubmitVideoEdit(VideoEditSubmitRequest{ParentConversationID: parent, SourceArtifactID: artifact, SourceDigest: info.SourceDigest, Speed: speed(0.5, 1.5, 2, info.Width, info.Height, info.DurationSeconds)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Operation.Kind != editOperationKindSpeed || state.Operation.Speed == nil || state.Operation.Trim != nil || state.Operation.Reframe != nil || state.Operation.Backend != "ffmpeg" {
+		t.Fatalf("incorrect speed operation attribution: %+v", state.Operation)
+	}
+	if err := app.CancelVideoEdit(state.SessionConversationID, state.Operation.ID); err != nil {
+		t.Fatal(err)
+	}
+	op := waitForEditTerminal(t, config.Storage, state.SessionConversationID, state.Operation.ID)
+	if op.Status != editOperationStatusCancelled {
+		t.Fatalf("speed render status %s: %s", op.Status, op.Error)
 	}
 }
 

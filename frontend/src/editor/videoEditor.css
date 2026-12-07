@@ -278,6 +278,137 @@
   box-shadow: inset 1px 0 0 rgba(224, 108, 91, .5), inset -1px 0 0 rgba(224, 108, 91, .5);
 }
 
+/* Speed tool: one tinted band per speed range lies OVER the filmstrip — a
+   pill names its speed, and the tint tells a slow motion (cool) from a
+   speed-up (warm). Unlike the trim overlays these take the pointer: a band
+   selects, slides, and resizes by its outer 9px. The playhead, later in the
+   DOM, stays on top. */
+.video-editor .video-timeline-range {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  display: flex;
+  align-items: flex-start;
+  padding: 2px 0;
+  overflow: hidden;
+  border: 0;
+  border-inline: 2px solid rgba(224, 140, 91, .95);
+  border-radius: 3px;
+  background: rgba(224, 140, 91, .24);
+  cursor: grab;
+  touch-action: none;
+}
+
+.video-editor .video-timeline-range.slow {
+  border-inline-color: rgba(138, 180, 248, .95);
+  background: rgba(138, 180, 248, .22);
+}
+
+.video-editor .video-timeline-range.selected {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .65);
+}
+
+.video-editor .video-timeline-range:active {
+  cursor: grabbing;
+}
+
+.video-editor .video-timeline-range-edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: ew-resize;
+}
+
+.video-editor .video-timeline-range-edge.in {
+  left: 0;
+}
+
+.video-editor .video-timeline-range-edge.out {
+  right: 0;
+}
+
+.video-editor .video-timeline-range-pill {
+  margin-left: 3px;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: rgba(16, 18, 20, .84);
+  color: #f3f0e8;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Speed tool: the preset row is the primary control — one click retimes its
+   target (the whole clip, or the selected range). It wraps four to a row
+   rather than squeeze seven labels into the inspector's width. */
+.video-editor .video-speed-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.video-editor .video-speed-presets button {
+  flex: 1 1 calc(25% - 6px);
+  width: auto;
+  min-width: 0;
+  height: 30px;
+  border: 1px solid #3a3e41;
+  border-radius: 6px;
+  padding: 0 4px;
+  background: transparent;
+  color: #d9d7cf;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.video-editor .video-speed-presets button.active {
+  border-color: #8ab4f8;
+  background: #34393d;
+  color: #f3f0e8;
+}
+
+.video-editor .video-speed-presets button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+/* The stage note: which clip the tool on screen acts on. It turns amber when
+   a finished result from another tool sits unadopted; its button adopts that
+   result in place. */
+.video-editor .video-source-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: #9a978f;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.video-editor .video-source-note.adopt {
+  color: #e8c46a;
+}
+
+.video-editor .video-source-note button {
+  width: auto;
+  border: 1px solid #3a3e41;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: transparent;
+  color: #f3f0e8;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.video-editor .video-source-note button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
 /* Trim mode renders no crop output, so the source panel spans the stage. */
 .video-editor .video-stage.solo {
   grid-template-columns: 1fr;

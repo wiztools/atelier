@@ -36,6 +36,7 @@ const (
 	editOperationKindCrop      = "crop"
 	editOperationKindReframe   = "video-reframe"
 	editOperationKindTrim      = "video-trim"
+	editOperationKindSpeed     = "video-speed"
 	editOperationKindAudioTrim = "audio-trim"
 )
 
@@ -110,6 +111,7 @@ type EditOperation struct {
 	Crop      *CropOperationParams    `json:"crop,omitempty"`
 	Reframe   *VideoReframeParams     `json:"reframe,omitempty"`
 	Trim      *VideoTrimParams        `json:"trim,omitempty"`
+	Speed     *VideoSpeedParams       `json:"speed,omitempty"`
 	AudioTrim *AudioTrimParams        `json:"audioTrim,omitempty"`
 	// AdoptedAt records when this operation's result was added to the parent
 	// conversation (AddEditResultToConversation) — the idempotency mark that

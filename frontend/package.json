@@ -13,6 +13,7 @@
     "test:video-reframe": "node test/run-video-reframe-tests.cjs",
     "test:video-timeline": "node test/run-video-timeline-tests.cjs",
     "test:video-trim": "node test/run-video-trim-tests.cjs",
+    "test:video-speed": "node test/run-video-speed-tests.cjs",
     "test:audio-trim": "node test/run-audio-trim-tests.cjs",
     "test:subtitle-model": "node test/run-subtitle-model-tests.cjs",
     "test:composition-model": "node test/run-composition-model-tests.cjs",
