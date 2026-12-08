@@ -305,4 +305,10 @@ func TestExtendAudioDescriptionBlessesBareLength(t *testing.T) {
 	if !strings.Contains(content["description"].(string), "continue in the same style") {
 		t.Fatalf("content param should carry the bare-length default too: %#v", content)
 	}
+	for _, provider := range []string{"fal", "replicate"} {
+		desc := extendAudioDescription(provider)
+		if !strings.Contains(desc, "use pad_audio") {
+			t.Fatalf("extendAudioDescription(%q) should point silence-padding asks to pad_audio:\n%s", provider, desc)
+		}
+	}
 }

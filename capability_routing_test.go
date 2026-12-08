@@ -338,6 +338,29 @@ func TestTriagePromptListsAudioTools(t *testing.T) {
 	}
 }
 
+// TestTriagePromptRoutesSilencePaddingToPadAudio pins the routing carve-out
+// between cloud extend_audio (generates new sound) and local pad_audio (pads
+// with silence/empty fillers to a target length via ffmpeg). Without the
+// carve-out, "extend for 5s with empty fillers at the end" falls into audio
+// mode and bills extend_audio for generated sound.
+func TestTriagePromptRoutesSilencePaddingToPadAudio(t *testing.T) {
+	registry := newHarnessToolRegistry([]HarnessToolDefinition{
+		extendAudioToolDefinition("fal"),
+		padAudioToolDefinition(),
+	})
+	prompt := triageSystemPrompt(registry, nil, "/tmp/ws", false)
+	for _, want := range []string{
+		"pad_audio",
+		"empty fillers",
+		"pad_audio can pad an attached audio clip with silence",
+		`route it as a mediaEdit with responseMode "text" and name pad_audio in toolTask instead of extend_audio`,
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("triage prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
 // TestTriagePromptBaresVideoExtendAsVideoMode pins the video sibling of the
 // audio-extend guidance above: conv_c9a17b4c860500ddff15984f, a bare "extend
 // this video by 5s" follow-up with no attachment, was routed to text mode

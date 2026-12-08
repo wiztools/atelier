@@ -50,7 +50,7 @@ func ffmpegToolsConfigured(config AppConfig) bool {
 // configured. It tells the model what actually happened (the capability is
 // absent, not broken) and the exact remedy to relay, so a from-knowledge
 // answer can't masquerade as a failed edit or hand the user a raw CLI recipe.
-const localMediaEditUnavailableNote = "Atelier note: the user's latest request asks for a local media edit — capturing a frame or a contact sheet, splitting or trimming a clip or audio recording, joining clips or audio files, converting an audio file's format, cropping/resizing/rotating/reversing a clip, fading a clip or recording in or out, or extracting/replacing audio — but no ffmpeg CLI was detected on this machine, so Atelier has no tool that can perform it. Do not claim the edit was done and do not attempt it through other tools. Tell the user plainly that local media editing needs a one-time install: install ffmpeg with `brew install ffmpeg` (or set an explicit binary in Settings → Local Tools); Atelier detects it automatically on the next message."
+const localMediaEditUnavailableNote = "Atelier note: the user's latest request asks for a local media edit — capturing a frame or a contact sheet, splitting or trimming a clip or audio recording, joining clips or audio files, converting an audio file's format, cropping/resizing/rotating/reversing a clip, fading a clip or recording in or out, padding a recording with silence, or extracting/replacing audio — but no ffmpeg CLI was detected on this machine, so Atelier has no tool that can perform it. Do not claim the edit was done and do not attempt it through other tools. Tell the user plainly that local media editing needs a one-time install: install ffmpeg with `brew install ffmpeg` (or set an explicit binary in Settings → Local Tools); Atelier detects it automatically on the next message."
 
 // mediaEditFallbackNotice returns the deterministic one-line blockquote for
 // the chat reply when the final model's answer did not already mention ffmpeg
@@ -90,6 +90,7 @@ func ffmpegToolDefinitions(config AppConfig) []HarnessToolDefinition {
 		burnSubtitlesToolDefinition(),
 		transformVideoToolDefinition(),
 		transformAudioToolDefinition(),
+		padAudioToolDefinition(),
 		reverseVideoToolDefinition(),
 	}
 	if _, ok := resolveLocalFFprobeBinary(config); ok {
@@ -1221,6 +1222,19 @@ func ffmpegConvertVideoArgs(input, output string, codecArgs []string) []string {
 // drops embedded cover art, the audio tools' shared idiom.
 func ffmpegTransformAudioArgs(input, audioFilters string, codecArgs []string, output string) []string {
 	args := []string{"-i", input, "-vn", "-af", audioFilters}
+	args = append(args, codecArgs...)
+	return append(args, output)
+}
+
+// ffmpegPadAudioArgs pads a recording through an -af silence chain onto a fixed
+// total length: -t is an output option, so it caps the finished file at the
+// target (apad emits silence in frame-sized packets and would otherwise run a
+// packet past it). The executor refuses a source already at or past the target
+// first — on its own -t would TRUNCATE that recording instead of padding it
+// (verified on ffmpeg 9: a 7s clip comes out 5.000s). -vn drops embedded cover
+// art, the audio tools' shared idiom.
+func ffmpegPadAudioArgs(input, audioFilters string, targetSeconds float64, codecArgs []string, output string) []string {
+	args := []string{"-i", input, "-vn", "-af", audioFilters, "-t", formatJoinSeconds(targetSeconds)}
 	args = append(args, codecArgs...)
 	return append(args, output)
 }
@@ -3070,6 +3084,21 @@ func transformAudioTarget(codec string) (ext, mimeType string, codecArgs []strin
 	}
 }
 
+// padAudioTarget is transformAudioTarget's silence-padding twin: the padded
+// recording keeps its own codec, falling back to MP3 192k with a pad-worded
+// notice when the codec is unknown or unmapped.
+func padAudioTarget(codec string) (ext, mimeType string, codecArgs []string, notice string) {
+	ext, mimeType, codecArgs, known := audioCodecReencodeTarget(codec)
+	switch {
+	case known:
+		return ext, mimeType, codecArgs, ""
+	case codec == "":
+		return ext, mimeType, codecArgs, "the recording's codec could not be identified, so the padded recording was converted to MP3 192kbps."
+	default:
+		return ext, mimeType, codecArgs, fmt.Sprintf("the recording's codec (%s) has no re-encode mapping here, so the padded recording was converted to MP3 192kbps.", codec)
+	}
+}
+
 // audioMimeForExtension maps a staged audio file's extension onto the MIME
 // type the artifact carries — the reverse of the copy path, where the output
 // container is the first clip's own extension.
@@ -4087,6 +4116,193 @@ func transformAudioToolDefinition() HarnessToolDefinition {
 	}
 }
 
+// Silence-padding bounds. padAudioMaxSeconds (10 minutes) keeps a planner typo
+// from writing a multi-hundred-megabyte PCM WAV; padAudioMinGapSeconds is the
+// smallest gap worth re-encoding for — anything smaller is treated as already
+// at the target length.
+const (
+	padAudioMaxSeconds    = 600.0
+	padAudioMinGapSeconds = 0.01
+)
+
+// normalizePadAudioMode resolves pad_audio's side selector: "end" (the default,
+// trailing silence), "start" (leading silence), or "both" (split evenly before
+// and after so the recording sits centered in the target length).
+func normalizePadAudioMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "end":
+		return "end", true
+	case "start":
+		return "start", true
+	case "both":
+		return "both", true
+	}
+	return "", false
+}
+
+// parsePadAudioTargetSeconds reads pad_audio's target total length in seconds,
+// accepting the same bare-decimal and unit forms normalizeDurationSeconds
+// accepts ("5", "5s", "5.5 seconds") and rejecting non-finite or non-numeric
+// strings.
+func parsePadAudioTargetSeconds(raw string) (float64, bool) {
+	normalized := normalizeDurationSeconds(raw)
+	if normalized == "" {
+		return 0, false
+	}
+	seconds, err := strconv.ParseFloat(normalized, 64)
+	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
+		return 0, false
+	}
+	return seconds, true
+}
+
+// padAudioSilenceFilters builds the -af chain for one pad_audio call.
+// apad=whole_dur=<T> pads the tail to at least T; for leading or centered
+// silence, adelay shifts every channel forward (all=1 covers mono, stereo, and
+// multichannel alike) and apad closes any sub-millisecond remainder up to T
+// before ffmpegPadAudioArgs' -t T caps the finished stream.
+func padAudioSilenceFilters(mode string, targetSeconds, sourceSeconds float64) string {
+	whole := "apad=whole_dur=" + formatJoinSeconds(targetSeconds)
+	gap := targetSeconds - sourceSeconds
+	var leadSeconds float64
+	switch mode {
+	case "start":
+		leadSeconds = gap
+	case "both":
+		leadSeconds = gap / 2
+	default:
+		return whole
+	}
+	delayMs := int64(math.Round(leadSeconds * 1000))
+	if delayMs <= 0 {
+		return whole
+	}
+	return fmt.Sprintf("adelay=delays=%d:all=1,%s", delayMs, whole)
+}
+
+func padAudioModePhrase(mode string) string {
+	switch mode {
+	case "start":
+		return "at the start"
+	case "both":
+		return "at the start and end"
+	default:
+		return "at the end"
+	}
+}
+
+// padAudioToolDefinition exposes pad_audio: pad an attached audio recording
+// with silence up to a stated total length using local ffmpeg (apad/adelay).
+// Separate from transform_audio so the tool name is a clear routing target
+// against cloud extend_audio when the user asks to "extend with silence /
+// empty fillers".
+func padAudioToolDefinition() HarnessToolDefinition {
+	return HarnessToolDefinition{
+		Name:        "pad_audio",
+		Title:       "Pad audio with silence",
+		Description: "Use this when the user asks to lengthen or pad an attached AUDIO recording with SILENCE (empty filler, dead air, quiet padding) to reach a target total length — \"pad this audio to 5 seconds\", \"extend this clip to 5s with silence at the end\", \"add empty fillers at the end to make it 5s\", \"put a silent lead-in so it totals 10s\". Nothing is generated — this runs locally with ffmpeg and adds pure silence, unlike extend_audio which generates new music or sound effects in the cloud. Requires an attached audio file (one attached or @-mentioned this turn, or the conversation's newest audio). duration is REQUIRED and is the FINISHED TOTAL length in seconds (e.g. \"5\"), NOT the amount of silence to add — up to 600s. mode picks where the silence goes: \"end\" (the default, trailing silence), \"start\" (leading silence before the recording), or \"both\" (split evenly before and after). Fails if the recording is already at or longer than the requested duration (use split_audio to trim instead). The recording is re-encoded in its own format (a WAV stays WAV, an MP3 stays MP3; an unidentifiable codec becomes MP3 192kbps). The result is attached to the assistant reply and becomes the conversation's newest audio.",
+		Example:     `{"name":"pad_audio","duration":"5"}`,
+		Risk:        HarnessToolRiskRead,
+		ParamSchema: padAudioParamSchema(),
+		Validate: func(prefix string, call HarnessToolCall) []string {
+			if strings.TrimSpace(call.Duration) == "" {
+				return []string{prefix + `.duration is required for pad_audio (finished total length in seconds, e.g. "5")`}
+			}
+			seconds, ok := parsePadAudioTargetSeconds(call.Duration)
+			if !ok {
+				return []string{prefix + `.duration must be a positive number of seconds for pad_audio (e.g. "5")`}
+			}
+			if seconds <= 0 || seconds > padAudioMaxSeconds {
+				return []string{fmt.Sprintf("%s.duration must be greater than 0 and at most %v seconds for pad_audio", prefix, padAudioMaxSeconds)}
+			}
+			if _, ok := normalizePadAudioMode(call.Mode); !ok {
+				return []string{prefix + `.mode must be "end", "start", or "both" for pad_audio`}
+			}
+			return nil
+		},
+		Execute: func(ctx context.Context, tools HarnessToolExecutionContext, call HarnessToolCall) (any, string, error) {
+			source := firstAttachedAudio(tools.AttachedAudios)
+			if source == "" {
+				return nil, "pad requires an attached audio file", errors.New("pad_audio requires an attached audio file — ask the user to attach one first")
+			}
+			target, ok := parsePadAudioTargetSeconds(call.Duration)
+			if !ok || target <= 0 || target > padAudioMaxSeconds {
+				return nil, "pad failed", fmt.Errorf("pad_audio duration must be between 0 and %v seconds", padAudioMaxSeconds)
+			}
+			mode, ok := normalizePadAudioMode(call.Mode)
+			if !ok {
+				return nil, "pad failed", errors.New(`pad_audio mode must be "end", "start", or "both"`)
+			}
+			staging, err := os.MkdirTemp("", "atelier-ffmpeg-*")
+			if err != nil {
+				return nil, "pad failed", err
+			}
+			defer os.RemoveAll(staging)
+			input, err := stageMediaDataURL(staging, "input", source)
+			if err != nil {
+				return nil, "pad failed", err
+			}
+			// Measure the source first: padding cannot silently truncate a file
+			// that is already longer than the target (ffmpegPadAudioArgs passes
+			// -t to cap apad's packet-sized tail), and leading/both padding
+			// needs the real gap to size adelay. Fail closed when unmeasurable.
+			fact, measured := joinAudioClipFactFor(ctx, tools.Config, input, source)
+			if !measured {
+				return nil, "pad failed", errors.New("pad_audio could not read the attached recording's duration — ffprobe is unavailable and the file is not a readable WAV, MP3, FLAC, OGG, or M4A")
+			}
+			if target-fact.Duration < padAudioMinGapSeconds {
+				if fact.Duration > target {
+					return nil, "pad failed", fmt.Errorf("pad_audio cannot pad the attached recording to %ss — it is already %ss long (longer than the target); use split_audio to trim it instead", formatJoinSeconds(target), formatJoinSeconds(fact.Duration))
+				}
+				return nil, "pad failed", fmt.Errorf("pad_audio has nothing to add — the attached recording is already %ss long (at the requested %ss target)", formatJoinSeconds(fact.Duration), formatJoinSeconds(target))
+			}
+			var notices []string
+			ext, mimeType, codecArgs, targetNotice := padAudioTarget(fact.Codec)
+			if targetNotice != "" {
+				notices = append(notices, targetNotice)
+			}
+			filters := padAudioSilenceFilters(mode, target, fact.Duration)
+			staged := filepath.Join(staging, "padded"+ext)
+			args := ffmpegPadAudioArgs(input, filters, target, codecArgs, staged)
+			padArgv, err := runLocalFFmpeg(ctx, tools.Config, args)
+			if err != nil {
+				return nil, "pad failed", err
+			}
+			tempPath, err := promoteStagedOutput(staged, "atelier-audio-*", ext)
+			if err != nil {
+				return nil, "pad failed", err
+			}
+			result := ToolAudioResult{
+				Model:   ffmpegModelName,
+				Prompt:  fmt.Sprintf("pad: to %ss with silence %s", formatJoinSeconds(target), padAudioModePhrase(mode)),
+				Count:   1,
+				Audios:  []ToolAudioFile{{TempPath: tempPath, MimeType: mimeType}},
+				Notices: notices,
+				Command: padArgv,
+			}
+			result.measureAudioLength(ctx, tools.Config, tempPath, nil)
+			if result.DurationSeconds == 0 {
+				if outBytes, readErr := os.ReadFile(tempPath); readErr == nil {
+					if seconds, ok := mediasniff.AudioDuration(outBytes); ok && seconds > 0 {
+						result.DurationSeconds = seconds
+					}
+				}
+			}
+			if notice := soundLengthNotice(result, formatJoinSeconds(target)); notice != "" {
+				result.Notices = append(result.Notices, notice)
+			}
+			delivered := formatJoinSeconds(target) + "s"
+			if result.DurationSeconds > 0 {
+				delivered = formatAudioLength(result.DurationSeconds)
+			}
+			summary := fmt.Sprintf("padded a %ss recording to %s with silence %s with ffmpeg",
+				formatJoinSeconds(fact.Duration), delivered, padAudioModePhrase(mode))
+			return result, summary, nil
+		},
+		Activity: ffmpegActivity("pad-audio"),
+	}
+}
+
 // reverseVideoToolDefinition exposes reverse_video: play an attached clip
 // backwards — the rewind/boomerang effect, and half of the reverse → extend →
 // reverse pipeline that extends a clip's beginning (generation models only
@@ -4610,6 +4826,21 @@ func transformAudioParamSchema() map[string]any {
 			"fadeOut": numberParam("Optional — fade out to silence over this many seconds at the end, 0.1 to 30. At least one of fadeIn/fadeOut is required; a fade longer than half the recording is shortened."),
 		},
 		"required": []string{},
+	}
+}
+
+// padAudioParamSchema declares pad_audio's target total length and placement:
+// both reuse existing HarnessToolCall fields (duration, mode) so the planner
+// grammar needs no new slots.
+func padAudioParamSchema() map[string]any {
+	return map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties": map[string]any{
+			"duration": stringParam(`Required — the finished TOTAL length in seconds (e.g. "5"), not the amount of silence to add. Must be greater than 0 and at most 600, and longer than the attached recording.`),
+			"mode":     enumParam(`Optional — where the silence is placed: "end" (the default, trailing silence), "start" (leading silence before the recording), or "both" (split evenly before and after).`, "end", "start", "both"),
+		},
+		"required": []string{"duration"},
 	}
 }
 

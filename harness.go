@@ -217,14 +217,16 @@ type HarnessToolCall struct {
 	// omitted, the configured default dimensions are used. See
 	// generateImageParamSchema and imageSizeForAspectRatio.
 	AspectRatio string `json:"aspectRatio,omitempty"`
-	// Duration is an optional generate_sound and generate_video input naming the
-	// target clip length (a fal enum/seconds string, e.g. "10"). For sound it is
-	// the target music/sound-effect length; generate_speech has no duration
-	// input (length follows the spoken text). For
-	// video it is forwarded only when the model exposes a duration input; for an
-	// extend (an attached video) the value is the length of the extension, not
-	// the total output length. Forwarded only when set — see
-	// generateSoundParamSchema / generateVideoParamSchema.
+	// Duration is an optional generate_sound, generate_video, and extend_audio
+	// input (a fal enum/seconds string, e.g. "10") and pad_audio's required
+	// target total length in seconds (e.g. "5"). For sound it is the target
+	// music/sound-effect length; generate_speech has no duration input (length
+	// follows the spoken text). For video it is forwarded only when the model
+	// exposes a duration input; for an extend (an attached video or audio) the
+	// value is the length of the extension, not the total output length. For
+	// pad_audio it is the finished total length after silence padding. Forwarded
+	// only when set — see generateSoundParamSchema / generateVideoParamSchema /
+	// padAudioParamSchema.
 	Duration string `json:"duration,omitempty"`
 	// Resolution is an optional generate_video input naming the output resolution
 	// tier (a fal enum string, e.g. "720p", "1080p", "4k"). Tiers vary by model —
@@ -4206,6 +4208,8 @@ var toolConsumedMediaKinds = map[string]map[string]bool{
 	"convert_audio":       {"audio": true},
 	"split_audio":         {"audio": true},
 	"join_audios":         {"audio": true},
+	"transform_audio":     {"audio": true},
+	"pad_audio":           {"audio": true},
 	"extend_audio":        {"audio": true},
 	voiceChangerToolName:  {"audio": true},
 	"replace_audio":       {"audio": true, "video": true},

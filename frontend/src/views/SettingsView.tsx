@@ -422,7 +422,7 @@ export function SettingsView({app}: {app: AppModel}) {
                     Video &amp; Audio Tools (FFmpeg){' '}
                     <InfoHint
                       label="Local video and audio tools"
-                      text="ffmpeg powers the local video and audio tools in chat: screenshot or storyboard a clip, split, join (with crossfades), extract, replace, or remove audio, convert formats, change speed or shape, reverse playback, fade in or out, and burn subtitles. Detected automatically on PATH, or set an explicit binary below. A missing ffprobe only degrades some paths — joins always re-encode and audio extraction falls back to MP3."
+                      text="ffmpeg powers the local video and audio tools in chat: screenshot or storyboard a clip, split, join (with crossfades), extract, replace, or remove audio, convert formats, change speed or shape, reverse playback, fade in or out, pad audio with silence, and burn subtitles. Detected automatically on PATH, or set an explicit binary below. A missing ffprobe only degrades some paths — joins always re-encode and audio extraction falls back to MP3."
                     />
                   </h3>
                   <div className="settings-rows">

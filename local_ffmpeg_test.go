@@ -15,6 +15,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"atelier/internal/mediasniff"
 	"atelier/internal/mediasniff/mediasnifftest"
 )
 
@@ -967,6 +969,39 @@ func TestFFmpegToolValidation(t *testing.T) {
 	}
 	if errors := reverse.Validate("toolCalls[0]", HarnessToolCall{Mode: "louder"}); len(errors) == 0 || !strings.Contains(errors[0], `.mode must be "sound" or "mute"`) {
 		t.Errorf("reverse with a bad mode = %v, want the mode enum error", errors)
+	}
+
+	padAudio := padAudioToolDefinition()
+	if errors := padAudio.Validate("toolCalls[0]", HarnessToolCall{}); len(errors) == 0 || !strings.Contains(errors[0], ".duration is required for pad_audio") {
+		t.Errorf("pad_audio without duration = %v, want the required-duration error", errors)
+	}
+	for _, valid := range []HarnessToolCall{
+		{Duration: "5"},
+		{Duration: "5s"},
+		{Duration: "5.5 seconds", Mode: "start"},
+		{Duration: "10", Mode: "both"},
+		{Duration: "600", Mode: "end"},
+	} {
+		if errors := padAudio.Validate("toolCalls[0]", valid); len(errors) != 0 {
+			t.Errorf("valid pad_audio %+v = %v, want none", valid, errors)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		call HarnessToolCall
+		want string
+	}{
+		{"unreadable", HarnessToolCall{Duration: "auto"}, "positive number of seconds"},
+		{"non-numeric", HarnessToolCall{Duration: "five"}, "positive number of seconds"},
+		{"nan", HarnessToolCall{Duration: "NaN"}, "positive number of seconds"},
+		{"zero", HarnessToolCall{Duration: "0"}, "greater than 0 and at most 600"},
+		{"negative", HarnessToolCall{Duration: "-5"}, "greater than 0 and at most 600"},
+		{"over cap", HarnessToolCall{Duration: "601"}, "greater than 0 and at most 600"},
+		{"bad mode", HarnessToolCall{Duration: "5", Mode: "middle"}, `.mode must be "end", "start", or "both"`},
+	} {
+		if errors := padAudio.Validate("toolCalls[0]", tc.call); len(errors) == 0 || !strings.Contains(errors[0], tc.want) {
+			t.Errorf("pad_audio %s (%+v) = %v, want error containing %q", tc.name, tc.call, errors, tc.want)
+		}
 	}
 }
 
@@ -3205,6 +3240,305 @@ func TestFFmpegTransformAudioExecutes(t *testing.T) {
 	})
 }
 
+// fakeFFprobePadAudioScript returns 30s pcm_s16le when probing a staged
+// input file and 45s pcm_s16le when probing a promoted padded output, so
+// TestFFmpegPadAudioExecutes exercises both input and output measurement.
+const fakeFFprobePadAudioScript = `#!/bin/sh
+last=""
+for a in "$@"; do last="$a"; done
+case "$last" in
+  *input*)
+    cat <<'JSON'
+{"format":{"duration":"30.000","format_name":"wav","bit_rate":"1411200","size":"5292044"},"streams":[{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"44100","channels":2}]}
+JSON
+    ;;
+  *)
+    cat <<'JSON'
+{"format":{"duration":"45.000","format_name":"wav","bit_rate":"1411200","size":"7938044"},"streams":[{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"44100","channels":2}]}
+JSON
+    ;;
+esac
+`
+
+func TestPadAudioFiltersAndArgs(t *testing.T) {
+	for _, tc := range []struct {
+		mode   string
+		target float64
+		source float64
+		want   string
+	}{
+		{"end", 5, 2, "apad=whole_dur=5"},
+		{"start", 5, 2, "adelay=delays=3000:all=1,apad=whole_dur=5"},
+		{"both", 5, 2, "adelay=delays=1500:all=1,apad=whole_dur=5"},
+		{"both", 5, 3.2, "adelay=delays=900:all=1,apad=whole_dur=5"},
+	} {
+		if got := padAudioSilenceFilters(tc.mode, tc.target, tc.source); got != tc.want {
+			t.Errorf("padAudioSilenceFilters(%q, %v, %v) = %q, want %q", tc.mode, tc.target, tc.source, got, tc.want)
+		}
+	}
+	gotArgs := ffmpegPadAudioArgs("in.wav", "apad=whole_dur=5", 5, []string{"-c:a", "pcm_s16le"}, "out.wav")
+	wantArgs := []string{"-i", "in.wav", "-vn", "-af", "apad=whole_dur=5", "-t", "5", "-c:a", "pcm_s16le", "out.wav"}
+	if !slices.Equal(gotArgs, wantArgs) {
+		t.Fatalf("ffmpegPadAudioArgs = %v, want %v", gotArgs, wantArgs)
+	}
+}
+
+func TestFFmpegPadAudioExecutes(t *testing.T) {
+	t.Run("pads a WAV at the end in its own format", func(t *testing.T) {
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobePadAudioScript)
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{audioDataURL("audio/wav", "WAV-ONE")},
+		}, "pad_audio", HarnessToolCall{Duration: "45"})
+		if result.Status != "completed" {
+			t.Fatalf("result = %+v (error %s)", result, result.Error)
+		}
+		typed, ok := result.Result.(ToolAudioResult)
+		if !ok || typed.Model != ffmpegModelName || len(typed.Audios) != 1 {
+			t.Fatalf("result payload = %+v", result.Result)
+		}
+		defer os.Remove(typed.Audios[0].TempPath)
+		if typed.Audios[0].MimeType != "audio/wav" || !strings.HasSuffix(typed.Audios[0].TempPath, ".wav") {
+			t.Fatalf("output = %+v, want a WAV", typed.Audios[0])
+		}
+		if args := fakeFFmpegArgs(t, bin); !strings.Contains(args, "-vn -af apad=whole_dur=45 -t 45 -c:a pcm_s16le ") {
+			t.Fatalf("pad args = %q, want apad=whole_dur=45 -t 45 into PCM", args)
+		}
+		if typed.DurationSeconds != 45 {
+			t.Fatalf("DurationSeconds = %v, want 45", typed.DurationSeconds)
+		}
+		if !strings.Contains(result.Summary, "padded a 30s recording to 45.0s with silence at the end") {
+			t.Fatalf("summary = %q, want end-pad summary", result.Summary)
+		}
+		if len(typed.Notices) != 0 {
+			t.Fatalf("notices = %v, want none", typed.Notices)
+		}
+	})
+
+	t.Run("pads at the start with unit-spelled duration", func(t *testing.T) {
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobePadAudioScript)
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{audioDataURL("audio/wav", "WAV-ONE")},
+		}, "pad_audio", HarnessToolCall{Duration: "45s", Mode: "start"})
+		if result.Status != "completed" {
+			t.Fatalf("result = %+v (error %s)", result, result.Error)
+		}
+		typed, _ := result.Result.(ToolAudioResult)
+		defer os.Remove(typed.Audios[0].TempPath)
+		if args := fakeFFmpegArgs(t, bin); !strings.Contains(args, "-vn -af adelay=delays=15000:all=1,apad=whole_dur=45 -t 45 -c:a pcm_s16le ") {
+			t.Fatalf("pad args = %q, want 15000ms adelay + apad", args)
+		}
+		if !strings.Contains(result.Summary, "with silence at the start") {
+			t.Fatalf("summary = %q, want start-pad summary", result.Summary)
+		}
+	})
+
+	t.Run("pads on both sides", func(t *testing.T) {
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobePadAudioScript)
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{audioDataURL("audio/wav", "WAV-ONE")},
+		}, "pad_audio", HarnessToolCall{Duration: "45", Mode: "both"})
+		if result.Status != "completed" {
+			t.Fatalf("result = %+v (error %s)", result, result.Error)
+		}
+		typed, _ := result.Result.(ToolAudioResult)
+		defer os.Remove(typed.Audios[0].TempPath)
+		if args := fakeFFmpegArgs(t, bin); !strings.Contains(args, "-vn -af adelay=delays=7500:all=1,apad=whole_dur=45 -t 45 -c:a pcm_s16le ") {
+			t.Fatalf("pad args = %q, want 7500ms adelay + apad", args)
+		}
+		if !strings.Contains(result.Summary, "with silence at the start and end") {
+			t.Fatalf("summary = %q, want both-sides summary", result.Summary)
+		}
+	})
+
+	t.Run("without ffprobe falls back to pure-Go sniff and MP3 encoding", func(t *testing.T) {
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobeFailScript)
+		twoSecWAV := "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(mediasnifftest.WAV(16000))
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{twoSecWAV},
+		}, "pad_audio", HarnessToolCall{Duration: "5"})
+		if result.Status != "completed" {
+			t.Fatalf("result = %+v (error %s)", result, result.Error)
+		}
+		typed, _ := result.Result.(ToolAudioResult)
+		defer os.Remove(typed.Audios[0].TempPath)
+		if typed.Audios[0].MimeType != "audio/mpeg" || !strings.HasSuffix(typed.Audios[0].TempPath, ".mp3") {
+			t.Fatalf("output = %+v, want MP3 fallback", typed.Audios[0])
+		}
+		if args := fakeFFmpegArgs(t, bin); !strings.Contains(args, "-vn -af apad=whole_dur=5 -t 5 -c:a libmp3lame -b:a 192k ") {
+			t.Fatalf("pad args = %q, want apad into MP3 192k", args)
+		}
+		if !strings.Contains(strings.Join(typed.Notices, " "), "codec could not be identified, so the padded recording was converted to MP3 192kbps") {
+			t.Fatalf("notices = %v, want MP3 fallback notice", typed.Notices)
+		}
+	})
+
+	t.Run("refuses a recording already longer than target without running ffmpeg", func(t *testing.T) {
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobeAudioScript) // 30s
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{audioDataURL("audio/wav", "WAV-ONE")},
+		}, "pad_audio", HarnessToolCall{Duration: "10"})
+		if result.Status != "failed" || !strings.Contains(result.Error, "already 30s long") || !strings.Contains(result.Error, "split_audio") {
+			t.Fatalf("result = %+v (error %s), want over-long refusal naming split_audio", result, result.Error)
+		}
+		if _, err := os.Stat(filepath.Join(bin, "args.txt")); err == nil {
+			t.Fatal("ffmpeg ran despite the source already exceeding the target")
+		}
+	})
+
+	t.Run("refuses a recording already at target length", func(t *testing.T) {
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobeAudioScript) // 30s
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{audioDataURL("audio/wav", "WAV-ONE")},
+		}, "pad_audio", HarnessToolCall{Duration: "30"})
+		if result.Status != "failed" || !strings.Contains(result.Error, "has nothing to add") || !strings.Contains(result.Error, "already 30s long") {
+			t.Fatalf("result = %+v (error %s), want already-at-target refusal", result, result.Error)
+		}
+		if _, err := os.Stat(filepath.Join(bin, "args.txt")); err == nil {
+			t.Fatal("ffmpeg ran despite nothing to pad")
+		}
+	})
+
+	t.Run("fails closed without a measurable duration", func(t *testing.T) {
+		config, _ := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobeFailScript)
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{audioDataURL("audio/mpeg", "NOT-REAL-AUDIO")},
+		}, "pad_audio", HarnessToolCall{Duration: "5"})
+		if result.Status != "failed" || !strings.Contains(result.Error, "could not read the attached recording's duration") {
+			t.Fatalf("result = %+v (error %s), want unreadable-duration failure", result, result.Error)
+		}
+	})
+
+	t.Run("surfaces length-mismatch notice when output measures off target", func(t *testing.T) {
+		// fakeFFprobeAudioScript always reports 30s, even for the promoted output.
+		config, _ := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobeAudioScript)
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{audioDataURL("audio/wav", "WAV-ONE")},
+		}, "pad_audio", HarnessToolCall{Duration: "45"})
+		if result.Status != "completed" {
+			t.Fatalf("result = %+v (error %s)", result, result.Error)
+		}
+		typed, _ := result.Result.(ToolAudioResult)
+		defer os.Remove(typed.Audios[0].TempPath)
+		if !strings.Contains(strings.Join(typed.Notices, " "), "Requested 45s of audio, but ffmpeg delivered 30.0s") {
+			t.Fatalf("notices = %v, want soundLengthNotice on off-target output", typed.Notices)
+		}
+	})
+
+	t.Run("requires an attached recording", func(t *testing.T) {
+		config, _ := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobeAudioScript)
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{}, "pad_audio", HarnessToolCall{Duration: "5"})
+		if result.Status != "failed" || !strings.Contains(result.Error, "requires an attached audio file") {
+			t.Fatalf("result = %+v (error %s), want missing-attachment failure", result, result.Error)
+		}
+	})
+}
+
+// TestFFmpegPadAudioRealFFmpeg exercises pad_audio end-to-end against a real
+// installed ffmpeg: a 2s 440Hz sine WAV is padded to 5s in end/start/both
+// modes, asserting exact output length and verifying via volumedetect that the
+// padded region is silent while the source region keeps its tone.
+func TestFFmpegPadAudioRealFFmpeg(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg on PATH")
+	}
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "tone.wav")
+	if out, err := exec.Command(ffmpeg, "-hide_banner", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-c:a", "pcm_s16le", srcPath).CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg could not synthesize fixture: %v (%s)", err, out)
+	}
+	srcBytes, err := os.ReadFile(srcPath)
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	srcDataURL := "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(srcBytes)
+
+	withRealLocalLookup(t)
+	config := defaultAppConfig()
+	config.Providers.Local.FFmpeg.Binary = ffmpeg
+	if ffprobe, probeErr := exec.LookPath("ffprobe"); probeErr == nil {
+		config.Providers.Local.FFprobe.Binary = ffprobe
+	}
+
+	measureMaxVolumeDB := func(t *testing.T, audioPath, startSec, spanSec string) float64 {
+		t.Helper()
+		out, err := exec.Command(ffmpeg, "-hide_banner", "-ss", startSec, "-i", audioPath, "-t", spanSec, "-af", "volumedetect", "-f", "null", "-").CombinedOutput()
+		if err != nil {
+			t.Fatalf("volumedetect failed: %v (%s)", err, out)
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if _, after, found := strings.Cut(line, "max_volume:"); found {
+				fields := strings.Fields(after)
+				if len(fields) > 0 {
+					db, parseErr := strconv.ParseFloat(fields[0], 64)
+					if parseErr == nil {
+						return db
+					}
+				}
+			}
+		}
+		t.Fatalf("volumedetect reported no max_volume:\n%s", out)
+		return 0
+	}
+
+	for _, tc := range []struct {
+		mode        string
+		silentStart string
+		silentSpan  string
+		toneStart   string
+		toneSpan    string
+	}{
+		{"end", "2.3", "2.5", "0.2", "1.5"},
+		{"start", "0.1", "2.5", "3.2", "1.5"},
+		{"both", "0.1", "1.2", "1.8", "1.4"},
+	} {
+		t.Run("mode_"+tc.mode, func(t *testing.T) {
+			result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+				AttachedAudios: []string{srcDataURL},
+			}, "pad_audio", HarnessToolCall{Duration: "5", Mode: tc.mode})
+			if result.Status != "completed" {
+				t.Fatalf("result = %+v (error %s)", result, result.Error)
+			}
+			typed, ok := result.Result.(ToolAudioResult)
+			if !ok || len(typed.Audios) != 1 {
+				t.Fatalf("result payload = %+v", result.Result)
+			}
+			defer os.Remove(typed.Audios[0].TempPath)
+			outBytes, err := os.ReadFile(typed.Audios[0].TempPath)
+			if err != nil {
+				t.Fatalf("read padded output: %v", err)
+			}
+			gotSeconds, ok := mediasniff.AudioDuration(outBytes)
+			if !ok || math.Abs(gotSeconds-5.0) > 0.05 {
+				t.Fatalf("sniffed output duration = %v (ok=%v), want ~5.0s", gotSeconds, ok)
+			}
+			if math.Abs(typed.DurationSeconds-5.0) > 0.05 {
+				t.Fatalf("result.DurationSeconds = %v, want ~5.0s", typed.DurationSeconds)
+			}
+			if db := measureMaxVolumeDB(t, typed.Audios[0].TempPath, tc.silentStart, tc.silentSpan); db > -60 {
+				t.Fatalf("padded region [%s+%s] max_volume = %v dB, want silence (<= -60 dB)", tc.silentStart, tc.silentSpan, db)
+			}
+			if db := measureMaxVolumeDB(t, typed.Audios[0].TempPath, tc.toneStart, tc.toneSpan); db < -30 {
+				t.Fatalf("tone region [%s+%s] max_volume = %v dB, want audible tone (>= -30 dB)", tc.toneStart, tc.toneSpan, db)
+			}
+			if tc.mode == "both" {
+				if db := measureMaxVolumeDB(t, typed.Audios[0].TempPath, "3.7", "1.1"); db > -60 {
+					t.Fatalf("both-mode trailing silence max_volume = %v dB, want silence (<= -60 dB)", db)
+				}
+			}
+		})
+	}
+
+	t.Run("refuses already-longer real clip", func(t *testing.T) {
+		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{
+			AttachedAudios: []string{srcDataURL},
+		}, "pad_audio", HarnessToolCall{Duration: "1"})
+		if result.Status != "failed" || !strings.Contains(result.Error, "split_audio") {
+			t.Fatalf("result = %+v (error %s), want refusal naming split_audio", result, result.Error)
+		}
+	})
+}
+
 // TestFFmpegRegistryGating pins the tool gates: nothing without a binary, the
 // ffmpeg-backed edit tools (and list_video_transitions) with ffmpeg alone,
 // plus probe_media only when ffprobe also resolves.
@@ -3218,7 +3552,7 @@ func TestFFmpegRegistryGating(t *testing.T) {
 		t.Fatal("ffmpeg tools must be absent without a detected binary")
 	}
 	names := newRegistryNames(t, map[string]string{"ffmpeg": "/opt/test/bin/ffmpeg"})
-	for _, want := range []string{"screenshot_video", "contact_sheet_video", "split_video", "join_videos", "extract_audio", "remove_audio", "replace_audio", "transform_video", "transform_audio", "reverse_video", "list_video_transitions"} {
+	for _, want := range []string{"screenshot_video", "contact_sheet_video", "split_video", "join_videos", "extract_audio", "remove_audio", "replace_audio", "transform_video", "transform_audio", "pad_audio", "reverse_video", "list_video_transitions"} {
 		if !containsString(names, want) {
 			t.Errorf("registry with ffmpeg = %v, want %q", names, want)
 		}
