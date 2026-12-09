@@ -1436,6 +1436,106 @@ func TestTruncateChatHistoryKeepsNewestAndMarksOmission(t *testing.T) {
 	}
 }
 
+// TestTruncateChatHistoryKeepsLatestUserRequest is the regression for a
+// recorded failure: a planning round's newest messages are the planner's own
+// plan echo and the tool results, so a budget too small for both cut the
+// request first — in that case every round-2 planning call saw one tool result
+// and nothing else. The kept window now never starts after the request.
+func TestTruncateChatHistoryKeepsLatestUserRequest(t *testing.T) {
+	// A recorded turn at its sizes: ten earlier messages, the request, a
+	// strict-mode plan echo, one small tool result, and the 2,048-character
+	// floor the 16,384-token num_ctx left for all of it.
+	history := make([]ChatMessage, 0, 13)
+	for i := 0; i < 10; i++ {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		history = append(history, ChatMessage{Role: role, Content: strings.Repeat("x", 80)})
+	}
+	request := ChatMessage{Role: "user", Content: "Add 2s silent padding to the end of @aud_1a2b3c4d"}
+	plan := ChatMessage{Role: "assistant", Content: "{\"brief\":\"" + strings.Repeat("p", 2400) + "\"}"}
+	result := ChatMessage{Role: "tool", Content: `{"name":"pad_audio","status":"failed"}`}
+	messages := append(append([]ChatMessage{}, history...), request, plan, result)
+
+	kept := truncateChatHistoryKeeping(messages, 2048, 10)
+	if len(kept) != 3 {
+		t.Fatalf("kept %d messages, want the request, the plan echo, and the tool result", len(kept))
+	}
+	if kept[0].Role != "user" || kept[0].Content != contextOmittedMarker+"\n\n"+request.Content {
+		t.Fatalf("first kept message = {%s %q}, want the request behind the omission marker", kept[0].Role, kept[0].Content)
+	}
+	if kept[1].Role != "assistant" || kept[1].Content != plan.Content || kept[2].Role != "tool" || kept[2].Content != result.Content {
+		t.Fatalf("kept order = %s/%s/%s, want user → assistant → tool with the round intact", kept[0].Role, kept[1].Role, kept[2].Role)
+	}
+
+	// A budget that already opens the window at the request (2,550 holds the
+	// request, plan echo, and result, and not one message more) is unchanged
+	// by the pin: with or without a request to pin, the same messages survive.
+	pinned := truncateChatHistoryKeeping(messages, 2550, 10)
+	unpinned := truncateChatHistoryKeeping(messages, 2550, -1)
+	if len(pinned) != 3 || len(unpinned) != len(pinned) {
+		t.Fatalf("a window opening at the request kept %d pinned / %d unpinned messages, want the same three", len(pinned), len(unpinned))
+	}
+	for i := range pinned {
+		if pinned[i].Role != unpinned[i].Role || pinned[i].Content != unpinned[i].Content {
+			t.Fatalf("message %d differs with the pin (%s %q) and without (%s %q)", i, pinned[i].Role, pinned[i].Content, unpinned[i].Role, unpinned[i].Content)
+		}
+	}
+
+	// The role alone cannot find the request once notes join the stream: a
+	// trailing role:"user" evidence note is the newest message, and pinning
+	// "the latest user message" by role would pin the note. Callers pass the
+	// request's own index for exactly this shape.
+	withNote := append(append([]ChatMessage{}, messages...), ChatMessage{Role: "user", Content: strings.Repeat("evidence ", 300)})
+	kept = truncateChatHistoryKeeping(withNote, 2048, 10)
+	if len(kept) != 4 || kept[0].Role != "user" || !strings.HasPrefix(kept[0].Content, contextOmittedMarker+"\n\n"+request.Content) {
+		t.Fatalf("kept %d messages with the request index, want the request through the note", len(kept))
+	}
+	if byRole := truncateChatHistory(withNote, 2048); len(byRole) != 1 || byRole[0].Role != "user" {
+		t.Fatalf("by role alone = %+v — the trailing note reads as the latest user message", byRole)
+	}
+
+	// No request in the stream (or none before the cut) keeps the plain walk.
+	withoutUser := []ChatMessage{{Role: "assistant", Content: strings.Repeat("a", 1500)}, {Role: "tool", Content: strings.Repeat("t", 1500)}}
+	if got := truncateChatHistoryKeeping(withoutUser, 2048, -1); len(got) != 1 || got[0].Role != "tool" {
+		t.Fatalf("no request to pin = %+v, want the newest message only", got)
+	}
+}
+
+// TestHarnessContextTokens pins which window a harness call's history is
+// budgeted against: the Ollama num_ctx for the local providers, and the cloud
+// floor for OpenRouter — where num_ctx is not the model's window.
+func TestHarnessContextTokens(t *testing.T) {
+	config := defaultAppConfig()
+	config.Providers.Ollama.NumCtx = 8192
+	engine := newHarnessEngine(config)
+	if got := engine.harnessContextTokens("openrouter"); got != harnessCloudContextTokens {
+		t.Fatalf("openrouter window = %d, want the cloud floor %d", got, harnessCloudContextTokens)
+	}
+	for _, provider := range []string{"ollama", "openai-compatible", "", " openrouter "} {
+		want := engine.numCtx()
+		if strings.TrimSpace(provider) == "openrouter" {
+			want = harnessCloudContextTokens
+		}
+		if got := engine.harnessContextTokens(provider); got != want {
+			t.Fatalf("harnessContextTokens(%q) = %d, want %d", provider, got, want)
+		}
+	}
+
+	// What each window leaves for the conversation beside a ~53K-character
+	// planner prompt: the Ollama budget sits on its floor, the cloud one leaves
+	// the whole history room.
+	system := strings.Repeat("c", 53026)
+	if got := historyBudgetChars(engine.harnessContextTokens("ollama"), system, harnessPlanNumPredict); got != minHistoryBudgetChars {
+		t.Fatalf("Ollama planner history budget = %d, want the %d floor", got, minHistoryBudgetChars)
+	}
+	cloud := historyBudgetChars(engine.harnessContextTokens("openrouter"), system, harnessPlanNumPredict)
+	if want := harnessCloudContextTokens*contextCharsPerToken - len(system) - harnessPlanNumPredict*contextCharsPerToken; cloud != want || cloud <= minHistoryBudgetChars {
+		t.Fatalf("OpenRouter planner history budget = %d, want %d", cloud, want)
+	}
+}
+
 func TestToolResultMessagesCapOversizedResults(t *testing.T) {
 	huge := HarnessToolResult{
 		Name:    "run_command",
@@ -3631,6 +3731,148 @@ func TestHarnessFeedsToolFailureBackToPlanner(t *testing.T) {
 	activity := activities[0].(map[string]any)
 	if activity["name"] != "read_file" || activity["status"] != "failed" {
 		t.Fatalf("tool activity = %+v, want failed read_file", activity)
+	}
+}
+
+// TestHarnessReplanRoundKeepsUserRequest drives the shape one recorded turn
+// ended on: a tool fails, and the replan round's history budget — the num_ctx
+// floor, beside a planner prompt that fills the window — cannot hold the plan
+// echo and the tool result together. The request used to be the message that
+// fell off, so the planner replanned against a result it could no longer see
+// the question for. It must ride into every replan round.
+func TestHarnessReplanRoundKeepsUserRequest(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	config := defaultAppConfig()
+	config.Storage = ConfigStorage{
+		Root:      filepath.Join(home, ".atelier"),
+		History:   filepath.Join(home, ".atelier", "history"),
+		Artifacts: filepath.Join(home, ".atelier", "history"),
+	}
+	config.Tools.Filesystem.Root = filepath.Join(home, "tool-root")
+	config.Providers.Ollama.BaseURL = "http://ollama.test"
+	config.Providers.Ollama.Models.Primary = "chat-box-model"
+	config.Providers.Ollama.Models.Harness = "harness-model"
+	// Small enough that the planner's history budget sits on its floor: the
+	// tool catalog alone overflows this window.
+	config.Providers.Ollama.NumCtx = 2048
+	if err := os.MkdirAll(config.Tools.Filesystem.Root, 0755); err != nil {
+		t.Fatalf("MkdirAll returned error: %v", err)
+	}
+	if err := writeAppConfig(config); err != nil {
+		t.Fatalf("writeAppConfig returned error: %v", err)
+	}
+
+	const request = "Read the missing status file and tell me what it says."
+	completion := func(content string) *http.Response {
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(`{"model":"harness-model","message":{"role":"assistant","content":` + strconv.Quote(content) + `},"done":true,"done_reason":"stop","eval_count":2}`)), Header: http.Header{"Content-Type": []string{"application/json"}}}
+	}
+	var plannerRounds [][]any // each planning request's messages, in order
+	triaged := false
+	app := NewApp()
+	app.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/api/chat" {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader("not found"))}, nil
+		}
+		var payload map[string]any
+		data, _ := io.ReadAll(req.Body)
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatalf("provider request body is not JSON: %v", err)
+		}
+		if payload["stream"] == false {
+			// The planner's is the only request whose schema has toolCalls.
+			schema, _ := payload["format"].(map[string]any)
+			properties, _ := schema["properties"].(map[string]any)
+			if _, isPlanner := properties["toolCalls"]; !isPlanner {
+				if triaged {
+					return completion(`{"selected":false,"name":"","description":"","reason":"","path":""}`), nil
+				}
+				triaged = true
+				return completion(`{"needsTools":true,"responseMode":"text","toolTask":"Read missing-status.txt and report its contents.","reason":"The answer depends on a workspace file."}`), nil
+			}
+			plannerRounds = append(plannerRounds, payload["messages"].([]any))
+			if len(plannerRounds) == 1 {
+				// A strict-mode-sized plan echo: past the whole floor budget.
+				return completion(`{"brief":"` + strings.Repeat("p", 2400) + `","needsTools":true,"reason":"The answer depends on the actual file content.","toolCalls":[{"name":"read_file","path":"missing-status.txt"}]}`), nil
+			}
+			return completion(`{"brief":"The status file could not be read.","needsTools":false,"reason":"The failed read is the answer-relevant evidence.","toolCalls":[]}`), nil
+		}
+		body := fmt.Sprintln(`{"model":"chat-box-model","message":{"role":"assistant","content":"I couldn't read the missing status file."},"done":false}`) +
+			fmt.Sprintln(`{"model":"chat-box-model","done":true,"done_reason":"stop","eval_count":3}`)
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{"Content-Type": []string{"application/x-ndjson"}}}, nil
+	})
+
+	app.runChatStream(context.Background(), "request-replan", ChatRequest{
+		BaseURL: "http://ollama.test",
+		Model:   "chat-box-model",
+		Messages: []ChatMessage{
+			{Role: "user", Content: "Earlier question"},
+			{Role: "assistant", Content: "Earlier answer"},
+			{Role: "user", Content: request},
+		},
+	})
+
+	if len(plannerRounds) != 2 {
+		t.Fatalf("planning rounds = %d, want the failure fed back for a second round", len(plannerRounds))
+	}
+	message := func(round int, index int) (string, string) {
+		t.Helper()
+		messages := plannerRounds[round]
+		// The Ollama adapter carries the system prompt as a leading message.
+		if first, _ := messages[0].(map[string]any); first["role"] == "system" {
+			messages = messages[1:]
+		}
+		if index < 0 {
+			index += len(messages)
+		}
+		entry, _ := messages[index].(map[string]any)
+		role, _ := entry["role"].(string)
+		content, _ := entry["content"].(string)
+		return role, content
+	}
+	if role, content := message(0, -1); role != "user" || content != request {
+		t.Fatalf("round 1 ends with {%s %q}, want the request", role, content)
+	}
+
+	// Round 2 is the replan: the request, the plan echo, and the failed
+	// observation — the request marked as the start of what survived, the two
+	// earlier turns dropped.
+	// (One more than three counts the leading system message.)
+	if got := len(plannerRounds[1]); got != 3 && got != 4 {
+		t.Fatalf("round 2 carried %d messages, want the request, the plan echo, and the tool result (the request was cut: %+v)", got, plannerRounds[1])
+	}
+	role, content := message(1, 0)
+	if role != "user" || !strings.HasPrefix(content, contextOmittedMarker+"\n\n"+request) {
+		t.Fatalf("round 2 opens with {%s %q}, want the request behind the omission marker", role, content)
+	}
+	if role, _ := message(1, 1); role != "assistant" {
+		t.Fatalf("round 2 message 1 is %q, want the echoed plan keeping the role order", role)
+	}
+	if role, content := message(1, 2); role != "tool" || !strings.Contains(content, `"status":"failed"`) {
+		t.Fatalf("round 2 ends with {%s %q}, want the failed tool observation", role, content)
+	}
+
+	// The ledger says the same: nothing dropped in round 1, the two earlier
+	// turns in round 2, against the window the budget used.
+	run := persistedHarnessRun(t, config, 1)
+	var planning []map[string]any
+	for _, step := range run["steps"].([]any) {
+		if entry, _ := step.(map[string]any); entry["kind"] == "planning" {
+			planning = append(planning, entry)
+		}
+	}
+	if len(planning) != 2 {
+		t.Fatalf("planning steps = %d, want 2", len(planning))
+	}
+	for round, wantTruncated := range []float64{0, 2} {
+		snapshot, _ := planning[round]["request"].(map[string]any)
+		if snapshot["truncatedMessages"] != wantTruncated && !(round == 0 && snapshot["truncatedMessages"] == nil) {
+			t.Fatalf("planning round %d truncatedMessages = %v, want %v", round+1, snapshot["truncatedMessages"], wantTruncated)
+		}
+		if snapshot["numCtx"] != float64(2048) {
+			t.Fatalf("planning round %d numCtx = %v, want the configured window the budget used", round+1, snapshot["numCtx"])
+		}
 	}
 }
 
@@ -6302,10 +6544,66 @@ func TestAttachmentNoteBuildsCorrectSummary(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := attachmentNote(tc.msg); got != tc.want {
+			if got := attachmentNote(tc.msg, nil); got != tc.want {
 				t.Fatalf("attachmentNote = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestAudioClipNoteCarriesMeasuredLengths pins the length riding the audio
+// part of a media note: one entry per clip in
+// order, "unmeasured" where a clip could not be read, and the bare count
+// whenever nothing was measured — so every note without a measurement reads
+// exactly as before.
+func TestAudioClipNoteCarriesMeasuredLengths(t *testing.T) {
+	cases := []struct {
+		name    string
+		count   int
+		seconds []float64
+		want    string
+	}{
+		{"one measured clip", 1, []float64{4.376}, "1 audio clip (4.376s)"},
+		{"several measured clips", 2, []float64{4.376, 1.071}, "2 audio clips (4.376s, 1.071s)"},
+		{"an unmeasured clip keeps its place", 2, []float64{4.376, 0}, "2 audio clips (4.376s, unmeasured)"},
+		{"nothing measured is the bare count", 1, []float64{0}, "1 audio clip"},
+		{"no measurements at all is the bare count", 2, nil, "2 audio clips"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := audioClipNote(tc.count, tc.seconds); got != tc.want {
+				t.Fatalf("audioClipNote(%d, %v) = %q, want %q", tc.count, tc.seconds, got, tc.want)
+			}
+		})
+	}
+
+	own := []string{"data:audio/mpeg;base64,QQ==", "data:audio/mpeg;base64,Qg=="}
+	slots := turnMediaSlots{
+		audios:       append(append([]string{}, own...), "data:audio/mpeg;base64,Qw=="),
+		audioSeconds: []float64{4.376, 1.071, 0},
+	}
+	messages := []ChatMessage{{Role: "user", Content: "Add 2s of silence.", Audios: own}}
+
+	// The attachment note carries the message's own lengths, in attachment order.
+	if got := attachmentNote(ChatMessage{Audios: own, Videos: []string{"v"}}, slotAudioSeconds(slots, len(own))); got != "[Attachments: 2 audio clips (4.376s, 1.071s), 1 video]" {
+		t.Fatalf("attachmentNote = %q, want both attached clips' lengths", got)
+	}
+	// The available-media note carries the fallback clip's length, and stays a
+	// count for a clip that could not be read.
+	if got := availableMediaNote(slots, messages); got != "[Available media: 1 audio clip]" {
+		t.Fatalf("availableMediaNote = %q, want the unreadable fallback clip as a bare count", got)
+	}
+	slots.audioSeconds[2] = 2.7
+	if got := availableMediaNote(slots, messages); got != "[Available media: 1 audio clip (2.7s)]" {
+		t.Fatalf("availableMediaNote = %q, want the fallback clip's length", got)
+	}
+
+	// End to end: a recorded turn — a 4.376s clip the user @-mentioned —
+	// states the length both models need to add 2s to it.
+	mentioned := turnMediaSlots{audios: []string{own[0]}, audioSeconds: []float64{4.376}}
+	result := messagesWithAttachmentNotes([]ChatMessage{{Role: "user", Content: "Add 2s silent padding to the end of @aud_1a2b3c4d", Audios: own[:1]}}, mentioned, "")
+	if want := "[Attachments: 1 audio clip (4.376s)]\nAdd 2s silent padding to the end of @aud_1a2b3c4d"; result[0].Content != want {
+		t.Fatalf("latest user content = %q, want %q", result[0].Content, want)
 	}
 }
 

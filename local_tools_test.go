@@ -2057,3 +2057,35 @@ exec sleep 20
 		t.Fatalf("the tool's child outlived the cancelled call — its count rose from %s to %s", before, after)
 	}
 }
+
+// TestMeasureAudioSlots covers the attachment note's measurement — the number
+// a stated amount is added to: a data-URL clip takes the pure-Go sniff, a
+// path-backed clip is probed with ffprobe where one is configured and sniffed
+// otherwise, and an unreadable clip stays zero so its note stays a bare count.
+func TestMeasureAudioSlots(t *testing.T) {
+	wav := mediasnifftest.WAV(16000) // two seconds at the fixture's 8 kHz byte rate
+	dataURL := "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(wav)
+	artifact := filepath.Join(t.TempDir(), "aud_test.wav")
+	if err := os.WriteFile(artifact, wav, 0o644); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+
+	// No working ffprobe: both readable slots fall to the sniff.
+	sniffed, _ := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobeFailScript)
+	got := measureAudioSlots(context.Background(), sniffed, []string{dataURL, "/atelier-artifact" + artifact, "data:audio/mpeg;base64,Tk9ULUFVRElP"})
+	if len(got) != 3 || got[0] != 2 || got[1] != 2 || got[2] != 0 {
+		t.Fatalf("sniffed lengths = %v, want [2 2 0]", got)
+	}
+
+	// A configured ffprobe answers for the path-backed slot, as it will for
+	// the executor — so the note and the tool's summary agree.
+	probed, _ := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobeAudioScript) // reports 30s
+	got = measureAudioSlots(context.Background(), probed, []string{"/atelier-artifact" + artifact})
+	if len(got) != 1 || got[0] != 30 {
+		t.Fatalf("probed lengths = %v, want the ffprobe answer [30]", got)
+	}
+
+	if got := measureAudioSlots(context.Background(), probed, nil); len(got) != 0 {
+		t.Fatalf("no slots measured = %v, want nothing to measure", got)
+	}
+}

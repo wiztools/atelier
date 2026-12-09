@@ -4200,7 +4200,7 @@ func padAudioToolDefinition() HarnessToolDefinition {
 	return HarnessToolDefinition{
 		Name:        "pad_audio",
 		Title:       "Pad audio with silence",
-		Description: "Use this when the user asks to lengthen or pad an attached AUDIO recording with SILENCE (empty filler, dead air, quiet padding) to reach a target total length — \"pad this audio to 5 seconds\", \"extend this clip to 5s with silence at the end\", \"add empty fillers at the end to make it 5s\", \"put a silent lead-in so it totals 10s\". Nothing is generated — this runs locally with ffmpeg and adds pure silence, unlike extend_audio which generates new music or sound effects in the cloud. Requires an attached audio file (one attached or @-mentioned this turn, or the conversation's newest audio). duration is REQUIRED and is the FINISHED TOTAL length in seconds (e.g. \"5\"), NOT the amount of silence to add — up to 600s. mode picks where the silence goes: \"end\" (the default, trailing silence), \"start\" (leading silence before the recording), or \"both\" (split evenly before and after). Fails if the recording is already at or longer than the requested duration (use split_audio to trim instead). The recording is re-encoded in its own format (a WAV stays WAV, an MP3 stays MP3; an unidentifiable codec becomes MP3 192kbps). The result is attached to the assistant reply and becomes the conversation's newest audio.",
+		Description: "Use this when the user asks to lengthen or pad an attached AUDIO recording with SILENCE (empty filler, dead air, quiet padding) to reach a target total length — \"pad this audio to 5 seconds\", \"extend this clip to 5s with silence at the end\", \"add empty fillers at the end to make it 5s\", \"put a silent lead-in so it totals 10s\" — or by a stated amount — \"add 2s of silence at the end\", \"add 3 more seconds\". Nothing is generated — this runs locally with ffmpeg and adds pure silence, unlike extend_audio which generates new music or sound effects in the cloud. Requires an attached audio file (one attached or @-mentioned this turn, or the conversation's newest audio). duration is REQUIRED and is the FINISHED TOTAL length in seconds (e.g. \"5\"), NOT the amount of silence to add — up to 600s. When the user states an amount to ADD (\"add 2s of silence at the end\", \"add 3 more seconds\"), duration is the attached recording's current length plus that amount — the attachment note states the length (\"1 audio clip (4.376s)\"), so \"add 2s of silence\" on a 4.376s recording is duration \"6.376\", never \"2\". mode picks where the silence goes: \"end\" (the default, trailing silence), \"start\" (leading silence before the recording), or \"both\" (split evenly before and after). Fails when the recording is already at or longer than the requested total (use split_audio to trim instead). The recording is re-encoded in its own format (a WAV stays WAV, an MP3 stays MP3; an unidentifiable codec becomes MP3 192kbps). The result is attached to the assistant reply and becomes the conversation's newest audio.",
 		Example:     `{"name":"pad_audio","duration":"5"}`,
 		Risk:        HarnessToolRiskRead,
 		ParamSchema: padAudioParamSchema(),
@@ -4250,9 +4250,17 @@ func padAudioToolDefinition() HarnessToolDefinition {
 			if !measured {
 				return nil, "pad failed", errors.New("pad_audio could not read the attached recording's duration — ffprobe is unavailable and the file is not a readable WAV, MP3, FLAC, OGG, or M4A")
 			}
+			// The executor's floor for an "add N seconds" request whose amount
+			// rode as the total (pad_audio_recovery.go). A diagnostic, never a
+			// notice: the result is exactly what the user asked for.
+			var diagnostics []string
+			if recovered, diagnostic := recoverPadAudioTarget(target, fact.Duration, tools.UserRequest, tools.TriageTask); recovered > 0 {
+				target = recovered
+				diagnostics = append(diagnostics, diagnostic)
+			}
 			if target-fact.Duration < padAudioMinGapSeconds {
 				if fact.Duration > target {
-					return nil, "pad failed", fmt.Errorf("pad_audio cannot pad the attached recording to %ss — it is already %ss long (longer than the target); use split_audio to trim it instead", formatJoinSeconds(target), formatJoinSeconds(fact.Duration))
+					return nil, "pad failed", fmt.Errorf("pad_audio cannot pad the attached recording to %ss — it is already %ss long. duration is the finished total, not the amount of silence to add: to add %ss of silence, call pad_audio with duration %q; to shorten the recording, use split_audio instead", formatJoinSeconds(target), formatJoinSeconds(fact.Duration), formatJoinSeconds(target), formatJoinSeconds(fact.Duration+target))
 				}
 				return nil, "pad failed", fmt.Errorf("pad_audio has nothing to add — the attached recording is already %ss long (at the requested %ss target)", formatJoinSeconds(fact.Duration), formatJoinSeconds(target))
 			}
@@ -4273,12 +4281,13 @@ func padAudioToolDefinition() HarnessToolDefinition {
 				return nil, "pad failed", err
 			}
 			result := ToolAudioResult{
-				Model:   ffmpegModelName,
-				Prompt:  fmt.Sprintf("pad: to %ss with silence %s", formatJoinSeconds(target), padAudioModePhrase(mode)),
-				Count:   1,
-				Audios:  []ToolAudioFile{{TempPath: tempPath, MimeType: mimeType}},
-				Notices: notices,
-				Command: padArgv,
+				Model:       ffmpegModelName,
+				Prompt:      fmt.Sprintf("pad: to %ss with silence %s", formatJoinSeconds(target), padAudioModePhrase(mode)),
+				Count:       1,
+				Audios:      []ToolAudioFile{{TempPath: tempPath, MimeType: mimeType}},
+				Notices:     notices,
+				Diagnostics: diagnostics,
+				Command:     padArgv,
 			}
 			result.measureAudioLength(ctx, tools.Config, tempPath, nil)
 			if result.DurationSeconds == 0 {
@@ -4837,7 +4846,7 @@ func padAudioParamSchema() map[string]any {
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
-			"duration": stringParam(`Required — the finished TOTAL length in seconds (e.g. "5"), not the amount of silence to add. Must be greater than 0 and at most 600, and longer than the attached recording.`),
+			"duration": stringParam(`Required — the finished TOTAL length in seconds (e.g. "5"), not the amount of silence to add. When the user states an amount to add, pass the attached recording's length (stated in the attachment note) plus that amount. Must be greater than 0 and at most 600, and longer than the attached recording.`),
 			"mode":     enumParam(`Optional — where the silence is placed: "end" (the default, trailing silence), "start" (leading silence before the recording), or "both" (split evenly before and after).`, "end", "start", "both"),
 		},
 		"required": []string{"duration"},

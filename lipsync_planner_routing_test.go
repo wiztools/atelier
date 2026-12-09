@@ -173,6 +173,48 @@ func TestPlannerMediaRoutingGuidanceHelperDirect(t *testing.T) {
 	}
 }
 
+// TestPlannerMediaRoutingGuidanceCarvesPadAudioOutOfLengthRule is the
+// regression for a recorded failure: the duration note above tells
+// the planner to pass the user's stated length as the call's duration, and
+// pad_audio is the one length-taking tool whose duration is a finished total —
+// "Add 2s silent padding to the end" became duration:"2" on a 4.376s clip. The
+// carve-out rides beside that note whenever pad_audio is offered, reaches both
+// planner prompts, and stays out when the tool is not.
+func TestPlannerMediaRoutingGuidanceCarvesPadAudioOutOfLengthRule(t *testing.T) {
+	padOnly := newHarnessToolRegistry([]HarnessToolDefinition{padAudioToolDefinition()})
+	got := plannerMediaRoutingGuidance(padOnly)
+	for _, want := range []string{"pad_audio's duration is a TOTAL, not the stated length", `is duration:"6.376", never duration:"2"`, `("1 audio clip (4.376s)")`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("pad_audio carve-out missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Clip length is a parameter, not prose") {
+		t.Fatalf("pad_audio alone must not pull in the generation length rule:\n%s", got)
+	}
+
+	// Beside the generation tools the carve-out follows the rule it excepts.
+	both := newHarnessToolRegistry([]HarnessToolDefinition{padAudioToolDefinition(), videoGenerationToolDefinition(AppConfig{}, false)})
+	guidance := plannerMediaRoutingGuidance(both)
+	rule, carveOut := strings.Index(guidance, "Clip length is a parameter, not prose"), strings.Index(guidance, "pad_audio's duration is a TOTAL")
+	if rule < 0 || carveOut < rule {
+		t.Fatalf("the carve-out must follow the length rule it excepts (rule at %d, carve-out at %d):\n%s", rule, carveOut, guidance)
+	}
+	if got := plannerMediaRoutingGuidance(newPlannerRegistry(false)); strings.Contains(got, "pad_audio's duration is a TOTAL") {
+		t.Fatalf("a registry without pad_audio must carry no carve-out:\n%s", got)
+	}
+
+	engine := newHarnessEngine(defaultAppConfig())
+	req := ChatRequest{Messages: []ChatMessage{{Role: "user", Content: "Add 2s silent padding to the end of @aud_1a2b3c4d"}}}
+	for name, prompt := range map[string]string{
+		"json":   engine.plannerSystemPrompt(padOnly, req, nil, "pad_audio with duration 2 seconds at the end of @aud_1a2b3c4d", "text", false),
+		"native": engine.plannerSystemPromptNative(padOnly, req, nil, "pad_audio with duration 2 seconds at the end of @aud_1a2b3c4d", "text", false),
+	} {
+		if !strings.Contains(prompt, "pad_audio's duration is a TOTAL, not the stated length") {
+			t.Fatalf("%s planner prompt missing the pad_audio carve-out", name)
+		}
+	}
+}
+
 // TestPlannerMediaRoutingGuidanceIncludesExtendNote is the regression for
 // conv_b387ee0cf745e471d71e3207: triage routed the extend turn correctly, but
 // the planner hallucinated a nonexistent extend_video tool in native tool mode

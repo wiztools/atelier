@@ -354,6 +354,16 @@ func TestTriagePromptRoutesSilencePaddingToPadAudio(t *testing.T) {
 		"empty fillers",
 		"pad_audio can pad an attached audio clip with silence",
 		`route it as a mediaEdit with responseMode "text" and name pad_audio in toolTask instead of extend_audio`,
+		// The stated amount is not the total —
+		// it is added to the clip's length, which the note states.
+		`so "add 2s of silence" to a 4.376s clip is written duration:"6.376", never duration:"2"`,
+		`the "[Attachments: ...]" / "[Available media: ...]" note states that length ("1 audio clip (4.376s)")`,
+		"never from a clip remembered from an earlier turn",
+		// The audio bullet's "length to add → duration:N" rule is for
+		// generated length and must not be applied to silence padding.
+		"silence padding is the one case where the stated number is an amount to add and pad_audio's duration is the finished total",
+		// The attachment paragraph teaches where the length comes from.
+		`The note states each audio clip's length too ("1 audio clip (4.376s)")`,
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("triage prompt missing %q:\n%s", want, prompt)

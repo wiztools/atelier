@@ -476,6 +476,9 @@ func (h *HarnessEngine) RunChatStream(ctx context.Context, requestID string, req
 	// of one kind cannot pair with "the image" and flip generate_video to
 	// motion control.
 	attachedImages, attachedVideos, attachedAudios := resolveTurnMedia(req, h.config.Storage)
+	// Measured once, so triage and the planner read the same lengths in their
+	// attachment notes that the executor will take.
+	audioSeconds := measureAudioSlots(ctx, h.config, attachedAudios)
 	// An @-mentioned saved revision — a comic book or a video composition —
 	// resolves once here: no model can open the project file, so its outline
 	// rides req to the triage, planner, and final-response prompts
@@ -545,9 +548,10 @@ func (h *HarnessEngine) RunChatStream(ctx context.Context, requestID string, req
 		// The resolved media slots ground the available-media note so routing
 		// sees the same history fallback the tools will consume.
 		decision, _, _ = h.triageChatTurn(ctx, req, harness, skillIndex, &run, turnMediaSlots{
-			images: attachedImages,
-			videos: attachedVideos,
-			audios: attachedAudios,
+			images:       attachedImages,
+			videos:       attachedVideos,
+			audios:       attachedAudios,
+			audioSeconds: audioSeconds,
 		})
 	}
 	run.Triage = &decision
@@ -621,6 +625,7 @@ func (h *HarnessEngine) RunChatStream(ctx context.Context, requestID string, req
 			Harness:         harness,
 			AttachedImages:  attachedImages,
 			AttachedAudios:  attachedAudios,
+			AudioSeconds:    audioSeconds,
 			VoiceReference:  firstAttachedAudio(attachedAudios),
 			AttachedVideos:  attachedVideos,
 		}, &run)
@@ -1774,6 +1779,27 @@ func (h *HarnessEngine) numCtx() int {
 	return ollamaNumCtx(h.config)
 }
 
+// harnessCloudContextTokens is the context window a harness model on
+// OpenRouter is budgeted against. A conservative floor for that catalog: any
+// model there that can carry the harness prompts at all (the tool catalog
+// alone runs past 13K tokens) has at least this much.
+const harnessCloudContextTokens = 32768
+
+// harnessContextTokens is the context window a harness call's conversation is
+// budgeted against. num_ctx is the Ollama setting — it describes a local
+// model's window — so budgeting an OpenRouter harness model against it
+// truncated to a window the model does not have (a ~53K-character planner
+// prompt against the 16,384 default left the history budget on its
+// 2,048-character floor while the model sat on a million-token window). The
+// openai-compatible provider keeps the num_ctx budget: it is usually a local
+// server, and the setting is the user's own statement of that model's window.
+func (h *HarnessEngine) harnessContextTokens(provider string) int {
+	if strings.TrimSpace(provider) == "openrouter" {
+		return harnessCloudContextTokens
+	}
+	return h.numCtx()
+}
+
 // withNumCtx returns a copy of options with num_ctx set unless the caller
 // already chose one.
 func withNumCtx(options map[string]any, numCtx int) map[string]any {
@@ -1842,8 +1868,29 @@ func hashRequestSchema(schema any) string {
 
 // truncateChatHistory drops the oldest messages until the rest fit the budget,
 // marking the cut so the model knows earlier turns are missing. The newest
-// message is always kept, even when it alone exceeds the budget.
+// message is always kept, even when it alone exceeds the budget — and so is
+// the latest user message with everything after it (see
+// truncateChatHistoryKeeping).
 func truncateChatHistory(messages []ChatMessage, budgetChars int) []ChatMessage {
+	return truncateChatHistoryKeeping(messages, budgetChars, lastUserMessageIndex(messages))
+}
+
+// truncateChatHistoryKeeping is truncateChatHistory with the request pinned:
+// requestIndex is the user message the model is answering (or replanning), and
+// the kept window never starts after it — the request and everything since it
+// ride along even past the budget. Callers that append role:"user" notes or a
+// planning round's messages pass the request's own index; the role alone
+// cannot find it there.
+//
+// The planner's newest messages are its own plan echo and the tool results,
+// so a budget too small for both cut the request first. With a ~53K-character
+// catalog against the 16,384-token num_ctx the history budget sat on its
+// 2,048-character floor and the 600-token plan echo filled it: in one recorded
+// conversation every round-2 planning call saw one tool result and nothing
+// else. That is harmless when the tool succeeded, and blinding when it failed:
+// a refused pad_audio call ended the turn, because the planner could no longer
+// see that the user had asked to add silence rather than to trim.
+func truncateChatHistoryKeeping(messages []ChatMessage, budgetChars, requestIndex int) []ChatMessage {
 	total := 0
 	for _, message := range messages {
 		total += len(message.Content)
@@ -1856,6 +1903,9 @@ func truncateChatHistory(messages []ChatMessage, budgetChars int) []ChatMessage 
 	for start > 0 && used+len(messages[start-1].Content) <= budgetChars {
 		start--
 		used += len(messages[start].Content)
+	}
+	if requestIndex >= 0 && requestIndex < start {
+		start = requestIndex
 	}
 	if start == 0 {
 		return messages
@@ -1912,6 +1962,11 @@ type harnessTurnContext struct {
 	// (transcribe_audio, lip sync) take the first. Provider-agnostic, like
 	// AttachedImages.
 	AttachedAudios []string
+	// AudioSeconds is each AttachedAudios entry's measured length in seconds
+	// (zero where unreadable) — what the planner's attachment note states, so
+	// a length derived from a clip (pad_audio's finished total) starts from the
+	// real one.
+	AudioSeconds []float64
 	// VoiceReference mirrors the first of AttachedAudios but is pinned at turn
 	// start and never touched by the generated-audio carry-forward —
 	// generate_speech uses it as the zero-shot cloning reference, so only the
@@ -2146,7 +2201,11 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 		system = h.plannerSystemPrompt(registry, req, loadedSkill, turn.ToolTask, turn.ResponseMode, turn.ExplicitSkill != nil)
 	}
 	numCtx := h.numCtx()
-	budget := historyBudgetChars(numCtx, system, harnessPlanNumPredict)
+	// The history budget follows the window the harness model has, not the
+	// Ollama setting (harnessContextTokens); num_ctx itself still rides the
+	// options for the providers that read it.
+	window := h.harnessContextTokens(turn.Harness.provider)
+	budget := historyBudgetChars(window, system, harnessPlanNumPredict)
 	// Annotate the latest user message with its attachment summary, the same
 	// transform triage uses. Without this the planner sees only the bare text
 	// (media bytes never enter model context by design) and can reason itself
@@ -2158,10 +2217,14 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 	// grounds bare "extend this video" follow-ups on the fail-safe path where
 	// triage never ran, with the same slots the executed tools will consume.
 	messages := messagesWithAttachmentNotes(req.Messages, turnMediaSlots{
-		images: turn.AttachedImages,
-		videos: turn.AttachedVideos,
-		audios: turn.AttachedAudios,
+		images:       turn.AttachedImages,
+		videos:       turn.AttachedVideos,
+		audios:       turn.AttachedAudios,
+		audioSeconds: turn.AudioSeconds,
 	}, editorRoutingNote(req))
+	// The request's own index: the rounds below append plan echoes and tool
+	// results after it, and no truncation may cut it out of the replan rounds.
+	requestIndex := lastUserMessageIndex(messages)
 	deadline := time.Now().Add(harnessChatMaxWallTime)
 	// triageTaskCorrected tracks whether the triage-toolTask routing
 	// correction has already been issued this turn — it fires once, so a
@@ -2177,7 +2240,7 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 			Model:    req.Model,
 			Provider: turn.Harness.provider,
 			System:   system,
-			Messages: truncateChatHistory(messages, budget),
+			Messages: truncateChatHistoryKeeping(messages, budget, requestIndex),
 			Options: map[string]any{
 				"temperature": 0,
 				"num_predict": harnessPlanNumPredict,
@@ -2189,7 +2252,7 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 		} else {
 			prepReq.Format = harnessToolPlanSchema(registry)
 		}
-		run.Steps[planning].Request = requestSnapshot(prepReq, numCtx, len(messages)-len(prepReq.Messages))
+		run.Steps[planning].Request = requestSnapshot(prepReq, window, len(messages)-len(prepReq.Messages))
 		completion, err := h.completeWithHarnessModel(ctx, turn.Harness, prepReq)
 		if err != nil {
 			run.completeStep(planning, "failed", "", 0, err.Error())
@@ -2595,6 +2658,17 @@ func plannerMediaRoutingGuidance(registry HarnessToolRegistry) string {
 			notes = append(notes, "Clip length is a parameter, not prose: when the user states a length for the result (\"3s\", \"a 10-second clip\", \"half a minute\"), pass it as the call's duration (e.g. duration:\"3\") — a length left out of the call falls to the configured default and the user's number never reaches the model. When the user states no length, omit duration so the configured default applies.")
 			break
 		}
+	}
+	// The note above tells the planner to pass the user's stated length as
+	// duration, and triage's toolTask repeated it ("pad_audio with duration 2
+	// seconds"), so "Add 2s silent padding to the end" reached the executor as
+	// duration:"2" on a 4.376s clip and was refused. pad_audio is the one
+	// length-taking tool whose duration is a finished total rather than the
+	// stated length, and the conversion needs the clip's length — which the
+	// attachment note now states. The rule is restated at the slot the generic
+	// one occupies, the way the narration hint is (conv_b54423f43ab17a060948e74f).
+	if _, ok := registry.Get("pad_audio"); ok {
+		notes = append(notes, "pad_audio's duration is a TOTAL, not the stated length: it is the finished length after padding. When the user asks to ADD silence (\"add 2s of silence at the end\", \"add 3 more seconds\"), duration is the attached recording's current length plus the amount — the attachment note states that length (\"1 audio clip (4.376s)\") — so \"add 2s\" on a 4.376s recording is duration:\"6.376\", never duration:\"2\". Only a request that names the total (\"pad this to 5 seconds\") passes its number through unchanged.")
 	}
 	if len(notes) == 0 {
 		return ""
@@ -3021,6 +3095,9 @@ func (h *HarnessEngine) preparedResponseRequest(ctx context.Context, req ChatReq
 	responseReq.Provider = responseProvider
 	responseReq.System = req.System
 	messages := append([]ChatMessage{}, req.Messages...)
+	// The request's index, before the code-authored notes below join the
+	// stream as role:"user" messages: the history truncation pins it.
+	requestIndex := lastUserMessageIndex(messages)
 	// If the turn resolved source images from history (e.g. a model-generated
 	// image from an earlier turn) but the last user message has none, attach
 	// them so a vision-capable response model can answer questions about them.
@@ -3117,7 +3194,7 @@ func (h *HarnessEngine) preparedResponseRequest(ctx context.Context, req ChatReq
 		messages = append(messages, ChatMessage{Role: "user", Content: note})
 	}
 	numCtx := h.numCtx()
-	truncatedMessages := truncateChatHistory(messages, historyBudgetChars(numCtx, responseReq.System, numCtx/4))
+	truncatedMessages := truncateChatHistoryKeeping(messages, historyBudgetChars(numCtx, responseReq.System, numCtx/4), requestIndex)
 	responseReq.Messages = truncatedMessages
 	responseReq.Options = withNumCtx(req.Options, numCtx)
 	return responseReq, len(messages) - len(truncatedMessages)

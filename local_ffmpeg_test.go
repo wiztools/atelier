@@ -238,6 +238,8 @@ func executeFFmpegTool(t *testing.T, config AppConfig, attachments HarnessToolEx
 	gateway.tools.TranscriptFiles = attachments.TranscriptFiles
 	gateway.tools.Storage = attachments.Storage
 	gateway.tools.ConversationID = attachments.ConversationID
+	gateway.tools.UserRequest = attachments.UserRequest
+	gateway.tools.TriageTask = attachments.TriageTask
 	return gateway.Execute(context.Background(), ToolExecutionRequest{Name: name, Call: call})
 }
 
@@ -1002,6 +1004,31 @@ func TestFFmpegToolValidation(t *testing.T) {
 		if errors := padAudio.Validate("toolCalls[0]", tc.call); len(errors) == 0 || !strings.Contains(errors[0], tc.want) {
 			t.Errorf("pad_audio %s (%+v) = %v, want error containing %q", tc.name, tc.call, errors, tc.want)
 		}
+	}
+}
+
+// TestPadAudioDescriptionTeachesTotalFromAmount pins the planner-facing
+// contract on pad_audio's duration: the
+// catalog is the only per-tool text a format-schema planner reads, and its
+// description must say that a stated amount to add becomes the recording's
+// length plus that amount. The native-mode planner reads only the param
+// schema, so the rule rides there too.
+func TestPadAudioDescriptionTeachesTotalFromAmount(t *testing.T) {
+	padAudio := padAudioToolDefinition()
+	for _, want := range []string{
+		"FINISHED TOTAL length",
+		`When the user states an amount to ADD ("add 2s of silence at the end", "add 3 more seconds")`,
+		`so "add 2s of silence" on a 4.376s recording is duration "6.376", never "2"`,
+	} {
+		if !strings.Contains(padAudio.Description, want) {
+			t.Fatalf("pad_audio description missing %q:\n%s", want, padAudio.Description)
+		}
+	}
+	properties, _ := padAudio.ParamSchema["properties"].(map[string]any)
+	duration, _ := properties["duration"].(map[string]any)
+	description, _ := duration["description"].(string)
+	if !strings.Contains(description, "pass the attached recording's length (stated in the attachment note) plus that amount") {
+		t.Fatalf("pad_audio duration param missing the amount-to-total rule: %q", description)
 	}
 }
 
@@ -3429,6 +3456,98 @@ func TestFFmpegPadAudioExecutes(t *testing.T) {
 		result := executeFFmpegTool(t, config, HarnessToolExecutionContext{}, "pad_audio", HarnessToolCall{Duration: "5"})
 		if result.Status != "failed" || !strings.Contains(result.Error, "requires an attached audio file") {
 			t.Fatalf("result = %+v (error %s), want missing-attachment failure", result, result.Error)
+		}
+	})
+}
+
+// fakeFFprobePadRecoveryScript returns a 4.376s clip when probing the staged
+// input and a 6.376s one when probing the promoted output — a 4.376s clip
+// plus the 2s a user asked to add.
+const fakeFFprobePadRecoveryScript = `#!/bin/sh
+last=""
+for a in "$@"; do last="$a"; done
+case "$last" in
+  *input*)
+    cat <<'JSON'
+{"format":{"duration":"4.376000","format_name":"wav"},"streams":[{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"44100","channels":2}]}
+JSON
+    ;;
+  *)
+    cat <<'JSON'
+{"format":{"duration":"6.376000","format_name":"wav"},"streams":[{"codec_type":"audio","codec_name":"pcm_s16le","sample_rate":"44100","channels":2}]}
+JSON
+    ;;
+esac
+`
+
+// TestFFmpegPadAudioRecoversAmountToAdd is the regression for a recorded
+// failure: pad_audio's duration is the finished total,
+// but "Add 2s silent padding to the end" reached the executor as duration "2"
+// on a 4.376s clip and was refused with advice to trim. The executor measures
+// the recording anyway, so it is the one party that can always turn a clearly
+// stated amount into the total the call needs — and a refusal with no stated
+// amount now names the call that would have worked.
+func TestFFmpegPadAudioRecoversAmountToAdd(t *testing.T) {
+	attached := HarnessToolExecutionContext{AttachedAudios: []string{audioDataURL("audio/wav", "WAV-ONE")}}
+
+	t.Run("an amount passed raw on a longer recording is added to its length", func(t *testing.T) {
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobePadRecoveryScript)
+		attachments := attached
+		attachments.UserRequest = "Add 2s silent padding to the end of @aud_1a2b3c4d"
+		attachments.TriageTask = "pad_audio with duration 2 seconds at the end of @aud_1a2b3c4d"
+		result := executeFFmpegTool(t, config, attachments, "pad_audio", HarnessToolCall{Duration: "2", ArtifactID: "aud_1a2b3c4d", Mode: "end"})
+		if result.Status != "completed" {
+			t.Fatalf("result = %+v (error %s), want the amount read as seconds to add", result, result.Error)
+		}
+		typed, _ := result.Result.(ToolAudioResult)
+		defer os.Remove(typed.Audios[0].TempPath)
+		if args := fakeFFmpegArgs(t, bin); !strings.Contains(args, "-vn -af apad=whole_dur=6.376 -t 6.376 ") {
+			t.Fatalf("pad args = %q, want the recording's 4.376s plus the 2s to add", args)
+		}
+		if !strings.Contains(result.Summary, "padded a 4.376s recording to 6.4s with silence at the end") {
+			t.Fatalf("summary = %q, want the recovered total (the measured 6.376s at the summary's one decimal)", result.Summary)
+		}
+		if len(typed.Diagnostics) != 1 || !strings.Contains(typed.Diagnostics[0], `the recording is already 4.376s long and the user asked to add 2s, so the call ran with duration "6.376"`) {
+			t.Fatalf("diagnostics = %v, want the recovery recorded", typed.Diagnostics)
+		}
+		if len(typed.Notices) != 0 {
+			t.Fatalf("notices = %v, want none — the result is exactly what was asked", typed.Notices)
+		}
+	})
+
+	t.Run("a total converted from a stale length is corrected", func(t *testing.T) {
+		// A recorded turn: 4.7 = a remembered 2.7s + 2, on a clip a join had
+		// grown to 4.376s — 0.32s of silence under a reply that said 2s.
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobePadRecoveryScript)
+		attachments := attached
+		attachments.UserRequest = "Add 2s silent padding to the end."
+		result := executeFFmpegTool(t, config, attachments, "pad_audio", HarnessToolCall{Duration: "4.7"})
+		if result.Status != "completed" {
+			t.Fatalf("result = %+v (error %s)", result, result.Error)
+		}
+		typed, _ := result.Result.(ToolAudioResult)
+		defer os.Remove(typed.Audios[0].TempPath)
+		if args := fakeFFmpegArgs(t, bin); !strings.Contains(args, "-af apad=whole_dur=6.376 -t 6.376 ") {
+			t.Fatalf("pad args = %q, want the stale total corrected to 6.376", args)
+		}
+		if len(typed.Diagnostics) != 1 || !strings.Contains(typed.Diagnostics[0], "asked for a 4.7s total") {
+			t.Fatalf("diagnostics = %v, want the correction recorded", typed.Diagnostics)
+		}
+	})
+
+	t.Run("a refusal with no stated amount names the call that would add the silence", func(t *testing.T) {
+		config, bin := ffmpegTestConfig(t, fakeFFmpegScript, fakeFFprobePadRecoveryScript)
+		result := executeFFmpegTool(t, config, attached, "pad_audio", HarnessToolCall{Duration: "2"})
+		if result.Status != "failed" {
+			t.Fatalf("result = %+v, want the over-long refusal", result)
+		}
+		for _, want := range []string{"cannot pad the attached recording to 2s", "it is already 4.376s long", `to add 2s of silence, call pad_audio with duration "6.376"`, "use split_audio"} {
+			if !strings.Contains(result.Error, want) {
+				t.Fatalf("error = %q, want it to contain %q", result.Error, want)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(bin, "args.txt")); err == nil {
+			t.Fatal("ffmpeg ran despite nothing stating an amount to add")
 		}
 	})
 }

@@ -184,6 +184,9 @@ func (h *HarnessEngine) authorChatDocument(ctx context.Context, req ChatRequest,
 	numCtx := h.numCtx()
 	budget := historyBudgetChars(numCtx, authorReq.System, numCtx/2)
 	messages := append([]ChatMessage{}, authorReq.Messages...)
+	// The request ends the first attempt's history; the correction rounds
+	// append after it, and the retry must keep it (truncateChatHistoryKeeping).
+	requestIndex := len(messages) - 1
 	for attempt := 1; attempt <= documentAuthorMaxAttempts; attempt++ {
 		step := run.appendStep("document", attempt, providerID, responseModel, "primary model authoring the requested document")
 		run.Steps[step].Request = requestSnapshot(authorReq, numCtx, len(messages)-len(authorReq.Messages))
@@ -210,7 +213,7 @@ func (h *HarnessEngine) authorChatDocument(ctx context.Context, req ChatRequest,
 			messages = append(messages,
 				ChatMessage{Role: "assistant", Content: completion.Content},
 				ChatMessage{Role: "user", Content: documentAuthorCorrectionPrompt(parseErr.Error())})
-			authorReq.Messages = truncateChatHistory(messages, budget)
+			authorReq.Messages = truncateChatHistoryKeeping(messages, budget, requestIndex)
 			continue
 		}
 		run.completeStep(step, "failed", completion.Reason, completion.EvalTokens, parseErr.Error())

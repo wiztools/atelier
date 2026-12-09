@@ -1173,6 +1173,59 @@ func decodeMediaDataURL(dataURL string) ([]byte, string, error) {
 	return data, mediaType, nil
 }
 
+// audioSlotSeconds measures one resolved audio slot for the attachment notes —
+// the length triage and the planner need to turn "add 2s of silence" into
+// pad_audio's finished total (the note was counts only, so neither model had a
+// number to add to, and three pad turns shipped the wrong length or none). A
+// path-backed slot is probed with ffprobe where it is configured, the way the
+// executors measure it, so the note and the tool's summary agree; everything
+// else decodes and takes the pure-Go sniff (mediasniff.AudioDuration).
+// Fail-soft: an unmeasurable clip reports false and the note stays a bare
+// count for it.
+func audioSlotSeconds(ctx context.Context, config AppConfig, slot string) (float64, bool) {
+	if path, ok := audioSlotPath(slot); ok {
+		if _, configured := resolveLocalFFprobeBinary(config); configured {
+			if probe, err := probeStagedMedia(ctx, config, path, "audio"); err == nil && probe.Duration > 0 {
+				return probe.Duration, true
+			}
+		}
+	}
+	if data, _, err := decodeMediaDataURL(slot); err == nil {
+		if seconds, ok := mediasniff.AudioDuration(data); ok && seconds > 0 {
+			return seconds, true
+		}
+	}
+	return 0, false
+}
+
+// audioSlotPath resolves a slot that names a file on disk — a hydrated
+// /atelier-artifact/ URL, or a bare absolute path (a large staged upload still
+// carried by the request) — rejecting traversal. False simply means "not a
+// path-backed slot".
+func audioSlotPath(slot string) (string, bool) {
+	trimmed := strings.TrimSpace(slot)
+	if path, ok := artifactMediaPath(trimmed); ok {
+		return path, true
+	}
+	if filepath.IsAbs(trimmed) && !strings.Contains(trimmed, "..") {
+		return filepath.FromSlash(trimmed), true
+	}
+	return "", false
+}
+
+// measureAudioSlots measures the turn's audio slots once, in order, so triage
+// and the planner read the same lengths the executor will take (zero where a
+// clip could not be read).
+func measureAudioSlots(ctx context.Context, config AppConfig, slots []string) []float64 {
+	seconds := make([]float64, len(slots))
+	for i, slot := range slots {
+		if value, ok := audioSlotSeconds(ctx, config, slot); ok {
+			seconds[i] = value
+		}
+	}
+	return seconds
+}
+
 // localFFmpegTimeout bounds one local ffmpeg/ffprobe invocation. Local
 // transforms are CPU-bound and a re-encode of a long clip can legitimately run
 // for minutes, so this exists to reap a wedged process — not to enforce

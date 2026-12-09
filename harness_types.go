@@ -66,12 +66,16 @@ type HarnessStep struct {
 // sharing a PromptHash kept the Ollama prefix cache warm; a change means the
 // cache was invalidated. Hashes are sha256 truncated to 12 hex chars.
 type HarnessRequestSnapshot struct {
-	PromptHash        string `json:"promptHash,omitempty"`
-	ToolsHash         string `json:"toolsHash,omitempty"`
-	PromptChars       int    `json:"promptChars,omitempty"`
-	ToolMode          string `json:"toolMode,omitempty"` // native|format|"" (final responses carry none)
-	NumCtx            int    `json:"numCtx,omitempty"`
-	TruncatedMessages int    `json:"truncatedMessages,omitempty"`
+	PromptHash  string `json:"promptHash,omitempty"`
+	ToolsHash   string `json:"toolsHash,omitempty"`
+	PromptChars int    `json:"promptChars,omitempty"`
+	ToolMode    string `json:"toolMode,omitempty"` // native|format|"" (final responses carry none)
+	// NumCtx is the context window the request's history was budgeted against
+	// — the Ollama num_ctx, or harnessCloudContextTokens for an OpenRouter
+	// harness model — and TruncatedMessages the messages dropped to fit it.
+	// Read together they say whether a model saw the whole conversation.
+	NumCtx            int `json:"numCtx,omitempty"`
+	TruncatedMessages int `json:"truncatedMessages,omitempty"`
 }
 
 type HarnessToolActivity struct {

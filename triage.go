@@ -206,6 +206,22 @@ type turnMediaSlots struct {
 	images []string
 	videos []string
 	audios []string
+	// audioSeconds is each audio slot's measured length in seconds, aligned
+	// with audios (zero where a clip could not be read). It is what lets the
+	// notes state a clip's length — the number pad_audio's finished total is
+	// derived from — so triage and the planner read the same measurement the
+	// executor will take.
+	audioSeconds []float64
+}
+
+// slotAudioSeconds returns the measured lengths of a message's own audio
+// attachments (the slots' leading entries — resolveTurnMedia puts this turn's
+// attachments first), and nil when nothing was measured.
+func slotAudioSeconds(slots turnMediaSlots, own int) []float64 {
+	if len(slots.audioSeconds) == 0 || own <= 0 {
+		return nil
+	}
+	return slots.audioSeconds[:min(own, len(slots.audioSeconds))]
 }
 
 // messagesWithAttachmentNotes is the triage variant of messagesWithoutMedia:
@@ -243,7 +259,7 @@ func messagesWithAttachmentNotes(messages []ChatMessage, slots turnMediaSlots, e
 	for i := len(messages) - 1; i >= 0; i-- {
 		if messages[i].Role == "user" {
 			latestUser = i
-			if note := attachmentNote(messages[i]); note != "" {
+			if note := attachmentNote(messages[i], slotAudioSeconds(slots, len(messages[i].Audios))); note != "" {
 				notes = append(notes, note)
 			}
 			break
@@ -267,8 +283,9 @@ func messagesWithAttachmentNotes(messages []ChatMessage, slots turnMediaSlots, e
 // resolveTurnMedia history fallback backfilled (the newest image-or-video
 // artifact when neither kind is explicit, the newest audio). Counts only —
 // the routing model never needs the bytes, and the fallback's data URLs can
-// be tens of megabytes. Empty when every resolved slot is explained by the
-// message's own attachments, so an ordinary attached-media turn renders no
+// be tens of megabytes — except for an audio clip's length, which rides the
+// count when it was measured. Empty when every resolved slot is explained by
+// the message's own attachments, so an ordinary attached-media turn renders no
 // second note.
 func availableMediaNote(slots turnMediaSlots, messages []ChatMessage) string {
 	var parts []string
@@ -278,8 +295,9 @@ func availableMediaNote(slots turnMediaSlots, messages []ChatMessage) string {
 	if n := len(slots.videos) - len(latestUserVideoURLs(messages)); n > 0 {
 		parts = append(parts, pluralize(n, "video"))
 	}
-	if n := len(slots.audios) - len(latestUserAudioURLs(messages)); n > 0 {
-		parts = append(parts, pluralize(n, "audio clip"))
+	if own := len(latestUserAudioURLs(messages)); len(slots.audios) > own {
+		beyond := min(own, len(slots.audioSeconds))
+		parts = append(parts, audioClipNote(len(slots.audios)-own, slots.audioSeconds[beyond:]))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -290,14 +308,15 @@ func availableMediaNote(slots turnMediaSlots, messages []ChatMessage) string {
 // attachmentNote builds the bracketed attachment summary prepended to a user
 // message for triage, e.g. "[Attachments: 1 audio clip, 1 video]". Returns an
 // empty string when the message carries no media (so no note is added and
-// today's behavior is unchanged for text-only turns).
-func attachmentNote(message ChatMessage) string {
+// today's behavior is unchanged for text-only turns). audioSeconds carries the
+// measured lengths of the message's own audio clips, in order.
+func attachmentNote(message ChatMessage, audioSeconds []float64) string {
 	var parts []string
 	if n := len(message.Images); n > 0 {
 		parts = append(parts, pluralize(n, "image"))
 	}
 	if n := len(message.Audios); n > 0 {
-		parts = append(parts, pluralize(n, "audio clip"))
+		parts = append(parts, audioClipNote(n, audioSeconds))
 	}
 	if n := len(message.Videos); n > 0 {
 		parts = append(parts, pluralize(n, "video"))
@@ -309,6 +328,36 @@ func attachmentNote(message ChatMessage) string {
 		return ""
 	}
 	return "[Attachments: " + strings.Join(parts, ", ") + "]"
+}
+
+// audioClipNote renders the audio part of a media note with each clip's
+// length where it was measured: "1 audio clip (4.376s)", "2 audio clips
+// (4.376s, 1.071s)" — one entry per clip in order, "unmeasured" for a clip
+// whose length could not be read. With no measurement at all it is the bare
+// count, as before.
+//
+// The length is what turns "add 2s of silence" into pad_audio's finished
+// total (the note was counts only, so triage and the planner had no number to
+// add to, and three pad turns shipped the wrong length or none).
+func audioClipNote(count int, seconds []float64) string {
+	label := pluralize(count, "audio clip")
+	if count <= 0 || len(seconds) < count {
+		return label
+	}
+	entries := make([]string, 0, count)
+	measured := false
+	for _, value := range seconds[:count] {
+		if value > 0 {
+			entries = append(entries, formatJoinSeconds(value)+"s")
+			measured = true
+		} else {
+			entries = append(entries, "unmeasured")
+		}
+	}
+	if !measured {
+		return label
+	}
+	return fmt.Sprintf("%s (%s)", label, strings.Join(entries, ", "))
 }
 
 func pluralize(count int, noun string) string {
@@ -338,14 +387,18 @@ func pluralize(count int, noun string) string {
 func (h *HarnessEngine) triageChatTurn(ctx context.Context, req ChatRequest, harness harnessTarget, skillIndex []SkillIndexEntry, run *HarnessRun, slots turnMediaSlots) (HarnessTriageDecision, ChatCompletionResult, *HarnessRequestSnapshot) {
 	system := triageSystemPrompt(h.toolRegistry(), skillIndex, h.config.Tools.Filesystem.Root, airplaneModeActive(h.config))
 	numCtx := h.numCtx()
+	// Budgeted against the window the harness model has (harnessContextTokens),
+	// with the request pinned through the correction retry below.
+	window := h.harnessContextTokens(harness.provider)
 	messages := messagesWithAttachmentNotes(req.Messages, slots, editorRoutingNote(req))
-	budget := historyBudgetChars(numCtx, system, triageNumPredict)
+	requestIndex := lastUserMessageIndex(messages)
+	budget := historyBudgetChars(window, system, triageNumPredict)
 	triageReq := ChatRequest{
 		BaseURL:  req.BaseURL,
 		Model:    harness.model,
 		Provider: harness.provider,
 		System:   system,
-		Messages: truncateChatHistory(messages, budget),
+		Messages: truncateChatHistoryKeeping(messages, budget, requestIndex),
 		Format:   triageResponseSchema(),
 		Options: map[string]any{
 			"temperature": 0,
@@ -355,7 +408,7 @@ func (h *HarnessEngine) triageChatTurn(ctx context.Context, req ChatRequest, har
 	}
 	triageStep := -1
 	for attempt := 1; attempt <= triageMaxAttempts; attempt++ {
-		snapshot := requestSnapshot(triageReq, numCtx, len(messages)-len(triageReq.Messages))
+		snapshot := requestSnapshot(triageReq, window, len(messages)-len(triageReq.Messages))
 		if run != nil {
 			triageStep = run.appendStep("triage", attempt, harness.provider, harness.model, "harness model deciding response mode and tools")
 			run.Steps[triageStep].Request = snapshot
@@ -402,7 +455,7 @@ func (h *HarnessEngine) triageChatTurn(ctx context.Context, req ChatRequest, har
 			messages = append(messages,
 				ChatMessage{Role: "assistant", Content: completion.Content},
 				ChatMessage{Role: "user", Content: triageCorrectionPrompt(decodeErr.Error())})
-			triageReq.Messages = truncateChatHistory(messages, budget)
+			triageReq.Messages = truncateChatHistoryKeeping(messages, budget, requestIndex)
 			continue
 		}
 		decision = triageFailSafe(req, "triage response was not valid JSON after the correction retry; deferring to the harness model planner", decodeErr.Error())
@@ -498,9 +551,9 @@ Set responseMode to one of:
 - "image": the user asks to create, draw, paint, or render an image — or to change what an existing one shows (a generative edit of it).
 - "vision": the user attached an image and wants it analyzed, described, or understood.
 - "video": the user asks to create, animate, extend, restyle, or render a video or short clip. When the user states the clip's length ("6s", "a ten-second clip"), write it in toolTask as duration:"N" (seconds) so it reaches the call. A transition between two supplied frames — named start and end frames ("Start frame: @x End frame: @y", "animate from @x to @y") — is video generation: name generate_video with imageRole:"keyframes" in toolTask (openingFrame:"second" when the start frame resolves second) and say in words which frame starts and which ends — the transition is ONE generate_video call that both attached images already ride, never two calls split per frame and never artifact ids bound into the call.
-- "audio": the user asks to GENERATE a new audio clip — speak/narrate text, create music or a sound effect, add or generate sound effects FOR an attached video (a synchronized soundtrack, foley, ambience for the picture — add_sound_effects), design or create a VOICE from a description ("create a voice: …", "design a warm narrator voice", a pasted voice-design brief), extend an audio clip with generated sound/music, or change the voice of an existing recording — the same words in a different person's voice (change_voice). Lengthening an audio clip with plain SILENCE or empty filler ("extend to 5s with silence/empty fillers at the end", "pad this to 10s") generates nothing — that is a local mediaEdit for pad_audio below, NEVER "audio" mode or extend_audio. When the user states a generated clip's length ("8s", "a ten-second track"), or the length to add to an existing one ("add 30 seconds"), write it in toolTask as duration:"N" (seconds) so it reaches the call — the video bullet's spelling, which the executor's recovery reads; the prose form is not (conv_842f67a84cf687ac2f828eff: an "8s" sound request came through as "duration 8s", the planner could not carry the length, and the endpoint rendered 3s).
+- "audio": the user asks to GENERATE a new audio clip — speak/narrate text, create music or a sound effect, add or generate sound effects FOR an attached video (a synchronized soundtrack, foley, ambience for the picture — add_sound_effects), design or create a VOICE from a description ("create a voice: …", "design a warm narrator voice", a pasted voice-design brief), extend an audio clip with generated sound/music, or change the voice of an existing recording — the same words in a different person's voice (change_voice). Lengthening an audio clip with plain SILENCE or empty filler ("extend to 5s with silence/empty fillers at the end", "pad this to 10s") generates nothing — that is a local mediaEdit for pad_audio below, NEVER "audio" mode or extend_audio. When the user states a generated clip's length ("8s", "a ten-second track"), or the length to add to an existing one ("add 30 seconds"), write it in toolTask as duration:"N" (seconds) so it reaches the call — the video bullet's spelling, which the executor's recovery reads; the prose form is not (conv_842f67a84cf687ac2f828eff: an "8s" sound request came through as "duration 8s", the planner could not carry the length, and the endpoint rendered 3s). That spelling is for GENERATED length: silence padding is the one case where the stated number is an amount to add and pad_audio's duration is the finished total — see pad_audio under mediaEdit.
 - "document": the user asks Atelier to AUTHOR a document as a file — a markdown note, report, spec, or outline (a .md file), or a Fountain screenplay (a .fountain file). The primary model writes the document and Atelier saves it into the conversation as an editable, downloadable artifact.
-Set mediaEdit true when the user asks to EDIT an existing clip instead of generating new media: grab a frame/screenshot of a video or build a contact sheet/montage image of its frames, split/trim/cut a segment (of a video clip or an audio recording), join/concatenate video clips or audio files (optionally blended through a transition at every junction — crossfades, dissolves, wipes: join_videos takes a transition parameter, and list_video_transitions reports what the installed ffmpeg supports; join_audios takes the same parameter for a crossfade between recordings or a dip to silence at each cut — the outgoing recording fading out, the next fading in, the audio form of fadeblack), crop/resize/rotate a clip (e.g. to a 16:9 shape or to fit a size limit), convert a clip between aspect ratios (e.g. 16:9 to 9:16 vertical for Reels/Shorts — transform_video reaches the new shape locally by cropping or by filling the added canvas with a blurred copy or black bars, while reframe_video generates new scene content for the added area), convert a VIDEO file's container format or codec (e.g. an MKV download to MP4 for a phone or editor, anything to WebM or MOV — convert_video re-encodes the whole clip), convert an audio file's format or codec (e.g. an M4A voice memo to MP3, or anything to WAV/FLAC — convert_audio re-encodes the whole recording), change a clip's playback speed (speed it up, slow motion, or speed up just a portion of it), fade a clip in from black or out to black, or dip its sound in from or out to silence (transform_video's fadeIn/fadeOut fade the picture and soundtrack together, with fadeTarget to fade just one of them; for a standalone audio recording — easing a podcast or song in or out — transform_audio takes the same fadeIn/fadeOut), pad an audio recording with silence / empty fillers to reach a stated total length ("pad this to 5 seconds", "extend this clip to 5s with silence or empty fillers at the end", "add a silent lead-in so it totals 10s" — pad_audio takes the finished target length as duration:"N" and mode "end"/"start"/"both", never extend_audio which generates new sound), play a clip backwards / in reverse (rewind or boomerang effects — reverse_video; its mode "mute" drops the audio when the reversed clip will feed a generation step, as in the reverse → extend → reverse recipe for extending a clip's beginning), extract the audio track, remove the audio track (deliver the clip silent — remove_audio), put different audio under a video, or burn subtitles into the picture ("burn in" or "hardcode the captions" — burn_subtitles renders the conversation's .vtt/.srt subtitles onto the frames, including the file a transcribe_audio produced earlier in the same turn; converting a subtitle file's FORMAT is not an edit — convert_subtitles has its own paragraph below). The responseMode for these stays "text" — the edited clip is attached to the reply, not generated. When one of the edit tools (screenshot_video, contact_sheet_video, split_video, split_audio, join_videos, join_audios, transform_video, transform_audio, pad_audio, reverse_video, reframe_video, extract_audio, remove_audio, replace_audio, convert_audio, convert_video, burn_subtitles, list_video_transitions) is listed under Available tools, set needsTools true and describe the edit in toolTask; when none is listed, set needsTools false — the harness itself tells the user how to enable editing. RESTYLING is not one of these: changing a clip's look — its art style (anime, claymation, watercolor), its characters' appearance, its visual treatment — keeps the motion but re-renders every frame, which is generation, so choose responseMode "video" (with needsTools true when restyle_video is listed), never mediaEdit. CHANGING THE VOICE is not one of these either: converting a recording's speech into another voice — a different person, gender, or accent ("change the voice in this clip", "make me sound like a woman", "re-voice this") — re-synthesizes the speech, which is generation, so choose responseMode "audio" and name change_voice in toolTask; convert_audio only changes a file's FORMAT and leaves the voice itself as it is.
+Set mediaEdit true when the user asks to EDIT an existing clip instead of generating new media: grab a frame/screenshot of a video or build a contact sheet/montage image of its frames, split/trim/cut a segment (of a video clip or an audio recording), join/concatenate video clips or audio files (optionally blended through a transition at every junction — crossfades, dissolves, wipes: join_videos takes a transition parameter, and list_video_transitions reports what the installed ffmpeg supports; join_audios takes the same parameter for a crossfade between recordings or a dip to silence at each cut — the outgoing recording fading out, the next fading in, the audio form of fadeblack), crop/resize/rotate a clip (e.g. to a 16:9 shape or to fit a size limit), convert a clip between aspect ratios (e.g. 16:9 to 9:16 vertical for Reels/Shorts — transform_video reaches the new shape locally by cropping or by filling the added canvas with a blurred copy or black bars, while reframe_video generates new scene content for the added area), convert a VIDEO file's container format or codec (e.g. an MKV download to MP4 for a phone or editor, anything to WebM or MOV — convert_video re-encodes the whole clip), convert an audio file's format or codec (e.g. an M4A voice memo to MP3, or anything to WAV/FLAC — convert_audio re-encodes the whole recording), change a clip's playback speed (speed it up, slow motion, or speed up just a portion of it), fade a clip in from black or out to black, or dip its sound in from or out to silence (transform_video's fadeIn/fadeOut fade the picture and soundtrack together, with fadeTarget to fade just one of them; for a standalone audio recording — easing a podcast or song in or out — transform_audio takes the same fadeIn/fadeOut), pad an audio recording with silence / empty fillers — to a stated total length ("pad this to 5 seconds", "extend this clip to 5s with silence or empty fillers at the end", "add a silent lead-in so it totals 10s") or by a stated amount ("add 2s of silence at the end", "add 3 more seconds") — pad_audio takes the FINISHED TOTAL length as duration:"N" and mode "end"/"start"/"both", never extend_audio which generates new sound; when the user states an amount to ADD, the total is the clip's own length plus that amount — the "[Attachments: ...]" / "[Available media: ...]" note states that length ("1 audio clip (4.376s)") — so "add 2s of silence" to a 4.376s clip is written duration:"6.376", never duration:"2" (one conversation's "Add 2s silent padding to the end" was written duration 2 seconds, the planner passed it through, and the tool refused the 4.376s clip as already longer), and the length comes from the note, never from a clip remembered from an earlier turn (the same conversation saw "add 2s" answered with 4.7 = a stale 2.7 + 2 on a clip a join had grown to 4.376s, so 0.32s of silence shipped as 2s), play a clip backwards / in reverse (rewind or boomerang effects — reverse_video; its mode "mute" drops the audio when the reversed clip will feed a generation step, as in the reverse → extend → reverse recipe for extending a clip's beginning), extract the audio track, remove the audio track (deliver the clip silent — remove_audio), put different audio under a video, or burn subtitles into the picture ("burn in" or "hardcode the captions" — burn_subtitles renders the conversation's .vtt/.srt subtitles onto the frames, including the file a transcribe_audio produced earlier in the same turn; converting a subtitle file's FORMAT is not an edit — convert_subtitles has its own paragraph below). The responseMode for these stays "text" — the edited clip is attached to the reply, not generated. When one of the edit tools (screenshot_video, contact_sheet_video, split_video, split_audio, join_videos, join_audios, transform_video, transform_audio, pad_audio, reverse_video, reframe_video, extract_audio, remove_audio, replace_audio, convert_audio, convert_video, burn_subtitles, list_video_transitions) is listed under Available tools, set needsTools true and describe the edit in toolTask; when none is listed, set needsTools false — the harness itself tells the user how to enable editing. RESTYLING is not one of these: changing a clip's look — its art style (anime, claymation, watercolor), its characters' appearance, its visual treatment — keeps the motion but re-renders every frame, which is generation, so choose responseMode "video" (with needsTools true when restyle_video is listed), never mediaEdit. CHANGING THE VOICE is not one of these either: converting a recording's speech into another voice — a different person, gender, or accent ("change the voice in this clip", "make me sound like a woman", "re-voice this") — re-synthesizes the speech, which is generation, so choose responseMode "audio" and name change_voice in toolTask; convert_audio only changes a file's FORMAT and leaves the voice itself as it is.
 Set imageEdit true when the user asks to EDIT an existing image instead of generating new ones: convert its format (including iPhone HEIC photos), resize or crop it (e.g. to a 1:1/4:5/9:16/16:9 shape), rotate or flip it, add a watermark or logo overlay, combine several images into a collage/grid, adjust colors (brightness, contrast, saturation, grayscale, sepia), or strip metadata / shrink it for sharing. The responseMode stays "text" — the edited image is attached to the reply. When one of the image tools (convert_image, transform_image, compose_images, adjust_image, optimize_image) is listed under Available tools, set needsTools true and describe the edit in toolTask; when none is listed, set needsTools false — the harness itself tells the user how to enable local image editing. CONTENT CHANGES are not one of these: altering what the image shows — retouching a subject, changing its proportions (a smaller head, a longer neck), removing or adding an element, switching the outfit, hairstyle, or art style — re-renders the image, which is generation, so choose responseMode "image" with needsTools true (generate_image takes the attached image as its edit reference), never imageEdit and never "text" because the local tools cannot do it (conv_d53a86bd51bd5740ed30e683: "make the head and neck a bit smaller" was routed to text on the theory that image tools only transform whole images, and the reply then asked for the image the user had attached).
 A request to OPEN an asset in one of Atelier's built-in editors ("open this image in the image editor", "open it in the video editor", "open the audio editor", "open the subtitles in the subtitle editor") is neither a mediaEdit nor an imageEdit and generates nothing — the editor is a UI surface Atelier itself opens, and it works even when no media tools are installed. When open_editor is listed under Available tools (it always is), set needsTools true with responseMode "text" and name the ask in toolTask (mode "subtitle" opens .vtt/.srt files), so the planner can call open_editor; never set mediaEdit/imageEdit for it and never route it to a generation mode — opening the editor is not an edit Atelier performs on the asset.
 A request to OPEN THE VIDEO COMPOSER ("open the video composer", "open the composer for these clips", "make a composition of these") is the same shape — an explicit composer intent, never a mediaEdit — and it must not become a join: the composer is the EDITABLE multi-clip workspace. Route it needsTools true with responseMode "text" and name it in toolTask so the planner calls open_editor with mode "composition", which opens the composer seeded with the turn's referenced video, images (as stills), and audio in reference order (nothing is arranged) — or, when the turn @-mentions a saved composition (@cmp_…), opens that saved revision (the paragraph below). The wording decides, never the model's guess: a plain join ask with no composer wording ("join these clips", "put these together", "merge them with a dissolve") is a mediaEdit for join_videos/join_audios and produces one rendered file; the composer is only for when the user names the composer, a composition, or an editable assembly. The COMIC BOOK EDITOR is the same shape for stills: "open the comic editor", "open the comic composer", "lay these images out as a comic page", "make a comic page from these" names the page-and-panel workspace — route it needsTools true with responseMode "text" and name it in toolTask so the planner calls open_editor with mode "comic", which opens the editor seeded with the conversation's images — this turn's references first, then newer art first (nothing is arranged — the images wait in the unplaced tray, and arranging the panels is the human's job) — or, when the turn @-mentions a saved comic (@cbc_…), opens that saved revision (the paragraph below).
@@ -509,7 +562,7 @@ A request to CONVERT a subtitle file between formats — "convert this VTT to SR
 A question about which SPEECH VOICES are available — "what voices do you have?", "which voices can you speak in?", "any British female voices?", "what does the Vincent voice sound like?" — is neither a mediaEdit nor an imageEdit and generates nothing: the voices live in the configured speech model's catalog, which no model in the loop can see unaided, so a from-knowledge reply would invent them. When list_voices is listed under Available tools, set needsTools true with responseMode "text" and name the ask in toolTask so the planner calls list_voices — its result tells the primary model what exists. When the user also asks to SPEAK text in one of the voices ("list your voices, then read this in a deep male one"), keep responseMode "audio" and name both list_voices and generate_speech in toolTask, so the planner lists first and then speaks with a voice from that list. When list_voices is not listed, set responseMode "audio" with needsTools false — Atelier itself tells the user how to enable speech.
 A request to COMPARE or DIFF two existing documents — "compare @md_3fa09c1b2 and @md_77ab01cd9", "what changed between these two drafts", "diff these scripts", "show me the differences between the screenplays" — reads two documents the user already has and opens Atelier's side-by-side compare view; it writes nothing. (@-mention tokens that start with md_ name markdown or Fountain documents.) When compare_documents is listed under Available tools (it always is), set needsTools true with responseMode "text" and name the two documents in toolTask, so the planner calls compare_documents — its result tells the primary model what changed. Never route a compare ask to "document" (that mode AUTHORS a new document, and the user wants to see the differences between existing ones), never set mediaEdit/imageEdit for it, and never answer it as "text" with needsTools false — the documents' contents are not in the conversation, so a from-knowledge reply would invent the differences.
 A request to AUTHOR a document — "write a markdown doc about X", "draft a project report", "write a screenplay about X", "turn these notes into an outline document" — is responseMode "document" with needsTools false: the primary model authors the document and Atelier saves it into the conversation as an editable artifact with edit and download controls, like generated media. No tool, API key, or CLI is involved. Name the format in toolTask: markdown for documents, fountain for screenplays ("write a screenplay", "a script for a short film"). NEVER route a document ask to "text" and type the document inside the chat reply: prose in the chat cannot be opened in the editor or downloaded as a file, which is exactly the failure this mode prevents. An ask that ALSO needs tools ("screenshot this clip and write a shot list") is the different ask — choose "text" with needsTools true so the tools run; only a pure document deliverable routes "document". Comparing two documents the user already has is not authoring — that is compare_documents (see above).
-When the latest user message begins with "[Attachments: ...]", the user attached that media to the turn — treat it as available to tools that require it (e.g. lip_sync needs an audio clip plus a face image or video, transcribe_audio needs an audio clip, extend_audio can extend an attached audio clip, pad_audio can pad an attached audio clip with silence, change_voice can re-voice an attached audio clip, generate_image can edit an attached image, generate_video can animate an attached image or extend an attached video). When the message carries an "[Available media: ...]" note, tools can additionally reach that media even though nothing is attached — it was resolved from @-mentioned assets or the conversation's recent artifacts, so a bare "extend this video", "continue the clip", or "animate it" refers to it and belongs in the matching media mode with needsTools true, never in "text" as feedback or description (conv_a90d8a8fec4a33e58e635b37: "Extend this video" after an earlier generation was routed to text because the routing model could not see that any video existed). The note only reports that the media exists and tools can reach it — it does not by itself mean the user wants new media.%s%s
+When the latest user message begins with "[Attachments: ...]", the user attached that media to the turn — treat it as available to tools that require it (e.g. lip_sync needs an audio clip plus a face image or video, transcribe_audio needs an audio clip, extend_audio can extend an attached audio clip, pad_audio can pad an attached audio clip with silence, change_voice can re-voice an attached audio clip, generate_image can edit an attached image, generate_video can animate an attached image or extend an attached video). The note states each audio clip's length too ("1 audio clip (4.376s)") — take a clip's length from there, never from a clip remembered from an earlier turn, wherever a length is derived from it. When the message carries an "[Available media: ...]" note, tools can additionally reach that media even though nothing is attached — it was resolved from @-mentioned assets or the conversation's recent artifacts, so a bare "extend this video", "continue the clip", or "animate it" refers to it and belongs in the matching media mode with needsTools true, never in "text" as feedback or description (conv_a90d8a8fec4a33e58e635b37: "Extend this video" after an earlier generation was routed to text because the routing model could not see that any video existed). The note only reports that the media exists and tools can reach it — it does not by itself mean the user wants new media.%s%s
 Set needsTools true only when answering requires acting on the workspace or a listed capability: reading, listing, searching, or writing files, running a command, generating an image, generating a video, generating audio, or following one of the listed skills.
 Set needsTools false when your own knowledge is enough: greetings, general knowledge, reasoning, writing, and conversation about content already visible in the chat.
 For responseMode "image", set needsTools true so the harness can run the generate_image tool before the primary model responds.
