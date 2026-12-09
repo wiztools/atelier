@@ -18,7 +18,7 @@ import (
 // This is the inverse of imageSizeForAspectRatio, which goes ratio → pixels:
 // here we read the actual frame so an image-to-video request can inherit the
 // source's orientation instead of getting the configured ratio stamped on it
-// (see conv_26cc3f515d6d645b316763cb, a 9:16 portrait image that came back 16:9).
+// (a 9:16 portrait image once came back 16:9).
 func imageDimensions(data []byte) (w, h int, ok bool) {
 	if len(data) == 0 {
 		return 0, 0, false

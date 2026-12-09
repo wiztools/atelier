@@ -565,8 +565,7 @@ func TestSpeechVoiceCatalogHintFallbacks(t *testing.T) {
 // TestListVoicesCrossReferences pins the two-way pointer between the tools:
 // the listing names what its ids feed, and generate_speech names the listing
 // — without the hardcoded MiniMax example name its old Runware wording
-// carried (conv_01bb7149552e0cd7f3c07fc1: the planner copied that name onto
-// HeyGen and 400'd).
+// carried (the planner copied that name onto HeyGen and 400'd).
 func TestListVoicesCrossReferences(t *testing.T) {
 	listing := listVoicesToolDefinition().Description
 	for _, want := range []string{"generate_speech", "which voices are available", "filter narrows", "Read-only and free"} {

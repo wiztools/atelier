@@ -443,11 +443,12 @@ func TestDecodeVideoPayloadFLVDataURL(t *testing.T) {
 }
 
 func TestHistoryContentAdoptsStagedMKVUpload(t *testing.T) {
-	// conv_d3e32280: an attached MKV must survive the whole chain under its own
-	// container. The EBML magic passes isVideoBytes, the staged .mkv extension
-	// survives mediaUploadExtension, and adoption keeps it — which only holds
-	// while mediaTypeForExtension knows .mkv (the default there is image/png,
-	// and adoptStagedUpload renames to .mp4 on an unknown mapping).
+	// The recorded failure behind this test: an attached MKV must survive the
+	// whole chain under its own container. The EBML magic passes isVideoBytes,
+	// the staged .mkv extension survives mediaUploadExtension, and adoption
+	// keeps it — which only holds while mediaTypeForExtension knows .mkv (the
+	// default there is image/png, and adoptStagedUpload renames to .mp4 on an
+	// unknown mapping).
 	app, storage := newMediaUploadTestApp(t)
 	mkvBytes := append([]byte{0x1a, 0x45, 0xdf, 0xa3}, make([]byte, 64)...)
 	_, staged := stageTestVideo(t, app, storage, mkvBytes, "movie.mkv")
@@ -735,8 +736,8 @@ func TestWritePendingChatConversationAdoptsStagedUpload(t *testing.T) {
 	}
 	// The staged file REMAINS: adoption links the bytes into the conversation's
 	// artifacts dir, and the request's own staged URL must keep resolving for
-	// the tools that run after persistence (conv_15ecb089: a move stranded
-	// extract_audio on the removed staged path).
+	// the tools that run after persistence (a move stranded extract_audio on
+	// the removed staged path).
 	if _, err := os.Stat(staged.Path); err != nil {
 		t.Fatalf("staged upload should remain resolvable after adoption: %v", err)
 	}

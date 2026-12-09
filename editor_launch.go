@@ -243,14 +243,14 @@ func compositionSeedIDs(storage ConfigStorage, conversationID string) ([]string,
 // BACKWARD through the rest of the conversation, newest artifact first, so
 // the art earlier turns produced fills the tray behind them — a
 // generate_image output lands on the assistant turn, not the ask, and the
-// comic-open ask itself usually carries no images (conv_0d2e8870b27af2acc0441794:
-// three images in the conversation, a bare newest user turn, an empty tray).
-// Ids dedupe by artifact id (a mention re-references an older artifact at
-// its newest position), entries whose files are gone on disk skip (the tray
-// stays pickable-and-real; the assets panel is where missing files surface),
-// and the list caps at comicMaxUnplacedImages — the tray's own ceiling.
-// Empty when the conversation holds no resolvable images at all: the comic
-// opens unseeded and the picker is right there.
+// comic-open ask itself usually carries no images (in one recorded
+// conversation: three images in the conversation, a bare newest user turn, an
+// empty tray). Ids dedupe by artifact id (a mention re-references an older
+// artifact at its newest position), entries whose files are gone on disk skip
+// (the tray stays pickable-and-real; the assets panel is where missing files
+// surface), and the list caps at comicMaxUnplacedImages — the tray's own
+// ceiling. Empty when the conversation holds no resolvable images at all: the
+// comic opens unseeded and the picker is right there.
 func comicSeedIDs(storage ConfigStorage, conversationID string) ([]string, error) {
 	detail, err := getConversation(storage, conversationID)
 	if err != nil {

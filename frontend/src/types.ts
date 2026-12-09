@@ -56,7 +56,7 @@ type ChatEntry = {
   // providerResponse.tool block from a persisted media turn — the legacy
   // record of which generation model ran, kept so media usage can be
   // summarized for turns saved before tool_call activities carried media
-  // fields (conv_a27d6008).
+  // fields.
   mediaTool?: MediaToolSummaryView;
   streaming?: boolean;
   error?: string;

@@ -125,7 +125,7 @@ func TestHarnessStepTokenAccountingDirectPath(t *testing.T) {
 // outlives the whole budget must not close the loop, because the planner's
 // next round is the only place a chained call (replace_audio under a new clip,
 // lip_sync, a screenshot of it) can run — the final model cannot call tools.
-// conv_f20d9814014b5f5204178459 is the failure being fixed: a six-minute video
+// One recorded conversation is the failure being fixed: a six-minute video
 // generation spent the 2-minute budget, the loop stopped after round 1 with a
 // clip and a voice line both delivered, and the reply told the user to combine
 // them. Round 1's planning call sleeps past the pinned 1ms budget, so the
@@ -227,16 +227,16 @@ func TestHarnessPlanningLoopContinuesAfterSlowGeneration(t *testing.T) {
 // for a round whose calls all failed: the planning loop must grant the planner
 // a correction round even after the wall-time budget has expired, because a
 // fully-failed round delivered nothing the final model could answer from — the
-// planner's retry is the turn's only recovery path. conv_51b85fd58d6818d38b3fe5aa
+// planner's retry is the turn's only recovery path. One recorded conversation
 // is the failure being fixed: the same fal 422 (Kling o1's 2500-character
-// prompt cap) that an earlier planner one-shot fixed with a shortened retry
-// (conv_0f9cc90f61402bae64acf707) ended this turn as a bare "not completed"
-// reply because the 2-minute budget expired during the failed call. Round 1's
+// prompt cap) that an earlier planner one-shot fixed with a shortened retry in
+// an earlier conversation ended this turn as a bare "not completed" reply
+// because the 2-minute budget expired during the failed call. Round 1's
 // planning call sleeps past the pinned 1ms budget, so the deadline is always
 // past when round 1's tools finish — the old behavior stops there (one round),
 // the refresh must re-plan, and the retry reads an existing file and succeeds.
-// Whether the refreshed budget also fits a third round is timing, not
-// behavior, so the assertions hold a floor (>= 2 rounds), not an exact count.
+// Whether the refreshed budget also fits a third round is timing, not behavior,
+// so the assertions hold a floor (>= 2 rounds), not an exact count.
 func TestHarnessPlanningLoopRecoversFromAllFailedRound(t *testing.T) {
 	defer func(orig time.Duration) { harnessChatMaxWallTime = orig }(harnessChatMaxWallTime)
 	harnessChatMaxWallTime = 1 * time.Millisecond
@@ -652,13 +652,13 @@ func TestHarnessTelemetryCoversEveryModelCall(t *testing.T) {
 	}
 }
 
-// TestTriageFailureSkipsSkillSelection pins the fail-safe-path guard behind
-// conv_b8581c45e97098773e5bd238: when triage fails (even after its correction
-// retry), the skill selector must not run — selection is another weak-model
-// JSON judgment, and there it matched the knowledged skill, whose kc
-// instructions pushed the planner into a spurious permission prompt for a poem
-// question. The planner itself still runs: filesystem and media tools are
-// deterministic capabilities that don't depend on the failed model's judgment.
+// TestTriageFailureSkipsSkillSelection pins the fail-safe-path guard behind a
+// recorded failure: when triage fails (even after its correction retry), the
+// skill selector must not run — selection is another weak-model JSON judgment,
+// and there it matched the knowledged skill, whose kc instructions pushed the
+// planner into a spurious permission prompt for a poem question. The planner
+// itself still runs: filesystem and media tools are deterministic capabilities
+// that don't depend on the failed model's judgment.
 func TestTriageFailureSkipsSkillSelection(t *testing.T) {
 	config := telemetryTestConfig(t)
 	// Plant a skill the selector would eagerly match, so a skipped selection is
@@ -713,9 +713,9 @@ func TestTriageFailureSkipsSkillSelection(t *testing.T) {
 			return jsonResponse(`{"model":"harness-model","message":{"role":"assistant","content":` + strconv.Quote(selection) + `},"done":true,"done_reason":"stop","eval_count":2}`), nil
 		case strings.Contains(system, "You decide how the primary model should respond"):
 			triageCalls++
-			// Prose on every attempt: the exact conv_b8581c45e97098773e5bd238
-			// failure ("invalid character 'T'") — the model answers instead of
-			// routing, and the correction retry doesn't recover it.
+			// Prose on every attempt: the exact recorded failure ("invalid
+			// character 'T'") — the model answers instead of routing, and the
+			// correction retry doesn't recover it.
 			return jsonResponse(`{"model":"harness-model","message":{"role":"assistant","content":"The poem is about a church bell."},"done":true,"done_reason":"stop","eval_count":2}`), nil
 		case strings.Contains(system, "gather evidence for the final model"):
 			planningCalls++
@@ -782,9 +782,9 @@ func TestToolActivitiesPreferExecutedArgvOverCommandStub(t *testing.T) {
 	argv := []string{"/usr/local/bin/whisper-cli", "-m", "/models/ggml-base.en.bin", "-f", "/tmp/in.wav", "-otxt", "--vad", "--vad-model", "/models/silero.bin"}
 	results := []HarnessToolResult{
 		// A local CLI result carries the executed argv — the full command
-		// line is what the persisted run must answer with (conv_8ef7cf03:
-		// "was the VAD model on the command?" was unanswerable from the
-		// record's display stub).
+		// line is what the persisted run must answer with (one recorded
+		// conversation: "was the VAD model on the command?" was unanswerable
+		// from the record's display stub).
 		{Name: "transcribe_audio", Status: "completed", Result: ToolTranscribeResult{Model: "/models/ggml-base.en.bin", Transcript: "hello", Command: argv}},
 		// A result without one (a cloud backend, or a failure before exec)
 		// keeps the builder's display stub.
@@ -844,7 +844,7 @@ func TestToolActivitiesRecordMediaModelConsumption(t *testing.T) {
 	// The completed call records the resolved model — the model that actually
 	// ran after defaulting, not the planner's requested override — plus kind
 	// and count. Media models burn no tokens, so these fields are the only
-	// consumption record the usage fold can read (conv_a27d6008).
+	// consumption record the usage fold can read.
 	if activities[0].Model != "bytedance/seedance-2.0/reference-to-video" || activities[0].MediaKind != "video" || activities[0].MediaCount != 1 {
 		t.Fatalf("video activity media = %q/%q/%d, want bytedance/seedance-2.0/reference-to-video/video/1", activities[0].Model, activities[0].MediaKind, activities[0].MediaCount)
 	}
@@ -897,7 +897,7 @@ func TestToolActivitiesMarkUnknownCost(t *testing.T) {
 	// fail-soft: source durations never locally readable, pricing cache miss,
 	// a billing unit the request can't state) marks unknown so the row renders
 	// "est. ?" and the total gets the "~" prefix instead of reading as free —
-	// the conv_859908bf story, where a ~$3.41 seedance render showed nothing.
+	// the recorded story, where a ~$3.41 seedance render showed nothing.
 	engine := newHarnessEngine(defaultAppConfig())
 	activities := engine.toolActivities([]HarnessToolResult{
 		{Name: "generate_video", Status: "completed", Result: ToolVideoResult{Model: "bytedance/seedance-2.5/reference-to-video", Count: 1, CostMicros: 3406061}},

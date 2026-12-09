@@ -465,10 +465,10 @@ func runLocalWhisperTranscription(ctx context.Context, config AppConfig, req Tra
 	inputPath := input.Name()
 	// whisper.cpp's bundled decoders read only WAV/MP3/FLAC — an AAC/M4A clip
 	// (extract_audio's default product) dies at read_audio_data after the
-	// model itself loaded fine (conv_dc9ece2c: exit 11 "failed to read audio
-	// file"). Convert to whisper's native input shape through the local ffmpeg
-	// when one is installed; without one, run on the original clip and let
-	// whisper's own error surface — the pre-conversion status quo, fail-soft.
+	// model itself loaded fine (exit 11 "failed to read audio file"). Convert
+	// to whisper's native input shape through the local ffmpeg when one is
+	// installed; without one, run on the original clip and let whisper's own
+	// error surface — the pre-conversion status quo, fail-soft.
 	if resolved.flavor == localWhisperFlavorCPP && whisperCPPNeedsTranscode(mediaType) {
 		if wavPath, wavErr := transcodeAudioForWhisperCPP(ctx, config, input.Name()); wavErr == nil {
 			defer os.Remove(wavPath)
@@ -488,9 +488,9 @@ func runLocalWhisperTranscription(ctx context.Context, config AppConfig, req Tra
 		// The configured chunk size (Settings → Local Tools) carves long clips
 		// into ffmpeg segments transcribed independently — the full-file run's
 		// VAD behaves differently on long inputs and hallucinates over the
-		// quiet stretches (conv_863887f9cfcfc746ee9b7a4c). Any condition that
-		// can't hold (no chunk size, an unmeasurable or short clip, no ffmpeg)
-		// returns chunked=false and the single pass below runs as before.
+		// quiet stretches. Any condition that can't hold (no chunk size, an
+		// unmeasurable or short clip, no ffmpeg) returns chunked=false and the
+		// single pass below runs as before.
 		if config.Providers.Local.Whisper.ChunkMinutes > 0 {
 			if transcript, chunkArgv, chunked, chunkErr := runWhisperCPPChunked(ctx, config, resolved, input.Name(), data, outDir, model, req, timestamps, vadModel); chunked {
 				return transcript, chunkArgv, chunkErr
@@ -544,10 +544,9 @@ func runLocalWhisperTranscription(ctx context.Context, config AppConfig, req Tra
 	}
 	// Timestamped modes parse the structured output back into chunks, and the
 	// plain text always comes FROM the chunks — the raw file is a VTT/JSON
-	// document, not prose (conv_4fe9e638: feeding the raw .vtt through made
-	// the plain transcript a 6.9KB WebVTT dump). Both local flavors serve
-	// word- and segment-level natively, so the produced level is the requested
-	// one.
+	// document, not prose (feeding the raw .vtt through made the plain
+	// transcript a 6.9KB WebVTT dump). Both local flavors serve word- and
+	// segment-level natively, so the produced level is the requested one.
 	var chunks []transcriptChunk
 	plain := ""
 	if resolved.flavor == localWhisperFlavorCPP {
@@ -574,8 +573,8 @@ func runLocalWhisperTranscription(ctx context.Context, config AppConfig, req Tra
 // whisperCPPNeedsTranscode reports whether an audio clip of this media type
 // needs a conversion pass before whisper.cpp can read it: the bundled miniaudio
 // decoders cover only WAV, MP3, and FLAC (unless built with ffmpeg support,
-// which package installs are not — conv_dc9ece2c). The media type resolves
-// through audioExtensionForMediaType so every alias (audio/x-wav, audio/aac,
+// which package installs are not). The media type resolves through
+// audioExtensionForMediaType so every alias (audio/x-wav, audio/aac,
 // audio/x-m4a, …) decides through the one table, and an unknown type keeps the
 // old attempt-anyway behavior.
 func whisperCPPNeedsTranscode(mediaType string) bool {
@@ -614,12 +613,12 @@ func whisperTranscodeWAVArgs(input, output string) []string {
 
 // cloudExtendUndecodable reports whether the cloud extend models cannot decode
 // an audio container. Their workers read sources through libsndfile
-// (conv_78f17db8d3f2125ded13e263: fal-ai/stable-audio-25/inpaint answered
-// "Format not recognised." — libsndfile's own wording, reproduced with
-// sndfile-info on the same clip — for the AAC clip extract_audio produces, and
-// accepted the clip's MP3 copy in conv_666ca46a206e075a4b1a30ee), which reads
-// WAV, MP3, FLAC, and OGG but no AAC container at all. Mislabelling the upload
-// is not the cause and renaming it is not the cure: the bytes have to change.
+// (in one recorded conversation fal-ai/stable-audio-25/inpaint answered "Format
+// not recognised." — libsndfile's own wording, reproduced with sndfile-info on
+// the same clip — for the AAC clip extract_audio produces, and accepted the
+// clip's MP3 copy in another), which reads WAV, MP3, FLAC, and OGG but no AAC
+// container at all. Mislabelling the upload is not the cause and renaming it is
+// not the cure: the bytes have to change.
 func cloudExtendUndecodable(mediaType string) bool {
 	switch strings.ToLower(strings.TrimSpace(mediaType)) {
 	case "audio/mp4", "audio/aac", "audio/x-m4a", "audio/mp4a-latm":
@@ -726,20 +725,19 @@ func offsetTranscriptChunks(chunks []transcriptChunk, offset float64) []transcri
 // runWhisperCPPChunked transcribes a long clip in fixed chunks when the
 // configured chunk size (Providers.Local.Whisper.ChunkMinutes) says so. The
 // full-file run's VAD selects different regions on long inputs and whisper
-// hallucinates over the quiet stretches (conv_863887f9cfcfc746ee9b7a4c: a
-// 44-minute clip transcribed as one call looped one line for its last 32
-// minutes, while 1–4 minute slices of the same audio transcribed cleanly and
-// gated true silence). Flow: measure the staged clip with the pure-Go sniff,
-// transcode to 16 kHz mono once, cut chunks with one segment pass, run
-// whisper-cli per chunk under its own timeout, parse each output, and offset
-// the cues back onto the clip's timeline. Every precondition that cannot hold
-// (no size, an unmeasurable or short clip, no ffmpeg, an empty segment) returns
-// chunked=false so the caller's single pass runs unchanged; once chunking
-// commits, a failing chunk is skipped under a notice naming its span (the
-// stitched VTT carries an honest gap) and only a total failure errors.
-// Everything temporary — the transcoded WAV and the chunk dir — dies with the
-// call. The returned argv is the first chunk's invocation: every chunk runs
-// the same flags, and the notice names the chunk count.
+// hallucinates over the quiet stretches (a 44-minute clip transcribed as one
+// call looped one line for its last 32 minutes, while 1–4 minute slices of the
+// same audio transcribed cleanly and gated true silence). Flow: measure the
+// staged clip with the pure-Go sniff, transcode to 16 kHz mono once, cut chunks
+// with one segment pass, run whisper-cli per chunk under its own timeout, parse
+// each output, and offset the cues back onto the clip's timeline. Every
+// precondition that cannot hold (no size, an unmeasurable or short clip, no
+// ffmpeg, an empty segment) returns chunked=false so the caller's single pass
+// runs unchanged; once chunking commits, a failing chunk is skipped under a
+// notice naming its span (the stitched VTT carries an honest gap) and only a
+// total failure errors. Everything temporary — the transcoded WAV and the chunk
+// dir — dies with the call. The returned argv is the first chunk's invocation:
+// every chunk runs the same flags, and the notice names the chunk count.
 func runWhisperCPPChunked(ctx context.Context, config AppConfig, resolved resolvedLocalBinary, inputPath string, audioBytes []byte, outDir, model string, req TranscribeAudioRequest, timestamps, vadModel string) (GeneratedTranscript, []string, bool, error) {
 	chunkSeconds := config.Providers.Local.Whisper.ChunkMinutes * 60
 	if chunkSeconds <= 0 {
@@ -921,9 +919,9 @@ func whisperCPPArgs(input, outDir, model, task, language, timestamps, vadModel s
 // (whisper-cli resolves those against its working directory), absolute paths,
 // openai-whisper sizes like "large-v3". whisper-cli opens its -m model with
 // plain fopen, which does no shell-style expansion, so a configured "~/..."
-// path must be absolutized before it reaches the CLI (conv_6bce6645: a
-// literal "~/.cache/whisper.cpp/ggml-large-v3.bin" failed with exit status 3
-// even though the file existed).
+// path must be absolutized before it reaches the CLI (a literal
+// "~/.cache/whisper.cpp/ggml-large-v3.bin" failed with exit status 3 even
+// though the file existed).
 func expandTildePath(path string) string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {

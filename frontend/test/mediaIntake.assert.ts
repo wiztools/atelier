@@ -4,7 +4,7 @@ function assert(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
 }
 
-// The conv_d3e32280 failure: an .mkv attachment carries an EMPTY type on
+// The recorded failure: an .mkv attachment carries an EMPTY type on
 // macOS (the system-preferred org.matroska.mkv UTI declares no MIME tag), so
 // the kind must come from the extension.
 assert(mediaKindForFile({name: 'song video.mkv', type: ''}) === 'video', 'mkv with empty type classifies as video');

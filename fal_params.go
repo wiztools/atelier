@@ -67,7 +67,7 @@ func builtinFalOverrides() Overrides {
 		// 422 "image_urls: Input should be a valid list" and demands an array.
 		// Force the source image onto image_urls as a one-element list. When fal
 		// fixes the schema this entry can be removed and pure-schema behavior
-		// resumes. See conv_3232dd3836e50aa6402d8f51.
+		// resumes.
 		"video": {
 			"fal-ai/kling-video/v2/master/image-to-video": {
 				"sourceImage": {Path: "image_urls", Kind: "array", Items: "string"},
@@ -79,12 +79,12 @@ func builtinFalOverrides() Overrides {
 			// synonym-order binding of a lone attachment onto image_url queued
 			// a zero-reference request that fal refused with 422 "At least one
 			// reference image, video, or audio must be provided"
-			// (conv_b4be09394cd906b1271431ec; the multi-image rebind already
-			// dodged this via findArrayKindNative, but a single image never
-			// trips that guardrail). Pin every image — one or many — onto the
-			// reference array. Kind/Items/MaxItems only matter if fal's
-			// published schema stops declaring reference_image_urls, in which
-			// case findNative fabricates the same shape from them.
+			// (recorded once; the multi-image rebind already dodged this via
+			// findArrayKindNative, but a single image never trips that
+			// guardrail). Pin every image — one or many — onto the reference
+			// array. Kind/Items/MaxItems only matter if fal's published schema
+			// stops declaring reference_image_urls, in which case findNative
+			// fabricates the same shape from them.
 			"minimax/h3-max/reference-to-video": {
 				"sourceImage": {Path: "reference_image_urls", Kind: "array", Items: "string", MaxItems: 9},
 			},
@@ -172,12 +172,11 @@ func parseOverrideEntry(raw json.RawMessage) (overrideEntry, bool) {
 // a model's schema (scanned in order, top-level then one-level nested).
 var audioSynonyms = map[string][]string{
 	// "lyrics" covers lyrics-driven music models (fal-ai/diffrhythm) whose only
-	// prompt-bearing input is the required lyrics field — see
-	// conv_8be630557ba60c15daba8388, which 422ed with "body.lyrics Field
-	// required" when the generic prompt/text fallback was sent instead.
-	// "gen_text" covers fal-ai/f5-tts, which renamed its text input in its
-	// 2026-10 schema refresh (conv_dc865c9f0eab981850e99ca6 422ed demanding
-	// gen_text after the generic prompt/text fallback went out).
+	// prompt-bearing input is the required lyrics field — one recorded turn
+	// 422ed with "body.lyrics Field required" when the generic prompt/text
+	// fallback was sent instead. "gen_text" covers fal-ai/f5-tts, which renamed
+	// its text input in its 2026-10 schema refresh (another recorded turn 422ed
+	// demanding gen_text after the generic prompt/text fallback went out).
 	"prompt":   {"prompt", "text", "lyrics", "gen_text"},
 	"duration": {"duration_seconds", "duration", "music_length_ms"},
 	"loop":     {"loop"},
@@ -205,7 +204,7 @@ var audioSynonyms = map[string][]string{
 	// "style_prompt" is required in practice by lyrics-driven music models
 	// (fal-ai/diffrhythm: "Either style prompt or reference audio URL must be
 	// provided" — a cross-field rule its schema can't express), so the planner
-	// gets a canonical style param to fill (conv_3c7d38ba07af8ea2ba60573b).
+	// gets a canonical style param to fill.
 	"style": {"style_prompt", "style", "genre"},
 	// "direction" and "lyrics" are extend_audio canonicals (see
 	// resolveAudioExtendBody); sonauto names its side selector "side" and its
@@ -244,10 +243,9 @@ var imageSynonyms = map[string][]string{
 // resolveVideoBody's keyframe branch: a keyframe turn on a model whose schema
 // declares no end-frame field cannot anchor a transition, and degrading — to a
 // start-only animation or to loose references — bills a clip that does not end
-// at the frame the user named as the ending (conv_3bf4561b7c7dbb19316e2936).
-// The executor catches this sentinel and retargets the transition onto the
-// frame-capable image-to-video slot once, so the error only reaches a reply
-// when no configured slot can serve it.
+// at the frame the user named as the ending. The executor catches this sentinel
+// and retargets the transition onto the frame-capable image-to-video slot once,
+// so the error only reaches a reply when no configured slot can serve it.
 var errFalKeyframesUnsupported = errors.New("the configured keyframes model declares no start/end frame inputs, so it cannot anchor a transition between two images — set the video keyframes model in Settings → Models to a transition endpoint (e.g. fal-ai/bytedance/seedance-2.0/image-to-video)")
 
 // videoSynonyms lists, per canonical param, the native key names to look for in
@@ -255,15 +253,13 @@ var errFalKeyframesUnsupported = errors.New("the configured keyframes model decl
 // is the clip a Veo extend endpoint continues. Both sides list the plural array
 // variant too — reference-to-video models (e.g. seedance) declare image_urls AND
 // video_urls, and missing the plural video key made resolveVideoBody drop the
-// attached video on a model that accepts it (conv_16bf42ce64997fad02f769a9) —
-// as well as the reference_*_urls family: minimax/h3-max and bernini-r name
-// their reference inputs reference_image_urls / reference_video_urls, and
-// missing those made the resolver drop an attached image and fail at fal with
-// 422 "At least one reference image, video, or audio must be provided"
-// (conv_b1447b28bb48021702444ca4).
-// aspectRatio covers Veo's "aspect_ratio" and any camelCase variant; duration is
-// model-dependent (Veo wants "8s" strings, Kling wants numbers — coerceVideoValue
-// handles both).
+// attached video on a model that accepts it — as well as the reference_*_urls
+// family: minimax/h3-max and bernini-r name their reference inputs
+// reference_image_urls / reference_video_urls, and missing those made the
+// resolver drop an attached image and fail at fal with 422 "At least one
+// reference image, video, or audio must be provided". aspectRatio covers Veo's
+// "aspect_ratio" and any camelCase variant; duration is model-dependent (Veo
+// wants "8s" strings, Kling wants numbers — coerceVideoValue handles both).
 var videoSynonyms = map[string][]string{
 	"prompt":         {"prompt"},
 	"duration":       {"duration"},
@@ -276,9 +272,9 @@ var videoSynonyms = map[string][]string{
 	// endImage below); the o1 image-to-video schema declares NO other image
 	// field, so without this name a keyframe turn on the configured keyframe
 	// model was refused up front claiming the model had no source-image input
-	// at all (conv_0be96ef58c6e66d6371afa7f). Listed last so schemas carrying
-	// BOTH shapes keep binding the shared/reference fields first (kling o3/pro
-	// reference-to-video ships image_urls beside start_image_url).
+	// at all. Listed last so schemas carrying BOTH shapes keep binding the
+	// shared/reference fields first (kling o3/pro reference-to-video ships
+	// image_urls beside start_image_url).
 	"sourceImage": {"image_url", "image_urls", "reference_image_urls", "start_image_url"},
 	// endImage is the closing frame for a start→end keyframe transition. fal
 	// names it inconsistently — Seedance image-to-video declares end_image_url,
@@ -526,9 +522,9 @@ func resolveAudioBody(schema *ModelInputSchema, req AudioGenerateRequest, ov Ove
 	// REQUIRED enum — "F5-TTS" or "E2-TTS" — with no default, and no canonical
 	// maps to it, so the built body could never satisfy it: the endpoint 422s
 	// demanding gen_text, ref_audio_url, and model_type no matter what the
-	// planner sends (conv_dc865c9f0eab981850e99ca6). Fill the namesake member
-	// when the schema declares that enum; the guards keep the constant away
-	// from any other model that might carry an unrelated model_type input.
+	// planner sends. Fill the namesake member when the schema declares that
+	// enum; the guards keep the constant away from any other model that might
+	// carry an unrelated model_type input.
 	if _, ok := body["model_type"]; !ok {
 		if prop, ok := schema.property("model_type"); ok && contains(prop.Enum, "F5-TTS") {
 			body["model_type"] = "F5-TTS"
@@ -546,13 +542,13 @@ func resolveAudioBody(schema *ModelInputSchema, req AudioGenerateRequest, ov Ove
 // — "audio-outpaint" is a prefix of "audio-outpainting" — was built in
 // fal-ai/ace-step/audio-outpaint's shape, the planner's description went out as
 // `tags` with no `prompt`, and fal answered the same 422 three rounds running
-// (conv_5745231eed289e0f2a187570, conv_1902e78b1c9b1eae182a3d6e on the sfx
-// sibling). stable-audio-3's six audio-outpainting packagings share one input
-// contract, so they classify as a family; its audio-inpainting packagings only
-// regenerate a masked region in place (no length control, so they cannot
-// extend) and stay "generic", where the required-list guard refuses them.
-// "generic" covers any other endpoint chosen via the model override and
-// resolves through the synonym table.
+// (on two recorded conversations, the second on the sfx sibling).
+// stable-audio-3's six audio-outpainting packagings share one input contract,
+// so they classify as a family; its audio-inpainting packagings only regenerate
+// a masked region in place (no length control, so they cannot extend) and stay
+// "generic", where the required-list guard refuses them. "generic" covers any
+// other endpoint chosen via the model override and resolves through the synonym
+// table.
 func audioExtendFlavor(model string) string {
 	model = strings.ToLower(strings.TrimSpace(model))
 	switch {
@@ -926,16 +922,15 @@ func resolveImageBody(schema *ModelInputSchema, req ImageGenerateRequest, ov Ove
 
 	// Image-to-image takes the source frame(s). An output-orientation request
 	// ("make this 9:16") must override the source's inherited orientation —
-	// otherwise a landscape source silently stays landscape (see conv_711ebd5f,
-	// and conv_369b3099eed8483b7b6a14bf where the ratio was dropped entirely).
-	// Edit models expose this in one of two ways, tried in order: a raw
-	// aspect_ratio string enum (nano-banana-2/edit, nano-banana/edit), or an
-	// image_size preset enum alongside the source frame (seedream edit). Only
-	// the preset is ever sent on image_size — never raw width/height, since the
-	// source frame sets the resolution and a pixel object could conflict. For
-	// models that derive dims purely from the source (no field of either name),
-	// both are correctly omitted. Text-to-image always takes the configured
-	// dimensions.
+	// otherwise a landscape source silently stays landscape (recorded twice,
+	// the second time with the ratio dropped entirely). Edit models expose this
+	// in one of two ways, tried in order: a raw aspect_ratio string enum
+	// (nano-banana-2/edit, nano-banana/edit), or an image_size preset enum
+	// alongside the source frame (seedream edit). Only the preset is ever sent
+	// on image_size — never raw width/height, since the source frame sets the
+	// resolution and a pixel object could conflict. For models that derive dims
+	// purely from the source (no field of either name), both are correctly
+	// omitted. Text-to-image always takes the configured dimensions.
 	if len(sourceImages) > 0 {
 		path, prop, ok := findNative(schema, ov, "image", req.Model, "sourceImage")
 		if !ok {
@@ -943,8 +938,7 @@ func resolveImageBody(schema *ModelInputSchema, req ImageGenerateRequest, ov Ove
 			// to the image-to-image slot — and fal accepts the submit without
 			// it, so the model would generate from the prompt alone. Refuse
 			// instead of delivering an image the attachment never shaped (the
-			// wan 2.7 lesson, conv_d5f5177320da74a0ce3caebb); the video
-			// resolver holds the same line.
+			// wan 2.7 lesson); the video resolver holds the same line.
 			return nil, notices, fmt.Errorf(
 				"the selected model %q has no source-image input to edit; pick a different image edit model in Settings → Models",
 				req.Model)
@@ -1016,9 +1010,9 @@ func resolveImageBody(schema *ModelInputSchema, req ImageGenerateRequest, ov Ove
 //
 // Returns false (without writing) when the model has no aspect_ratio input, so
 // the caller falls back to sendImageSize's image_size path. This is the fix for
-// conv_369b3099eed8483b7b6a14bf: a 9:16 request on nano-banana-2/edit came back
-// landscape because the ratio was routed only through image_size, which that
-// model doesn't have — see resolveImageBody's sourced branch.
+// a recorded failure: a 9:16 request on nano-banana-2/edit came back landscape
+// because the ratio was routed only through image_size, which that model
+// doesn't have — see resolveImageBody's sourced branch.
 func sendImageAspectRatio(schema *ModelInputSchema, ov Overrides, body map[string]any, req ImageGenerateRequest) bool {
 	aspect := strings.TrimSpace(req.AspectRatio)
 	if aspect == "" {
@@ -1042,29 +1036,29 @@ func sendImageAspectRatio(schema *ModelInputSchema, ov Overrides, body map[strin
 // The model's native ratio field is tried first via sendImageAspectRatio — a
 // text-to-image model that exposes aspect_ratio (e.g. nano-banana-2) takes the
 // raw "9:16" string there and has no image_size input at all, so routing it
-// through image_size would silently drop the ratio (the image-edit sibling of
-// conv_369b3099eed8483b7b6a14bf). Only when the model has no aspect_ratio input
-// does this fall through to the image_size paths below.
+// through image_size would silently drop the ratio (as the image-edit sibling
+// did in one recorded turn). Only when the model has no aspect_ratio input does
+// this fall through to the image_size paths below.
 //
 // Some fal image models (notably seedream) accept an aspect-ratio preset enum on
 // image_size ("landscape_16_9", "portrait_16_9", ...) and either ignore or
 // reject a {width,height} object below their minimum pixel area. The derived
 // short-edge dims for a portrait ratio routinely fall under that floor, so the
 // model falls back to a default landscape size and the requested aspect ratio is
-// lost — see conv_b02dc16f: a 9:16 request returned a 2736x1536 landscape image.
-// When the requested ratio maps to a known preset, prefer the enum the model
-// honors — unless the model declares an output-area window on image_size
-// (x-fal min_area/max_area) that the preset's pinned pixels violate
-// (conv_2d4937338a9bd96d05420e98: h3-image's enum lists landscape_16_9 yet
-// rejects its 1024x576 against a 655,360-px floor); then the preset is skipped
-// and the ratio rides the pixel object, which already encodes the configured
-// tier. A mapped preset also fixes the resolution, so an explicit tier that
-// couldn't be expressed anywhere is dropped with a notice. Tier-auto models
-// (seedream's auto_1K/auto_2K) get the tier there when no preset fired —
-// 1k pixels fall under seedream's area floor and 4k pixels exceed its ceiling,
-// so the auto value is the only safe carrier; 2k pixels carry both the ratio
-// and the tier and stay pixels. Otherwise send the pixel object (the original
-// behavior), scaled into the declared window when it sits outside it.
+// lost — one recorded 9:16 request returned a 2736x1536 landscape image. When
+// the requested ratio maps to a known preset, prefer the enum the model honors
+// — unless the model declares an output-area window on image_size (x-fal
+// min_area/max_area) that the preset's pinned pixels violate (h3-image's enum
+// lists landscape_16_9 yet rejects its 1024x576 against a 655,360-px floor);
+// then the preset is skipped and the ratio rides the pixel object, which
+// already encodes the configured tier. A mapped preset also fixes the
+// resolution, so an explicit tier that couldn't be expressed anywhere is
+// dropped with a notice. Tier-auto models (seedream's auto_1K/auto_2K) get the
+// tier there when no preset fired — 1k pixels fall under seedream's area floor
+// and 4k pixels exceed its ceiling, so the auto value is the only safe carrier;
+// 2k pixels carry both the ratio and the tier and stay pixels. Otherwise send
+// the pixel object (the original behavior), scaled into the declared window
+// when it sits outside it.
 func sendImageSize(schema *ModelInputSchema, ov Overrides, body map[string]any, req ImageGenerateRequest, resolutionPlaced bool, notices *[]string) {
 	if sendImageAspectRatio(schema, ov, body, req) {
 		return
@@ -1076,9 +1070,9 @@ func sendImageSize(schema *ModelInputSchema, ov Overrides, body map[string]any, 
 	// 16:9 presets' pinned 1024x576 — enum membership alone is not safety. When
 	// the mapped preset's pinned pixels fall outside the declared window the
 	// preset is skipped and the ratio travels on the derived pixel object below,
-	// which already encodes the configured tier (conv_2d4937338a9bd96d05420e98:
-	// a 2k 16:9 request died on the preset string while its own 2048x1152
-	// pixels sat comfortably inside the window).
+	// which already encodes the configured tier (a 2k 16:9 request died on the
+	// preset string while its own 2048x1152 pixels sat comfortably inside the
+	// window).
 	if preset != "" && (!hasSize || valueAllowedByEnum(prop, preset) || len(prop.Enum) == 0) &&
 		!presetOutsideDeclaredArea(prop, preset) {
 		// The property either has no enum constraint (seedream's anyOf leaves
@@ -1470,8 +1464,8 @@ func resolveVideoBody(schema *ModelInputSchema, req VideoGenerateRequest, ov Ove
 			// renders a 20s ask at 5s when 10s was one honest step away).
 			// Only an unusable value — "auto" on an enum-less field,
 			// unreadable text — still drops, with the notice that names the
-			// model default (conv_2c4fa3a2fb515a792869ca1c's enum-less
-			// minimax/h3 integer).
+			// model default (one recorded conversation's enum-less minimax/h3
+			// integer).
 			value, clampNotice, sendable := videoDurationClamped(req.Model, prop, duration)
 			if !sendable {
 				notices = append(notices, videoDurationDroppedNotice(req.Model, duration, prop))
@@ -1495,14 +1489,13 @@ func resolveVideoBody(schema *ModelInputSchema, req VideoGenerateRequest, ov Ove
 	// shape must not set the output orientation. On those turns the
 	// configured default replaces the gateway's image-derived ratio AND is
 	// sent, because reference models don't inherit orientation from their
-	// reference media (conv_8b8bffd58dcb383ee1cbfeae: a 2752x1536 landscape
-	// character sheet produced a 720x1280 portrait clip when no ratio reached
-	// fal and seedance-2.5's aspect_ratio "auto" ignored the reference).
-	// Frame turns (image-to-video, keyframes), extends, and motion control
-	// keep the inherit rule — their output continues the source frame or clip
-	// (conv_26cc3f515d6d645b316763cb). Classification reads the schema's own
-	// declared input, not the override-resolved wire path: builtin overrides
-	// fix wire-format drift (kling v2 i2v routes image_url bytes onto
+	// reference media (a 2752x1536 landscape character sheet produced a
+	// 720x1280 portrait clip when no ratio reached fal and seedance-2.5's
+	// aspect_ratio "auto" ignored the reference). Frame turns (image-to-video,
+	// keyframes), extends, and motion control keep the inherit rule — their
+	// output continues the source frame or clip. Classification reads the
+	// schema's own declared input, not the override-resolved wire path: builtin
+	// overrides fix wire-format drift (kling v2 i2v routes image_url bytes onto
 	// image_urls) without changing what the media means.
 	referenceGuided := false
 	if len(sourceImages) > 0 && len(sourceVideos) == 0 && !req.Keyframes {
@@ -1527,15 +1520,14 @@ func resolveVideoBody(schema *ModelInputSchema, req VideoGenerateRequest, ov Ove
 		// source media — the source frame for image-to-video, the source clip
 		// for extend — so an aspect_ratio derived from config (or a detected
 		// source ratio echoed back) is both redundant and a footgun: it
-		// conflicts with the source and can force a re-orient (see
-		// conv_26cc3f515d6d645b316763cb: a 9:16 portrait image came back 16:9
-		// because the config default was sent). Only send aspect_ratio for a
-		// sourced request when it was explicitly requested by the planner,
-		// which legitimately overrides the source — or when the source media
-		// is reference guidance, which sets no orientation of its own to
-		// conflict with. Text-to-video always sends it (the configured default
-		// is the only signal there). This mirrors resolveImageBody's parity
-		// rule for image-to-image (fal_params.go:248-290).
+		// conflicts with the source and can force a re-orient (a 9:16 portrait
+		// image came back 16:9 because the config default was sent). Only send
+		// aspect_ratio for a sourced request when it was explicitly requested
+		// by the planner, which legitimately overrides the source — or when the
+		// source media is reference guidance, which sets no orientation of its
+		// own to conflict with. Text-to-video always sends it (the configured
+		// default is the only signal there). This mirrors resolveImageBody's
+		// parity rule for image-to-image (fal_params.go:248-290).
 		sourcePresent := len(sourceImages) > 0 || sourceVideo != ""
 		if sourcePresent && !req.AspectRatioExplicit && !referenceGuided {
 			// skip — inherit the source media's orientation
@@ -1564,10 +1556,9 @@ func resolveVideoBody(schema *ModelInputSchema, req VideoGenerateRequest, ov Ove
 			// Extend with an explicit ratio, but the model has no aspect_ratio
 			// input. Its output ratio is NOT uncontrolled — it is inherited
 			// from the source clip — so "no aspect-ratio control" is wrong here
-			// (see conv_484449cf8fe4a13c1ffa6bb4, where this notice misstated a
-			// grok-imagine-video extend request). Atelier doesn't reshape the
-			// video, so say that honestly rather than claiming the ratio was
-			// ignored.
+			// (in one recorded turn this notice misstated a grok-imagine-video
+			// extend request). Atelier doesn't reshape the video, so say that
+			// honestly rather than claiming the ratio was ignored.
 			notices = append(notices, fmt.Sprintf(
 				"The selected model %q derives the output aspect ratio from the source video and has no aspect_ratio input, so the explicit %q request is only honored if the source video already matches; Atelier did not reshape the video.",
 				req.Model, aspect))
@@ -1577,9 +1568,8 @@ func resolveVideoBody(schema *ModelInputSchema, req VideoGenerateRequest, ov Ove
 			// inherited from the source frame — so "no aspect-ratio control" is
 			// wrong here. The model could honor the request through the frame's
 			// shape; Atelier doesn't reshape the image, so say that honestly
-			// rather than claiming the ratio was ignored. (See
-			// conv_e30f67cc834d4e98e1a49631, where this notice misstated a
-			// happy-horse image-to-video request.)
+			// rather than claiming the ratio was ignored. (In one recorded turn
+			// this notice misstated a happy-horse image-to-video request.)
 			notices = append(notices, fmt.Sprintf(
 				"The selected model %q derives the output aspect ratio from the source image and has no aspect_ratio input, so the explicit %q request is only honored if the source image already matches; Atelier did not reshape the image.",
 				req.Model, aspect))
@@ -1728,7 +1718,7 @@ func resolveVideoBody(schema *ModelInputSchema, req VideoGenerateRequest, ov Ove
 	// end-frame input, the transition cannot anchor: degrading — trimming to
 	// the start frame, or letting both frames ride as loose references — bills
 	// a clip that does not end at the frame the user named as the ending
-	// (conv_3bf4561b7c7dbb19316e2936 first as a silent reference rebind, then,
+	// (one recorded conversation, first as a silent reference rebind, then,
 	// once the notices were honest, as the same wrong video with a warning).
 	// The errRunwareVideoSourceUnsupported stance applies here too: refuse
 	// before any money moves with the remedy in the message, and let the tool
@@ -1748,7 +1738,7 @@ func resolveVideoBody(schema *ModelInputSchema, req VideoGenerateRequest, ov Ove
 			// purpose of an image-to-video / motion / reference turn, and fal
 			// accepts the submit without it — the model then fails demanding
 			// its field or animates nothing of the user's frame (the wan 2.7
-			// lesson, conv_d5f5177320da74a0ce3caebb).
+			// lesson).
 			return nil, notices, diagnostics, fmt.Errorf(
 				"the selected model %q has no source-image input to animate from; pick a different image-to-video model in Settings → Models",
 				req.Model)
@@ -1798,11 +1788,10 @@ func resolveVideoBody(schema *ModelInputSchema, req VideoGenerateRequest, ov Ove
 	// o3/pro reference-to-video) address their sources in the prompt with
 	// @ImageN/@VideoN tokens, per their own schema descriptions — but the
 	// planner wrote the prompt before a model was chosen and may reference
-	// attachments by filename, which the video model can't see
-	// (conv_16bf42ce64997fad02f769a9). Append a legend mapping attachment order
-	// onto the tokens the model's schema documents. It rides the outgoing body
-	// only — ToolVideoResult.Prompt keeps the planner's original text, so
-	// history and telemetry stay clean.
+	// attachments by filename, which the video model can't see. Append a legend
+	// mapping attachment order onto the tokens the model's schema documents. It
+	// rides the outgoing body only — ToolVideoResult.Prompt keeps the planner's
+	// original text, so history and telemetry stay clean.
 	var legend []string
 	if len(sourceImages) > 0 && advertisesReferenceTokens(sourceImageProp) {
 		tokens := make([]string, len(sourceImages))
@@ -1922,10 +1911,10 @@ func coerceVideoValue(prop SchemaProperty, value any) any {
 	// Type-driven numeric coercion: a canonical duration arrives as a string
 	// (from config/UI), but a model whose schema declares the field as integer
 	// or number must receive a JSON number, not a string — happy-horse 422'd on
-	// "10" because it expects integer 10 (conv_4feb919a). String-typed fields
-	// (Veo "8s", Kling "5", Seedance "auto") are untouched. A non-numeric value
-	// against a numeric field is returned as-is; the caller's enum guard drops
-	// it with a notice rather than sending a malformed number.
+	// "10" because it expects integer 10. String-typed fields (Veo "8s", Kling
+	// "5", Seedance "auto") are untouched. A non-numeric value against a
+	// numeric field is returned as-is; the caller's enum guard drops it with a
+	// notice rather than sending a malformed number.
 	if prop.Type == "integer" || prop.Type == "number" {
 		s := strings.TrimSpace(fmt.Sprintf("%v", value))
 		if n, err := strconv.ParseFloat(s, 64); err == nil {
@@ -1991,9 +1980,8 @@ func enumValueFor(prop SchemaProperty, value string) (canonical string, ok bool)
 // numeric durations — minimax/h3 declares duration as a bare integer (5–15,
 // default 5), so Seedance-style "auto" passed the enum guard vacuously, rode
 // coerceVideoValue through unchanged, and reached fal as a string that 422'd
-// int_parsing (conv_2c4fa3a2fb515a792869ca1c, conv_c72f1ce6470a957fb4df62eb).
-// The bounds leg keeps the picker's widened 30s ladder from 422ing on
-// bounded-numeric models (wan-2.7-i2v's integer 2–15): an out-of-range value
+// int_parsing. The bounds leg keeps the picker's widened 30s ladder from 422ing
+// on bounded-numeric models (wan-2.7-i2v's integer 2–15): an out-of-range value
 // drops with a notice like an out-of-enum one, instead of failing the
 // generation server-side. String-typed durations (Veo "8s", Kling "5",
 // Seedance's own "auto" enum member) keep flowing through the enum leg
@@ -2126,10 +2114,10 @@ func schemaDefaultSeconds(prop SchemaProperty) string {
 // The face source is the tool's entire purpose, so an unmapped face input is a
 // fatal error, not a graceful drop: without it the model can't do lip sync and
 // the request would 422 downstream with a confusing "field required" message
-// (see conv_ff1caffa123d39a9fd98f2ac, where a video-only Kling endpoint was
-// selected for an audio+image turn and the dropped image became a 422). The
-// audio input, by contrast, stays a notice — some endpoints can drive a face
-// from text, so a missing audio field is degradable.
+// (in one recorded turn a video-only Kling endpoint was selected for an
+// audio+image turn and the dropped image became a 422). The audio input, by
+// contrast, stays a notice — some endpoints can drive a face from text, so a
+// missing audio field is degradable.
 func resolveLipsyncBody(schema *ModelInputSchema, req LipsyncGenerateRequest, ov Overrides, category string) (map[string]any, []string, error) {
 	audio := falAudioURL(strings.TrimSpace(req.Audio))
 	image := falImageURL(strings.TrimSpace(req.Image))
@@ -2448,8 +2436,8 @@ var (
 	// "5 to 30 seconds long" — Recast's prose spelling.
 	sourceRangeDurationPattern = regexp.MustCompile(`(?i)([0-9]+(?:\.[0-9]+)?)\s*(?:to|-|–)\s*([0-9]+(?:\.[0-9]+)?)\s*seconds`)
 	// "must be 10 seconds or less" — Luma agent reframe's prose spelling
-	// (conv_9f06e02c84054ee6d96045e3: a 10.144s clip sailed into a
-	// field-less fal 422 "input_value_error" because no pattern read it).
+	// (a 10.144s clip sailed into a field-less fal 422 "input_value_error"
+	// because no pattern read it).
 	sourceLessDurationPattern = regexp.MustCompile(`(?i)([0-9]+(?:\.[0-9]+)?)\s*seconds?\s+or less`)
 )
 
@@ -2493,12 +2481,12 @@ func sourceDurationWindow(description string) (minSeconds, maxSeconds float64, o
 // An authored prompt binds where the model declares a prompt input; an
 // endpoint that REQUIRES one without an authored prompt gets the generic
 // steering line under a notice (a bare reframe ask carries no canvas content,
-// and a prompt-less body 422s — conv_def985b24422d39a7410f722:
+// and a prompt-less body 422s — on one recorded turn
 // luma/agent/ray/v3.2/reframe demanded `prompt` three rounds running). After
 // mapping, any schema-required input the mapping did not fill (and that
 // declares no default) is refused up front, naming it — the
-// refuse-before-money-moves contract instead of an opaque fal 422 per round.
-// A nil schema yields the legacy {video_url, aspect_ratio} body plus a notice.
+// refuse-before-money-moves contract instead of an opaque fal 422 per round. A
+// nil schema yields the legacy {video_url, aspect_ratio} body plus a notice.
 func resolveVideoReframeBody(schema *ModelInputSchema, req VideoReframeRequest, ov Overrides) (map[string]any, []string, error) {
 	video := falVideoURL(strings.TrimSpace(req.Video))
 	aspect := strings.TrimSpace(req.AspectRatio)
@@ -2757,13 +2745,12 @@ func findNative(schema *ModelInputSchema, ov Overrides, category, model, canon s
 // a references array — minimax/h3-max/reference-to-video ships image_url
 // ("first frame") beside reference_image_urls (maxItems 9) — binds the scalar,
 // and a multi-image turn its own schema serves was refused as "accepts a
-// single image" (conv_55b72dfecbd1eb7f43a68633; fal had widened the published
-// schema after the captured test fixture, so the suite kept passing on the
-// stale shape). This walk skips the already-bound path and accepts the first
-// remaining array-kind synonym, so the guardrail fires only when no
-// array-shaped input exists anywhere in the schema. The caller checks
-// ov.lookup first: an explicit fal-overrides.json mapping is a deliberate pin
-// and is never second-guessed.
+// single image" (recorded live; fal had widened the published schema after the
+// captured test fixture, so the suite kept passing on the stale shape). This
+// walk skips the already-bound path and accepts the first remaining array-kind
+// synonym, so the guardrail fires only when no array-shaped input exists
+// anywhere in the schema. The caller checks ov.lookup first: an explicit
+// fal-overrides.json mapping is a deliberate pin and is never second-guessed.
 func findArrayKindNative(schema *ModelInputSchema, category, canon, skip string) (string, SchemaProperty, bool) {
 	if schema == nil {
 		return "", SchemaProperty{}, false

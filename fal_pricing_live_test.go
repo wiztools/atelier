@@ -172,11 +172,11 @@ func TestLiveFalPricingAndBilling(t *testing.T) {
 	})
 }
 
-// The pinned request is the conv_3e8e49c2839590e100f5128c generation, whose
-// fal dashboard page showed Cost $1.60 — a 10s 1080p
-// minimax/h3-max/reference-to-video turn, the turn this pricing work began
-// with. fal's page is the authority on the charge; if the event ever ages out
-// of the feed, replace all three with a newer request verified the same way.
+// The pinned request is one recorded generation, whose fal dashboard page
+// showed Cost $1.60 — a 10s 1080p minimax/h3-max/reference-to-video turn, the
+// turn this pricing work began with. fal's page is the authority on the charge;
+// if the event ever ages out of the feed, replace all three with a newer
+// request verified the same way.
 const (
 	liveFalKnownRequestID     = "01a20998-4f58-77f0-8aea-b1e68169e836"
 	liveFalKnownRequestMicros = int64(1600000)

@@ -334,12 +334,11 @@ func TestGenerateVideoPosterViaFFmpeg(t *testing.T) {
 	}
 }
 
-// TestGenerateVideoPosterTurnedClip pins the conv_540a02613076787b6e7b878d
-// shape through the extractor orchestration: a phone's portrait clip stores
-// 1920x1080 frames with a quarter-turn matrix, and ffmpeg turns them upright
-// before the poster's scale filter runs — so the ffmpeg the poster launches
-// must be handed the TURNED size, or the upright frame is squeezed into a
-// landscape 512x288.
+// TestGenerateVideoPosterTurnedClip pins the recorded shape through the
+// extractor orchestration: a phone's portrait clip stores 1920x1080 frames with
+// a quarter-turn matrix, and ffmpeg turns them upright before the poster's
+// scale filter runs — so the ffmpeg the poster launches must be handed the
+// TURNED size, or the upright frame is squeezed into a landscape 512x288.
 func TestGenerateVideoPosterTurnedClip(t *testing.T) {
 	config, bin := ffmpegTestConfig(t, fakeFFmpegScript, "")
 	clip := filepath.Join(t.TempDir(), "IMG_2382.mov")

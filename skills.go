@@ -21,10 +21,10 @@ const (
 // (skillName + reason), but reasoning-style harness models spend a large
 // preamble inside the schema's string fields before the object closes; at the
 // old 160-token cap every gemma4:e4b-mlx selection was cut mid-JSON and failed
-// (conv_f70468e4 and siblings: done_reason "length" at exactly 160 tokens,
-// "no valid skill selection JSON found", on every turn). 512 leaves room for
-// the preamble; a selection still truncated beyond salvage gets one retry at
-// 1024 before the turn proceeds without a skill.
+// (one conversation and its siblings: done_reason "length" at exactly 160
+// tokens, "no valid skill selection JSON found", on every turn). 512 leaves
+// room for the preamble; a selection still truncated beyond salvage gets one
+// retry at 1024 before the turn proceeds without a skill.
 const (
 	skillSelectionNumPredict      = 512
 	skillSelectionRetryNumPredict = 1024

@@ -41,8 +41,8 @@ func TestGenerateSpeechSurfacesNotices(t *testing.T) {
 // (VoiceReference) both switches the default to the cloning endpoint and rides
 // the request as SourceAudio, cloneVoice forces or suppresses that path
 // (nil = auto), a named voice outranks a reference unless cloneVoice:true says
-// otherwise (conv_1a989138830e7eaa29f6c429), and call.Model still overrides
-// either path — the speech sibling of the lipsync image/video split.
+// otherwise, and call.Model still overrides either path — the speech sibling of
+// the lipsync image/video split.
 func TestGenerateSpeechVoiceCloningRouting(t *testing.T) {
 	const reference = "data:audio/mpeg;base64,QUJD"
 	config := defaultAppConfig()
@@ -134,8 +134,8 @@ func TestGenerateSpeechVoiceCloningRouting(t *testing.T) {
 }
 
 // TestGenerateSpeechDescriptionTeachesVoicePrecedence pins the catalog half of
-// the conv_1a989138830e7eaa29f6c429 lesson: the planner must learn that naming
-// a voice speaks in that voice directly, so a history-backfilled clip doesn't
+// a lesson from one recorded conversation: the planner must learn that naming a
+// voice speaks in that voice directly, so a history-backfilled clip doesn't
 // read as a cloning signal it needs cloneVoice:false to escape.
 func TestGenerateSpeechDescriptionTeachesVoicePrecedence(t *testing.T) {
 	description := speechGenerationDescription(true, "fal")
@@ -283,12 +283,12 @@ func TestExtendAudioRoutingAndValidation(t *testing.T) {
 	}
 }
 
-// TestExtendAudioDescriptionBlessesBareLength pins the catalog half of the
-// conv_a1990c38b8ee9269525a4c0a lesson: a bare "extend this clip by 20s" with
-// no description is a valid extend_audio request. The tool description must
-// teach the same-style default and forbid asking — the small harness model
-// read "content required" as "uncallable without a description" and routed
-// the turn to text.
+// TestExtendAudioDescriptionBlessesBareLength pins the catalog half of a lesson
+// from one recorded conversation: a bare "extend this clip by 20s" with no
+// description is a valid extend_audio request. The tool description must teach
+// the same-style default and forbid asking — the small harness model read
+// "content required" as "uncallable without a description" and routed the turn
+// to text.
 func TestExtendAudioDescriptionBlessesBareLength(t *testing.T) {
 	description := extendAudioDescription("fal")
 	if !strings.Contains(description, "continue in the same style") {

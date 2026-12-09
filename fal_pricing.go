@@ -28,7 +28,7 @@ import (
 //     the estimate cannot be: the endpoint prices by a feature the request
 //     can't recompute (h3-max/recast's input-video tokens, Kling's voice
 //     control), or the pricing API's quote simply doesn't describe the
-//     endpoint's real table (conv_b1fbbc85d72ecd1c9bcc1a76: two recast calls
+//     endpoint's real table (in one recorded conversation two recast calls
 //     estimated $0.05 flat against a documented $0.17/s). It needs a key whose
 //     permissions include billing:usage:read (the BILLING or FULL preset) —
 //     an inference-only key is refused, and that refusal is remembered.
@@ -41,7 +41,7 @@ import (
 //     The quote is a BASE price — fal applies "proportional adjustments for
 //     resolution" when it bills — so the endpoints whose pages publish a
 //     tier table are scaled onto the tier the request actually rode
-//     (falVideoTierMultiplier; conv_3e8e49c2839590e100f5128c: a 1080p
+//     (falVideoTierMultiplier; in one recorded conversation a 1080p
 //     h3-max/reference-to-video turn priced at the 480p base, $0.5072 against
 //     fal's $1.60), and feature multipliers fal applies server-side that no
 //     table here covers may still be missed. Token- and megapixel-billed
@@ -169,12 +169,12 @@ func (cache *falPricingCache) quote(ctx context.Context, httpClient *http.Client
 		// fal prices a batch all-or-nothing: an unknown or malformed endpoint
 		// id fails the request for EVERY id in it, so one bad value — free
 		// text typed into a Settings model slot, an endpoint fal has not
-		// priced yet (conv_ebcb7dff: a speech turn priced 0 because the batch
-		// carried a non-endpoint video-model value) — would keep every quote
-		// out of the cache until the slot is fixed. Fall back to the one id
-		// this call actually prices, merged in so earlier fallback quotes
-		// survive; only BOTH requests failing counts as the outage the
-		// negative TTL remembers.
+		// priced yet (a speech turn priced 0 because the batch carried a
+		// non-endpoint video-model value) — would keep every quote out of the
+		// cache until the slot is fixed. Fall back to the one id this call
+		// actually prices, merged in so earlier fallback quotes survive; only
+		// BOTH requests failing counts as the outage the negative TTL
+		// remembers.
 		if err := cache.fetch(ctx, httpClient, apiKey, []string{endpointID}, true); err != nil {
 			cache.failedAt = now
 			return falPriceQuote{}, false
@@ -439,11 +439,11 @@ func (hints falBillingHints) quantityForUnit(unit string) (float64, bool) {
 	switch strings.ToLower(strings.TrimSpace(unit)) {
 	case "image", "images":
 		// fal's flat per-generated-image unit. The nano-banana-pro family
-		// (text-to-image and /edit alike) returns the PLURAL "images" —
-		// conv_a465108a5f7ec78267191163 priced a nano-banana-pro/edit call "?"
-		// until the plural was taught (verified against the live pricing API,
-		// 2026-11: unit_price 0.15, unit "images") — while "image" singular
-		// stays for the endpoints that still spell it that way.
+		// (text-to-image and /edit alike) returns the PLURAL "images" — one
+		// recorded turn priced a nano-banana-pro/edit call "?" until the plural
+		// was taught (verified against the live pricing API, 2026-11:
+		// unit_price 0.15, unit "images") — while "image" singular stays for
+		// the endpoints that still spell it that way.
 		return float64(hints.Images), hints.Images > 0
 	case "second", "seconds":
 		return hints.Seconds, hints.Seconds > 0
@@ -461,14 +461,13 @@ func (hints falBillingHints) quantityForUnit(unit string) (float64, bool) {
 		// fal's per-designed-voice unit — minimax/voice-design returns
 		// "cloned voices" ($3 per designed voice, verified 2026-10): each
 		// call designs exactly one voice whatever the preview's length, so
-		// it prices like "request" (conv_1a989138830e7eaa29f6c429: the unit
-		// fell through to the unpriced default and the design stamped
-		// costUnknown).
+		// it prices like "request" (the unit fell through to the unpriced
+		// default and the design stamped costUnknown).
 		return float64(hints.Requests), hints.Requests > 0
 	case "unit", "units":
 		// fal's generic per-output unit — seedream v5 prices "units" per
-		// generated image, gemini-omni edit per clip (conv_26ef0c4f billed a
-		// seedream edit with no dollar row until this unit was taught). Only
+		// generated image, gemini-omni edit per clip (one recorded turn billed
+		// a seedream edit with no dollar row until this unit was taught). Only
 		// image-generating calls carry an image count; every other call
 		// produced exactly one output.
 		if hints.Images > 0 {
@@ -685,10 +684,9 @@ func falDurationSeconds(duration string) (float64, bool) {
 // elevenlabs sound-effects family prices per second of generated audio): the
 // rendered clip's own duration first — fal charges the output it actually
 // produced, which is the only source when the model decided the length itself
-// (an "auto" duration turn, conv_a3fecc876e6360a50ed6e8b5 billed "?" until
-// this existed) — then the requested duration as a stand-in when the bytes
-// don't probe. ok is false when neither is known: the cost is skipped rather
-// than guessed, the shared fail-soft rule.
+// (an "auto" duration turn, billed "?" until this existed) — then the requested
+// duration as a stand-in when the bytes don't probe. ok is false when neither
+// is known: the cost is skipped rather than guessed, the shared fail-soft rule.
 func audioBillingSeconds(requested string, rendered []byte) (float64, bool) {
 	if seconds, ok := mediasniff.AudioDuration(rendered); ok && seconds > 0 {
 		return seconds, true
@@ -860,11 +858,10 @@ type falVideoTier struct {
 // intact. And 130 priced turns in history — every minimax turn whose billed
 // length could be re-measured (115 on h3-max/reference-to-video, 14 on
 // h3-max/extend-video, one on h3/text-to-video) — imply exactly the $0.05
-// 480p rate, conv_3e8e49c2839590e100f5128c's 1080p turn among them. So a
-// request on a higher tier is under-reported by the tier's ratio until it is
-// scaled (that turn recorded $0.5072 against fal's $1.60). Nil for every
-// other endpoint: its quote is used as is, and no ratio is guessed onto a
-// model whose page states none.
+// 480p rate, a recorded 1080p turn among them. So a request on a higher tier is
+// under-reported by the tier's ratio until it is scaled (that turn recorded
+// $0.5072 against fal's $1.60). Nil for every other endpoint: its quote is used
+// as is, and no ratio is guessed onto a model whose page states none.
 //
 // Deliberately NOT listed, though their pages also price by tier or feature:
 //   - minimax/h3-max/recast ($0.085/s at 768p, $0.17/s at 1080p, plus input
@@ -873,7 +870,7 @@ type falVideoTier struct {
 //     not a per-second rate (live 2026-11-24). There is no base to scale, and
 //     estimateFalCostMicros leaves a non-per-second quote alone, so a table
 //     entry could never apply. Both estimate $0.05 a call whatever their
-//     length or tier (conv_b1fbbc85d72ecd1c9bcc1a76: two 6.6s recast calls
+//     length or tier (in one recorded conversation two 6.6s recast calls
 //     at the 1080p default recorded $0.05 each against roughly $2 each).
 //   - Kling v3's audio toggle (its page: $0.084/s off, $0.126/s on) — the
 //     pricing API quotes $0.14/s (live 2026-11-24, and the same figure
@@ -927,9 +924,9 @@ func falVideoTierMultiplier(model, resolution string) float64 {
 // Only minimax/h3-max/reference-to-video states it ("Billing uses the
 // requested output duration") — and its schema warns that "the output can run
 // up to about 0.7 s longer than requested", which is exactly the gap the
-// container was measuring (conv_3e8e49c2839590e100f5128c: a 10s request
-// rendered a 10.144s container). The sibling pages say only "per second of
-// video generated", so they keep the rendered clip.
+// container was measuring (a 10s request rendered a 10.144s container). The
+// sibling pages say only "per second of video generated", so they keep the
+// rendered clip.
 func falBillsRequestedDuration(model string) bool {
 	return strings.TrimSpace(model) == "minimax/h3-max/reference-to-video"
 }
@@ -1119,8 +1116,8 @@ func falVideoBilledSeconds(output []byte, requested string) (float64, bool) {
 // resolveMediaURLHosted swaps it for a hosted URL whose bytes are no longer
 // local. ok is false when neither source is measurable: the cost is skipped
 // rather than guessed, the shared fail-soft rule
-// (conv_d5a03dfe20e5225352212c2b priced a sync-lipsync v2 call "?" until the
-// unit and this quantity existed).
+// (one recorded turn priced a sync-lipsync v2 call "?" until the unit and this
+// quantity existed).
 func falLipsyncBillingSeconds(output []byte, audio string) (float64, bool) {
 	if seconds, ok := mediasniff.MP4Duration(output); ok {
 		return seconds, true
@@ -1131,23 +1128,21 @@ func falLipsyncBillingSeconds(output []byte, audio string) (float64, bool) {
 // falBillsWholeMinutes reports the per-minute endpoints that bill WHOLE
 // minutes: any part of a minute bills as a full one, one minute at minimum.
 // The elevenlabs voice-changer is the one verified — fal's dashboard charged
-// $0.30 for conv_8a298a46840d3419c906c462's 10.144s source, where the
-// fractional minute the estimate priced came to $0.05072. Its page states no
-// rule ("$0.3 per minute" is all it says), so the rounding is the one fal
-// publishes for its other audio-to-audio endpoint (veed/clean-audio: "rounded
-// to whole seconds, then up to the next full minute; minimum 1 unit. A
-// 5:00.011 file is 5 units, a 5:01 file is 6"), which falWholeMinutes
-// follows. Only the first of those minutes is confirmed by observation: a
-// source longer than a minute has not been re-voiced against a dashboard
-// charge yet.
+// $0.30 for one recorded conversation's 10.144s source, where the fractional
+// minute the estimate priced came to $0.05072. Its page states no rule ("$0.3
+// per minute" is all it says), so the rounding is the one fal publishes for its
+// other audio-to-audio endpoint (veed/clean-audio: "rounded to whole seconds,
+// then up to the next full minute; minimum 1 unit. A 5:00.011 file is 5 units,
+// a 5:01 file is 6"), which falWholeMinutes follows. Only the first of those
+// minutes is confirmed by observation: a source longer than a minute has not
+// been re-voiced against a dashboard charge yet.
 //
 // Deliberately NOT the whole "minutes" unit — sync-lipsync prices pro rata
 // (fal's own comparison: "roughly $0.83 for a 10-second clip" against Lipsync
 // 2 Pro's $5/min), so rounding there would overstate a short clip many times
-// over (about 68× the $0.04375 that conv_d5a03dfe20e5225352212c2b's 0.875s
-// clip prices at $3/min). An endpoint not named here keeps its fractional
-// estimate, and the reported charge covers it wherever the key can read
-// billing.
+// over (about 68× the $0.04375 that one recorded 0.875s clip prices at $3/min).
+// An endpoint not named here keeps its fractional estimate, and the reported
+// charge covers it wherever the key can read billing.
 func falBillsWholeMinutes(model string) bool {
 	return strings.TrimSpace(model) == defaultFalVoiceChangerModel
 }

@@ -327,11 +327,10 @@ func resolveRunwareVideoTask(schema *ModelInputSchema, req VideoGenerateRequest)
 					} else if snapped, ok := runwareNearestTierEnum(prop.Enum, tier); ok {
 						// The requested tier is beyond this model: one
 						// substitution to its nearest class beats a silent fall
-						// to a lower default (conv_9639d9f6dbc3c6be9c09bc05: an
-						// h3@fast image turn configured 1080p — a tier that
-						// variant's enum lacks — answered its 480p default,
-						// 832x480, when its 768p class was one honest step
-						// away).
+						// to a lower default (an h3@fast image turn configured
+						// 1080p — a tier that variant's enum lacks — answered
+						// its 480p default, 832x480, when its 768p class was
+						// one honest step away).
 						task["resolution"] = snapped
 						notices = append(notices, fmt.Sprintf("The selected model %q does not offer resolution %q; generated at its closest, %s.", req.Model, tier, snapped))
 					} else {
@@ -434,10 +433,10 @@ func resolveRunwareVideoTask(schema *ModelInputSchema, req VideoGenerateRequest)
 	// Delivery: request the documented sync window where the schema declares
 	// the dial — every video packaging does, and its default is "async", under
 	// which the submit answers with a bare acknowledgment row and the result
-	// must be polled (conv_2abf9ca68c1bfb009f303967). With "sync" a task that
-	// finishes inside the 120s window delivers in the submit's own response;
-	// one that outlives it still comes back "processing" and drops into the
-	// same getResponse poll the async path uses.
+	// must be polled. With "sync" a task that finishes inside the 120s window
+	// delivers in the submit's own response; one that outlives it still comes
+	// back "processing" and drops into the same getResponse poll the async path
+	// uses.
 	if runwareDeclares(schema, "deliveryMethod") {
 		task["deliveryMethod"] = "sync"
 	}
@@ -557,9 +556,8 @@ func runwareTierScanLines(tier string) (int, bool) {
 // vocabulary — the enum member whose scan-line count is numerically nearest
 // the request's, ties toward the smaller (the conservative cost). A 1080p
 // ask on a 480p/768p model degrades one honest step instead of silently
-// landing on a lower default (conv_9639d9f6dbc3c6be9c09bc05: an h3@fast
-// image turn configured 1080p answered its 480p default — 832x480 — when
-// its 768p class was one substitution away).
+// landing on a lower default (an h3@fast image turn configured 1080p answered
+// its 480p default — 832x480 — when its 768p class was one substitution away).
 func runwareNearestTierEnum(members []string, tier string) (string, bool) {
 	want, ok := runwareTierScanLines(tier)
 	if !ok {
@@ -1290,8 +1288,8 @@ func resolveRunwareInpaintTask(schema *ModelInputSchema, req ImageInpaintRequest
 }
 
 // runwareNumberFor sends a numeric canonical value in the property's declared
-// JSON type — an integer duration must go out as 10, not "10" or 10.5 (the
-// conv_4feb919a lesson, shared with the fal resolver).
+// JSON type — an integer duration must go out as 10, not "10" or 10.5 (a lesson
+// from one recorded conversation, shared with the fal resolver).
 func runwareNumberFor(prop SchemaProperty, value float64) any {
 	if prop.Type == "integer" {
 		return int(value)

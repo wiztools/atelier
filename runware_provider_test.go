@@ -1307,10 +1307,10 @@ func TestResolveRunwareVideoTaskTierBelowModelCeiling(t *testing.T) {
 	// minimax:h3@fast publishes tiers ["480p","768p"] only — no H3 variant
 	// offers 1080p — and its preset family carries a ratio-EXACT 480p shape
 	// (864x480 = 1.8) beside the slightly-off 768p one (1344x768 = 1.75).
-	// conv_9639d9f6dbc3c6be9c09bc05: a 1080p-configured image turn answered
-	// the model's 480p DEFAULT (832x480) because a tier mismatch meant
-	// "send nothing", and a ratio-first snap would have landed the same 480p
-	// class in pixel form. The enum snap substitutes one honest step instead.
+	// In one recorded conversation, a 1080p-configured image turn answered the
+	// model's 480p DEFAULT (832x480) because a tier mismatch meant "send
+	// nothing", and a ratio-first snap would have landed the same 480p class in
+	// pixel form. The enum snap substitutes one honest step instead.
 	schema := parseRunwareFixture(t, runwareH3FastSchemaFixture)
 
 	// Image-to-video: the closest offered tier rides resolution.
@@ -1421,8 +1421,8 @@ func TestResolveRunwareVideoTaskTierImageToVideo(t *testing.T) {
 	}
 
 	// A tier the model lacks substitutes to the nearest offered class under
-	// a notice — the honest one-step downgrade (conv_9639d9f6dbc3c6be9c09bc05
-	// answered its 480p default here before the snap existed).
+	// a notice — the honest one-step downgrade (the recorded turn answered its
+	// 480p default here before the snap existed).
 	task, notices, _, err = resolveRunwareVideoTask(schema, VideoGenerateRequest{
 		Model: "klingai:kling-video@4.0", Prompt: "animate", Resolution: "4k",
 		Images: []string{"data:image/png;base64,QUJD"},
@@ -1514,8 +1514,7 @@ func TestResolveRunwareSpeechTask(t *testing.T) {
 // "Bram" resolve onto their opaque hex voice IDs, cloned IDs matching a
 // pattern branch pass through, ambiguous trait prefixes like Gemini's "Female"
 // do not falsely match, and models whose allOf requires speech.voice fall back
-// to the first named voice instead of sending an invalid voice-less task
-// (conv_fef8bbaacf92b2943b4ee14a).
+// to the first named voice instead of sending an invalid voice-less task.
 func TestResolveRunwareSpeechTaskConstOptionVoices(t *testing.T) {
 	const heygenFixture = `{"components":{"schemas":{"RequestBody":{"type":"array","items":{
 		"type":"object","additionalProperties":false,
@@ -2199,13 +2198,12 @@ func TestRunwareUpscaleImagePollsThenPacks(t *testing.T) {
 	}
 }
 
-// TestRunwareAsyncAckRowIsNotAResult is the conv_2abf9ca68c1bfb009f303967
-// regression: MiniMax H3 answers a video submit with a bare acknowledgment
-// row — taskType and taskUUID only, no status, no media — and the old
-// row-done check read that as a finished result whose empty fields became
-// "runware returned no media" seconds after submit, while the generation kept
-// running server-side. The submit's ack must drop into the getResponse poll
-// and the clip must be delivered from it.
+// TestRunwareAsyncAckRowIsNotAResult is a recorded regression: MiniMax H3
+// answers a video submit with a bare acknowledgment row — taskType and taskUUID
+// only, no status, no media — and the old row-done check read that as a
+// finished result whose empty fields became "runware returned no media" seconds
+// after submit, while the generation kept running server-side. The submit's ack
+// must drop into the getResponse poll and the clip must be delivered from it.
 func TestRunwareAsyncAckRowIsNotAResult(t *testing.T) {
 	polls := 0
 	var resultURL string

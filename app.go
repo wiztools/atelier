@@ -22,9 +22,9 @@ const defaultOpenAICompatibleBaseURL = "http://localhost:8080"
 // window is explicit and identical across calls (Ollama reloads the model
 // when num_ctx changes between requests). 16K because the planner's prompt
 // carries the tool catalog before any conversation or evidence — in native
-// tool-calling mode that alone is ~5K tokens (conv_4fe9e638: a replan round
-// hit 10,857 prompt tokens against 8,192, and Ollama's overflow behavior is
-// to truncate from the FRONT, dropping the planner's instructions).
+// tool-calling mode that alone is ~5K tokens (a replan round hit 10,857 prompt
+// tokens against 8,192, and Ollama's overflow behavior is to truncate from the
+// FRONT, dropping the planner's instructions).
 const defaultOllamaNumCtx = 16384
 
 type App struct {

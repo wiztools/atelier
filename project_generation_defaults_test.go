@@ -12,7 +12,7 @@ func TestProjectNoteAspectRatios(t *testing.T) {
 		notes        string
 		image, video string
 	}{
-		// conv_357cd8af5943e138ab8a9178's note, verbatim.
+		// The recorded project's note, verbatim.
 		{"video-scoped sentence", "All videos to be generated in pixar 3d style in aspect ratio 9:16.", "", "9:16"},
 		{"unscoped binds both", "Everything in 4:3, warm palette.", "4:3", "4:3"},
 		{"image-scoped sentence", "Posters should be 2:3. Keep the brand palette.", "2:3", ""},

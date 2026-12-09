@@ -65,7 +65,7 @@ func TestAspectRatioForPixels(t *testing.T) {
 		want string
 	}{
 		{9, 16, "9:16"},
-		{1152, 2048, "9:16"}, // the conv_26cc3f515d6d645b316763cb source frame
+		{1152, 2048, "9:16"}, // the recorded source frame
 		{16, 9, "16:9"},
 		{1920, 1080, "16:9"},
 		{1, 1, "1:1"},

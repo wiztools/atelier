@@ -62,7 +62,7 @@ func TestVideoDurationOptions_KlingEnumVerbatim(t *testing.T) {
 
 // TestVideoDurationOptions_HappyHorseIntegerEnum seeds the disk schema cache
 // with the happy-horse image-to-video schema — whose duration is an INTEGER enum
-// [3..15] (no "auto"). This is the model that 422'd in conv_4feb919a, and it
+// [3..15] (no "auto"). This is the model that 422'd in a recorded turn, and it
 // exercises the enumStrings fix: numeric enum values must be stringified
 // (rather than dropped by a failed v.(string) assertion) so the accessor
 // returns them and the UI offers the right set.

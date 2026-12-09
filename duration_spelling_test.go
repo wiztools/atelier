@@ -7,18 +7,18 @@ import (
 	"atelier/internal/mediasniff/mediasnifftest"
 )
 
-// conv_6d0c4284f7c739eaf960fd8c is conv_842f67a84cf687ac2f828eff's request
-// run again, on the Runware audio provider: "Generate 8s duration audio file
-// of underwater scuba swiming sound." The grammar fix held — the planner
-// carried the length on the call — but it carried it in the user's spelling,
-// duration:"8s", and every resolver parses a duration with strconv.ParseFloat.
-// Replayed against the pinned schemas, that spelling dropped on the Runware,
-// fal, and Replicate sound resolvers, on the extend pair, and on
-// videoDurationClamped, and soundLengthNotice (the same parse) stood silent
-// beside it. The conv itself shipped 164s only because its pinned model had no
-// duration control at all; on the default mirelo the same call would have
-// rendered the model's 10s for an 8s ask. The executors now re-spell a call's
-// own value before the resolvers see it.
+// A later conversation ran an earlier request again, on the Runware audio
+// provider: "Generate 8s duration audio file of underwater scuba swiming
+// sound." The grammar fix held — the planner carried the length on the call —
+// but it carried it in the user's spelling, duration:"8s", and every resolver
+// parses a duration with strconv.ParseFloat. Replayed against the pinned
+// schemas, that spelling dropped on the Runware, fal, and Replicate sound
+// resolvers, on the extend pair, and on videoDurationClamped, and
+// soundLengthNotice (the same parse) stood silent beside it. The conv itself
+// shipped 164s only because its pinned model had no duration control at all; on
+// the default mirelo the same call would have rendered the model's 10s for an
+// 8s ask. The executors now re-spell a call's own value before the resolvers
+// see it.
 const (
 	conv6d0cDuration = "8s"
 	conv6d0cPrompt   = "underwater scuba swimming sound, bubbles, gentle water movement"

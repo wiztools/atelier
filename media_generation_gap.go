@@ -7,9 +7,9 @@ import "strings"
 // (video/audio) but no matching generate_* tool is configured, the harness has
 // no way to produce the media. Left unguided, a small final model fills the
 // vacuum with a fabricated "queued / rendering shortly" confirmation for a clip
-// that never existed (conv_20a0df2b2db9b4e9ea5a1ad9). These helpers carry the
-// same code-authored note + deterministic fallback pattern the local-edit gaps
-// use, so the user always learns the capability is absent and how to enable it.
+// that never existed. These helpers carry the same code-authored note +
+// deterministic fallback pattern the local-edit gaps use, so the user always
+// learns the capability is absent and how to enable it.
 
 // generationForceToolTask is the toolTask the harness hands the planner when it
 // force-tools a generation mode triage left un-tooled even though the registry

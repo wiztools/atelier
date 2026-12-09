@@ -398,7 +398,7 @@ func TestHarnessGeneratesVideoViaFal(t *testing.T) {
 	}
 	// The persisted run's tool_call activity must carry the video model, kind,
 	// and count — the video model burns no tokens, so without these fields the
-	// turn's telemetry shows no video consumption at all (conv_a27d6008).
+	// turn's telemetry shows no video consumption at all.
 	run, ok := assistant.ProviderResponse["harnessRun"].(map[string]any)
 	if !ok {
 		t.Fatalf("assistant provider response missing harness run: %+v", assistant.ProviderResponse)
@@ -430,14 +430,14 @@ func TestHarnessGeneratesVideoViaFal(t *testing.T) {
 	}
 }
 
-// TestHarnessAnimatesAttachedImageViaFal is the regression test for
-// conv_a89e35615db14bdeec29cfff ("Animate this image...") and the schema/runtime
-// drift fix for conv_3232dd3836e50aa6402d8f51. When the user attaches an image,
-// generate_video must switch to image-to-video: use the image-to-video model and
-// pass the attached frame to fal. Kling's published schema declares a scalar
-// image_url, but its runtime rejects it with 422 demanding image_urls (a list),
-// so the builtin override routes the source onto image_urls as a one-element
-// list — never silently dropping the image and running text-to-video.
+// TestHarnessAnimatesAttachedImageViaFal is the regression test for a recorded
+// "Animate this image..." turn and the schema/runtime drift fix for a second
+// recorded turn. When the user attaches an image, generate_video must switch to
+// image-to-video: use the image-to-video model and pass the attached frame to
+// fal. Kling's published schema declares a scalar image_url, but its runtime
+// rejects it with 422 demanding image_urls (a list), so the builtin override
+// routes the source onto image_urls as a one-element list — never silently
+// dropping the image and running text-to-video.
 func TestHarnessAnimatesAttachedImageViaFal(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -1526,10 +1526,10 @@ func TestHarnessExtendsAudioViaFal(t *testing.T) {
 // and confirms the extend turn submits its source as a fal CDN URL, not an
 // inline data URI. Extend endpoints fetch video_url server-side and cannot
 // read a data: URI — pixverse extend failed with file_download_error on a
-// 528KB clip that stayed inline under the 1 MB threshold
-// (conv_9543bb0fbd8a7026a9a15776) — so video sources force-host regardless of
-// size, the upscale/reframe/restyle/lipsync rule. The image sibling keeps the
-// threshold (TestHarnessAnimatesAttachedImageViaFal pins a data URI there).
+// 528KB clip that stayed inline under the 1 MB threshold — so video sources
+// force-host regardless of size, the upscale/reframe/restyle/lipsync rule. The
+// image sibling keeps the threshold (TestHarnessAnimatesAttachedImageViaFal
+// pins a data URI there).
 func TestHarnessExtendsVideoViaFal(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -1771,12 +1771,12 @@ func TestToolErrorRemediationNotice(t *testing.T) {
 	}
 }
 
-// TestHarnessAppendsRemediationNoticeForFalBillingError replays
-// conv_8d9de0162061c9ff35cf3b8e: a video turn whose generate_video call dies on
-// fal's billing lock (403 "Exhausted balance"), and whose final model — seeing
-// the raw error as evidence — paraphrases the remedy into a vague "account
-// limitations". The top-up remedy must still reach the user, appended
-// deterministically to the saved reply.
+// TestHarnessAppendsRemediationNoticeForFalBillingError replays a recorded
+// failure: a video turn whose generate_video call dies on fal's billing lock
+// (403 "Exhausted balance"), and whose final model — seeing the raw error as
+// evidence — paraphrases the remedy into a vague "account limitations". The
+// top-up remedy must still reach the user, appended deterministically to the
+// saved reply.
 func TestHarnessAppendsRemediationNoticeForFalBillingError(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

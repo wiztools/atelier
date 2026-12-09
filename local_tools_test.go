@@ -109,7 +109,7 @@ func wavDataURL() string {
 }
 
 // m4aDataURL serves an AAC-in-M4A payload — the container extract_audio
-// produces and whisper.cpp's bundled decoders cannot read (conv_dc9ece2c).
+// produces and whisper.cpp's bundled decoders cannot read.
 func m4aDataURL() string {
 	return "data:audio/mp4;base64," + base64.StdEncoding.EncodeToString([]byte("fake aac payload"))
 }
@@ -351,7 +351,7 @@ func TestRunLocalWhisperTranscription(t *testing.T) {
 		}
 	})
 	t.Run("whisper-cpp tilde model expands before the CLI sees it", func(t *testing.T) {
-		// conv_6bce6645 regression: the Settings-configured model
+		// One recorded regression: the Settings-configured model
 		// "~/.cache/whisper.cpp/ggml-large-v3.bin" (fed straight through as
 		// req.Model by the gateway) reached whisper-cli unexpanded and its
 		// fopen failed with exit status 3.
@@ -390,7 +390,7 @@ func TestRunLocalWhisperTranscription(t *testing.T) {
 		}
 		// The returned argv is the turn record's evidence that the VAD model
 		// actually reached the CLI — the question a persisted run must answer
-		// without re-deriving the config (conv_8ef7cf03a54ec7d30b62bce1).
+		// without re-deriving the config.
 		joined := strings.Join(argv, " ")
 		if !strings.Contains(joined, want) {
 			t.Fatalf("argv %q must carry the expanded VAD flags", joined)
@@ -458,7 +458,7 @@ func TestRunLocalWhisperTranscription(t *testing.T) {
 			t.Fatalf("TimestampedText = %q, want per-cue lines", transcript.TimestampedText)
 		}
 		// The plain transcript must be PROSE joined from the cues, never the
-		// raw VTT document (conv_4fe9e638 regression).
+		// raw VTT document (a recorded regression).
 		if transcript.Text != "hello world" {
 			t.Fatalf("plain transcript = %q, want the joined cue text", transcript.Text)
 		}
@@ -629,9 +629,9 @@ printf 'FFMPEG-TOKEN %s' "$*" > "$out.args"
 cp "$input" "$out"
 `
 
-// TestWhisperCPPTranscodesUndecodableAudio pins the conv_dc9ece2c fix: an
-// AAC/M4A clip (extract_audio's default product) is converted to 16 kHz mono
-// WAV through local ffmpeg before whisper.cpp runs, the conversion rides a
+// TestWhisperCPPTranscodesUndecodableAudio pins the recorded fix: an AAC/M4A
+// clip (extract_audio's default product) is converted to 16 kHz mono WAV
+// through local ffmpeg before whisper.cpp runs, the conversion rides a
 // transcript notice, and a missing or failing ffmpeg falls back to the original
 // clip — the pre-fix behavior — instead of failing the turn. The openai-whisper
 // flavor decodes through its own ffmpeg and never transcodes here.
@@ -814,12 +814,12 @@ func TestCloudExtendUndecodable(t *testing.T) {
 	}
 }
 
-// TestPrepareAudioExtendSource pins conv_78f17db8d3f2125ded13e263's fix: an
-// AAC/M4A clip is re-encoded to WAV through local ffmpeg before the cloud
-// extend models see it, because their workers decode with libsndfile. Every
-// decodable container passes through untouched, and a missing or failing
-// ffmpeg keeps the original clip under no notice so the model's own error
-// surfaces — the pre-conversion status quo, fail-soft like the whisper pass.
+// TestPrepareAudioExtendSource pins the recorded fix: an AAC/M4A clip is
+// re-encoded to WAV through local ffmpeg before the cloud extend models see it,
+// because their workers decode with libsndfile. Every decodable container
+// passes through untouched, and a missing or failing ffmpeg keeps the original
+// clip under no notice so the model's own error surfaces — the pre-conversion
+// status quo, fail-soft like the whisper pass.
 func TestPrepareAudioExtendSource(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

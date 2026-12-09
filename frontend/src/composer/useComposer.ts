@@ -460,7 +460,7 @@ function useComposer({chatIsEmpty, activeConversationID, activeConversationIDRef
     // dropped from Finder often reports an empty MIME type, which the type-only
     // drag preview above misses — the drop itself should still accept what the
     // picker accepts (dropAcceptsFile in mediaIntake.ts; the .mkv empty-type
-    // case is conv_d3e32280).
+    // case included).
     const mediaFiles = droppedFiles.filter(dropAcceptsFile);
     if (!mediaFiles.length) {
       return;

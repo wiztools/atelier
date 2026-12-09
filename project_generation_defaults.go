@@ -7,14 +7,13 @@ import (
 
 // Project notes are prose for the planner (projectInstructionsSection), and
 // prose alone proved too weak for the one convention with a structural home:
-// the output shape. conv_357cd8af5943e138ab8a9178's project said "All videos
-// to be generated in pixar 3d style in aspect ratio 9:16"; the planner read
-// that 9:16 as the tool's existing default, omitted aspectRatio, and the
-// reference-guided call shipped the Settings default — a 1920x1080 clip the
-// final reply then narrated as 9:16. applyProjectGenerationDefaults closes the
-// gap in code: an explicit ratio a note scopes to videos (or images) becomes
-// that project's generation default, so it holds whether or not the planner
-// copies it into the call.
+// the output shape. One recorded project said "All videos to be generated in
+// pixar 3d style in aspect ratio 9:16"; the planner read that 9:16 as the
+// tool's existing default, omitted aspectRatio, and the reference-guided call
+// shipped the Settings default — a 1920x1080 clip the final reply then narrated
+// as 9:16. applyProjectGenerationDefaults closes the gap in code: an explicit
+// ratio a note scopes to videos (or images) becomes that project's generation
+// default, so it holds whether or not the planner copies it into the call.
 
 // projectNoteRatioPattern matches a ratio written with a colon ("9:16",
 // "16 : 9"). Only the canonical set aspectRatioForPixels names is accepted —

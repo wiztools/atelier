@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// convEfaUserBrief is conv_efa4b078cd9a24df88d76203's request: a six-second
-// keyframed transition with a beat-by-beat brief the planner replaced with a
-// generic sentence, dropping the stated length as well.
+// convEfaUserBrief is that recorded request: a six-second keyframed transition
+// with a beat-by-beat brief the planner replaced with a generic sentence,
+// dropping the stated length as well.
 const convEfaUserBrief = `Create 6s pixar style 3d video:
 
 Start frame: @ast_10da0a61

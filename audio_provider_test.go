@@ -782,12 +782,12 @@ func runFalAudioExtend(t *testing.T, source string) (uploadName, uploadType stri
 }
 
 // TestAudioExtendConvertsAACSourceBeforeUpload drives extend_audio's fal route
-// end to end over a stub transport. conv_78f17db8d3f2125ded13e263: the
-// endpoint answered "Format not recognised." for the M4A an earlier turn
-// extracted, because its worker decodes with libsndfile. The clip is now
-// re-encoded to WAV through local ffmpeg before it is hosted, the upload
-// carries the container the bytes really are, and the conversion rides a
-// notice. A container the models decode is hosted untouched under its own name.
+// end to end over a stub transport. In one recorded conversation the endpoint
+// answered "Format not recognised." for the M4A an earlier turn extracted,
+// because its worker decodes with libsndfile. The clip is now re-encoded to WAV
+// through local ffmpeg before it is hosted, the upload carries the container
+// the bytes really are, and the conversion rides a notice. A container the
+// models decode is hosted untouched under its own name.
 func TestAudioExtendConvertsAACSourceBeforeUpload(t *testing.T) {
 	t.Run("AAC becomes WAV before the upload", func(t *testing.T) {
 		uploadName, uploadType, submitted, notices, err := runFalAudioExtend(t, m4aDataURL())

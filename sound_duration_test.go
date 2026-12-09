@@ -12,11 +12,11 @@ import (
 	"atelier/internal/mediasniff/mediasnifftest"
 )
 
-// conv_842f67a84cf687ac2f828eff: "Generate 8s duration audio file of underwater
-// scuba swiming sound." Triage kept the length but wrote it as prose, the
-// format-schema planner could not carry a duration at all and put "duration 8s"
-// in the prompt, the configured "auto" sent nothing, and the endpoint rendered
-// 3.0s — which the reply then confirmed as an 8-second file.
+// In one recorded conversation, the user asked: "Generate 8s duration audio
+// file of underwater scuba swiming sound." Triage kept the length but wrote it
+// as prose, the format-schema planner could not carry a duration at all and put
+// "duration 8s" in the prompt, the configured "auto" sent nothing, and the
+// endpoint rendered 3.0s — which the reply then confirmed as an 8-second file.
 const (
 	conv842TriageTask   = `generate_sound: underwater scuba swimming sound, bubbles, gentle water movement, duration 8s`
 	conv842SoundModel   = "fal-ai/elevenlabs/sound-effects/v2"
@@ -51,10 +51,10 @@ func planSchemaCallProperties(t *testing.T, registry HarnessToolRegistry) map[st
 // grammar gap broke one key at a time (voice, preserveSpeech, now duration):
 // a field the call struct can decode is one the grammar can emit. A
 // format-schema planner is constrained to the declared properties, so a call
-// field missing here is one no such planner can ever set — conv_842f67a84cf687ac2f828eff
-// put a user's "8s" into the prompt prose because duration had no slot, and
-// across the recorded history format-schema planners carried a duration on 0
-// of 94 length-taking calls against 123 of 149 in native mode.
+// field missing here is one no such planner can ever set — the recorded
+// 8s-sound turn put a user's "8s" into the prompt prose because duration had no
+// slot, and across the recorded history format-schema planners carried a
+// duration on 0 of 94 length-taking calls against 123 of 149 in native mode.
 func TestHarnessPlanSchemaDeclaresCallFields(t *testing.T) {
 	properties := planSchemaCallProperties(t, defaultHarnessToolRegistry(context.Background(), defaultAppConfig(), nil))
 	typ := reflect.TypeOf(HarnessToolCall{})
@@ -265,8 +265,8 @@ func TestGenerateSoundExampleCarriesDuration(t *testing.T) {
 
 // TestTriageAudioBulletTeachesDurationSpelling: the executor's recovery reads
 // the contract spelling only, so the audio bullet must teach it the way the
-// video bullet does — conv_842f67a84cf687ac2f828eff's triage wrote
-// "duration 8s", which no recovery could read.
+// video bullet does — the recorded 8s-sound turn's triage wrote "duration 8s",
+// which no recovery could read.
 func TestTriageAudioBulletTeachesDurationSpelling(t *testing.T) {
 	prompt := triageSystemPrompt(HarnessToolRegistry{}, nil, "/tmp/workspace", false)
 	var bullet string
@@ -312,8 +312,8 @@ func TestGeneratedAudioStatesDeliveredLength(t *testing.T) {
 		config := defaultAppConfig()
 		config.Providers.Local.FFprobe.Binary = writeFakeWhisper(t, filepath.Join(t.TempDir(), "bin"), "ffprobe", fakeFFprobeThreeSecondScript)
 		// 117 frames at 1152 samples / 44.1 kHz: the frame walk reads 3.056s
-		// where ffprobe's gapless answer is 3.000 — conv_842f67a84cf687ac2f828eff's
-		// own clip.
+		// where ffprobe's gapless answer is 3.000 — the recorded 8s-sound
+		// turn's own clip.
 		_, out, summary := runSound(t, call, HarnessToolExecutionContext{Config: config}, mediasnifftest.MP3(117))
 		if out.DurationSeconds != 3 || summary != "generated 3.0s of audio with "+conv842SoundModel {
 			t.Fatalf("delivered length = %v, summary = %q; want ffprobe's 3.0s", out.DurationSeconds, summary)

@@ -380,13 +380,12 @@ func normalizeSubtitleArtifactID(id string) string {
 // else as the UNIQUE prefix of one subtitle artifact id: the planner only ever
 // sees the composer's truncated mention form, so a small model mimicking it
 // passes "@trc_1a2b3c4d" for trc_1a2b3c4d5e6f708192a3b4c
-// (conv_84ff8fa9dea9621f290e31e8 — the exact-match-only walk failed a burn
-// whose default path would have found the very same file). Candidates are
-// counted by DISTINCT id — an @-mentioned artifact re-rides the citing user
-// turn under its original id, so the same file legitimately appears twice —
-// and a prefix matching nothing, or more than one id, is still an error: a
-// named id must never silently resolve to a different file. toolName names
-// the calling tool in the error messages.
+// (the exact-match-only walk failed a burn whose default path would have found
+// the very same file). Candidates are counted by DISTINCT id — an @-mentioned
+// artifact re-rides the citing user turn under its original id, so the same
+// file legitimately appears twice — and a prefix matching nothing, or more than
+// one id, is still an error: a named id must never silently resolve to a
+// different file. toolName names the calling tool in the error messages.
 func newestSubtitleArtifact(storage ConfigStorage, toolName, conversationID, wantID string) (*HistoryContent, string, error) {
 	detail, err := getConversation(storage, conversationID)
 	if err != nil {

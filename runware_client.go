@@ -958,9 +958,8 @@ func runwareRowHasPayload(row runwareMediaResult) bool {
 // with a bare acknowledgment row (taskType and taskUUID, no status, no media)
 // must read as "still running" and drop into the getResponse poll rather than
 // as a finished result whose empty fields become "returned no media"
-// (conv_2abf9ca68c1bfb009f303967: MiniMax H3 acked both video submits within
-// seconds and the tool reported failure while the generations kept running
-// server-side).
+// (MiniMax H3 acked both video submits within seconds and the tool reported
+// failure while the generations kept running server-side).
 func runwareRowDone(row runwareMediaResult) bool {
 	if strings.EqualFold(row.Status, "success") {
 		return true

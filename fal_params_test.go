@@ -72,7 +72,7 @@ func TestResolveSFXLoopAndDuration(t *testing.T) {
 // fal-ai/diffrhythm has no prompt/text input — its required field is lyrics —
 // so the prompt synonym must map the canonical prompt onto it. Before this
 // mapping, the generic prompt/text fallback 422ed with "body.lyrics Field
-// required" (conv_8be630557ba60c15daba8388).
+// required".
 func TestResolveDiffrhythmPromptToLyrics(t *testing.T) {
 	const prompt = "Jazz style music from: Lives of great men all remind us"
 	body, notices := resolveAudioBody(loadSchema(t, "diffrhythm"),
@@ -91,10 +91,10 @@ func TestResolveDiffrhythmPromptToLyrics(t *testing.T) {
 
 // TestResolveDiffrhythmStylePrompt pins the style companion to the lyrics
 // mapping: diffrhythm requires style_prompt or reference_audio_url in practice
-// (a cross-field rule its schema can't express —
-// conv_3c7d38ba07af8ea2ba60573b 422ed on it), so a canonical style must land on
-// style_prompt while the prompt stays pure lyrics. A model with no style field
-// (the TTS shape) drops it with a notice instead.
+// (a cross-field rule its schema can't express — one recorded turn 422ed on
+// it), so a canonical style must land on style_prompt while the prompt stays
+// pure lyrics. A model with no style field (the TTS shape) drops it with a
+// notice instead.
 func TestResolveDiffrhythmStylePrompt(t *testing.T) {
 	const lyrics = "Lives of great men all remind us / We can make our lives sublime"
 	body, notices := resolveAudioBody(loadSchema(t, "diffrhythm"),
@@ -302,7 +302,7 @@ func TestResolveVoiceUnsupportedViaOverride(t *testing.T) {
 // TestLoadFalOverridesAcceptsObjectEntry verifies the object-valued override
 // form: {"path","kind","items","maxItems"}. This is the shape that lets an
 // override force array semantics for a model whose published schema disagrees
-// with its runtime (the escape hatch added for conv_3232dd3836e50aa6402d8f51).
+// with its runtime (the escape hatch added for one recorded turn).
 // The legacy bare-string form is covered by TestLoadFalOverridesMergesUserOverBuiltin
 // above.
 func TestLoadFalOverridesAcceptsObjectEntry(t *testing.T) {
@@ -553,7 +553,7 @@ func TestResolveImageBodyNanoBananaEdit(t *testing.T) {
 // and fal accepts the submit without the frame — generating from the prompt
 // alone — so the mismatch must fail locally with the remedy instead of
 // delivering a degraded result beside an easy-to-miss notice (the wan 2.7
-// lesson, conv_d5f5177320da74a0ce3caebb).
+// lesson).
 func TestResolveImageBodyNoSourceImageInput(t *testing.T) {
 	_, _, err := resolveImageBody(loadSchema(t, "nano-banana-pro"),
 		ImageGenerateRequest{
@@ -594,11 +594,12 @@ func TestResolveImageBodyTextToImage(t *testing.T) {
 	}
 }
 
-// TestResolveImageBodySendsAspectPresetEnum is the fix for conv_b02dc16f:
+// TestResolveImageBodySendsAspectPresetEnum is the fix for a recorded failure:
 // seedream ignores a {width,height} object below its minimum pixel area and
-// falls back to a default landscape size, so a 9:16 request produced a landscape
-// image. When the requested ratio maps to a fal preset, the enum string is sent
-// instead — both on the schema path and the no-schema legacy path.
+// falls back to a default landscape size, so a 9:16 request produced a
+// landscape image. When the requested ratio maps to a fal preset, the enum
+// string is sent instead — both on the schema path and the no-schema legacy
+// path.
 func TestResolveImageBodySendsAspectPresetEnum(t *testing.T) {
 	t.Run("no schema sends preset string", func(t *testing.T) {
 		body, _, _ := resolveImageBody(nil, ImageGenerateRequest{
@@ -654,10 +655,10 @@ func TestResolveImageBodySendsAspectPresetEnum(t *testing.T) {
 			t.Fatalf("image_size = %+v, want the requested pixel object", size)
 		}
 	})
-	// conv_711ebd5f: an image-to-image edit (source image attached) with a
-	// requested aspect ratio must still send the preset. Without this, fal
-	// inherited the source's landscape orientation and a "9:16" request on a
-	// landscape source produced a landscape output.
+	// Guard for one recorded failure: an image-to-image edit (source image
+	// attached) with a requested aspect ratio must still send the preset.
+	// Without this, fal inherited the source's landscape orientation and a
+	// "9:16" request on a landscape source produced a landscape output.
 	t.Run("edit with source image sends preset", func(t *testing.T) {
 		schema := &ModelInputSchema{
 			Properties: map[string]SchemaProperty{
@@ -721,15 +722,15 @@ func areaWindowSizeSchema(min, max *float64) *ModelInputSchema {
 	}
 }
 
-// TestResolveImageBodyRespectsDeclaredAreaWindow is the fix for
-// conv_2d4937338a9bd96d05420e98: a 16:9 + 2k request on minimax/h3-image died
-// with a 422 because sendImageSize's preset branch sent the enum-legal
-// "landscape_16_9" string, whose pinned 1024x576 sits below the model's own
-// x-fal floor (min_area 655360) — while the derived 2048x1152 pixels were
-// perfectly valid. When the schema declares an output-area window the preset
-// must be checked against it: a violating preset is skipped in favor of the
-// pixel object (which carries the configured tier), and pixels outside the
-// window are scaled into it under a notice.
+// TestResolveImageBodyRespectsDeclaredAreaWindow is the fix for a recorded
+// failure: a 16:9 + 2k request on minimax/h3-image died with a 422 because
+// sendImageSize's preset branch sent the enum-legal "landscape_16_9" string,
+// whose pinned 1024x576 sits below the model's own x-fal floor (min_area
+// 655360) — while the derived 2048x1152 pixels were perfectly valid. When the
+// schema declares an output-area window the preset must be checked against it:
+// a violating preset is skipped in favor of the pixel object (which carries the
+// configured tier), and pixels outside the window are scaled into it under a
+// notice.
 func TestResolveImageBodyRespectsDeclaredAreaWindow(t *testing.T) {
 	f := func(v float64) *float64 { return &v }
 
@@ -918,20 +919,20 @@ func TestResolveInpaintBodyScalesPixelsToDeclaredArea(t *testing.T) {
 	}
 }
 
-// TestResolveImageBodySendsAspectRatio is the regression for
-// conv_369b3099eed8483b7b6a14bf: a "create a 9:16 image" request on
-// fal-ai/nano-banana-2/edit (a sourced image edit) came back 1365x768 landscape.
-// The planner emitted aspectRatio:"9:16" correctly, but the resolver could only
-// forward the ratio through image_size — which that model doesn't have — so the
-// ratio was dropped and fal fell back to its "auto" default, inheriting the
-// source's landscape orientation. The model exposes aspect_ratio as a string
-// enum (which lists "9:16"); the fix sends the raw ratio there. This is the
-// image sibling of how the video resolver already handles aspect_ratio.
+// TestResolveImageBodySendsAspectRatio is the regression for a recorded
+// failure: a "create a 9:16 image" request on fal-ai/nano-banana-2/edit (a
+// sourced image edit) came back 1365x768 landscape. The planner emitted
+// aspectRatio:"9:16" correctly, but the resolver could only forward the ratio
+// through image_size — which that model doesn't have — so the ratio was dropped
+// and fal fell back to its "auto" default, inheriting the source's landscape
+// orientation. The model exposes aspect_ratio as a string enum (which lists
+// "9:16"); the fix sends the raw ratio there. This is the image sibling of how
+// the video resolver already handles aspect_ratio.
 func TestResolveImageBodySendsAspectRatio(t *testing.T) {
 	const barePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 	t.Run("nano-banana-2/edit sourced edit sends raw ratio", func(t *testing.T) {
-		// The exact conv_369b3099 scenario: landscape source + explicit 9:16.
+		// The exact recorded scenario: landscape source + explicit 9:16.
 		body, _, err := resolveImageBody(loadSchema(t, "nano-banana-2-edit"),
 			ImageGenerateRequest{
 				Model:       "fal-ai/nano-banana-2/edit",
@@ -1113,8 +1114,8 @@ func TestResolveImageBodyResolutionTier(t *testing.T) {
 
 	t.Run("seedream auto tier replaces unsafe pixels", func(t *testing.T) {
 		// 1k-derived pixels for an unmapped ratio fall under seedream's minimum
-		// pixel area (conv_b02dc16f) — the auto_1K enum value is the safe
-		// carrier. Empty parsed enum is seedream's anyOf shape.
+		// pixel area — the auto_1K enum value is the safe carrier. Empty parsed
+		// enum is seedream's anyOf shape.
 		schema := &ModelInputSchema{
 			Properties: map[string]SchemaProperty{
 				"image_size": {Name: "image_size", Kind: schemaScalar},
@@ -1274,11 +1275,11 @@ func TestResolveImageBodyResolutionTier(t *testing.T) {
 	})
 }
 
-// TestResolveImageBodyNormalizesBareBase64 pins the regression from
-// conv_e8ea99de04b547a516394be1: the resolver must wrap bare base64 (the shape
-// AttachedImage arrives in — the frontend strips the data: prefix for Ollama)
-// into a data URI before sending it to fal. fal rejects bare base64 with a 422.
-// Both the scalar (image_url) and array (image_urls) paths must normalize.
+// TestResolveImageBodyNormalizesBareBase64 pins the regression from a recorded
+// turn: the resolver must wrap bare base64 (the shape AttachedImage arrives in
+// — the frontend strips the data: prefix for Ollama) into a data URI before
+// sending it to fal. fal rejects bare base64 with a 422. Both the scalar
+// (image_url) and array (image_urls) paths must normalize.
 func TestResolveImageBodyNormalizesBareBase64(t *testing.T) {
 	// A real 1x1 PNG: base64 starts with iVBORw0KGgo, no data: prefix.
 	const barePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
@@ -1407,14 +1408,13 @@ func TestResolveVideoBodyVeoTextToVideo(t *testing.T) {
 // image_url(s)/video_url(s). Before those synonyms existed, findNative matched
 // neither field, the resolver dropped the attached image with a "no source-image
 // input" notice, and fal rejected the bare {prompt, duration} body with 422 "At
-// least one reference image, video, or audio must be provided"
-// (conv_b1447b28bb48021702444ca4). The fixture was re-captured from fal's live
-// endpoint on 2026-10-13: h3-max meanwhile gained a scalar start-frame
-// image_url beside the reference arrays, which synonym order bound a SINGLE
-// image onto — a field the endpoint doesn't count toward its reference
-// requirement, so the same 422 returned (conv_b4be09394cd906b1271431ec) until
-// the builtin pin routed images onto reference_image_urls. A video still lands
-// on the array unpinned, and a MULTI-image turn rebinds there the same way
+// least one reference image, video, or audio must be provided". The fixture was
+// re-captured from fal's live endpoint on 2026-10-13: h3-max meanwhile gained a
+// scalar start-frame image_url beside the reference arrays, which synonym order
+// bound a SINGLE image onto — a field the endpoint doesn't count toward its
+// reference requirement, so the same 422 returned until the builtin pin routed
+// images onto reference_image_urls. A video still lands on the array unpinned,
+// and a MULTI-image turn rebinds there the same way
 // (TestResolveVideoBodyMultiSourceRebindsToArrayField).
 func TestResolveVideoBodyReferenceURLsNaming(t *testing.T) {
 	schema := loadSchema(t, "minimax-h3-max-reference-to-video")
@@ -1468,8 +1468,8 @@ func TestResolveVideoBodyReferenceURLsNaming(t *testing.T) {
 		})
 	}
 	t.Run("single image lands on reference_image_urls", func(t *testing.T) {
-		// conv_b4be09394cd906b1271431ec: the scalar image_url ("first frame")
-		// is the first sourceImage synonym, so a lone attachment used to bind
+		// In one recorded conversation, the scalar image_url ("first frame") is
+		// the first sourceImage synonym, so a lone attachment used to bind
 		// there — but the endpoint demands at least one REFERENCE and doesn't
 		// count a start frame, so the queued job died with 422 "At least one
 		// reference image, video, or audio must be provided". The builtin pin
@@ -1499,21 +1499,19 @@ func TestResolveVideoBodyReferenceURLsNaming(t *testing.T) {
 // side the model's schema can't map: fal accepts the submit without it, so the
 // model would fail demanding its field or generate media the attachments never
 // shaped. Before these refusals the sides dropped with a notice and the call
-// proceeded — the fal sibling of the wan 2.7 incident
-// (conv_d5f5177320da74a0ce3caebb).
-// TestResolveVideoBodyMultiSourceRebindsToArrayField pins the rebind behind
-// the scalar guardrail. minimax/h3-max/reference-to-video's live schema (fal
-// widened it after conv_b1447b28's fixture was captured) declares BOTH a
-// scalar start-frame image_url and the reference_image_urls array (maxItems
-// 9); findNative binds the scalar first, so a three-reference turn — the exact
-// shape conv_55b72dfecbd1eb7f43a68633 refused with "accepts a single image" —
-// must land on the array. The live model now also carries a builtin pin
-// (conv_b4be09394cd906b1271431ec), so its turns map directly onto the array
-// with no rebind diagnostic — the machinery itself is exercised against
-// synthetic both-shapes schemas. The guardrail stays honest: a genuinely
-// scalar-only schema still refuses, an explicit fal-overrides.json pin is
-// respected, and the rebound array's maxItems still caps. The video side gets
-// the same rebind against a synthetic both-shapes schema.
+// proceeded — the fal sibling of the wan 2.7 incident.
+// TestResolveVideoBodyMultiSourceRebindsToArrayField pins the rebind behind the
+// scalar guardrail. minimax/h3-max/reference-to-video's live schema (fal
+// widened it after one conversation's fixture was captured) declares BOTH a
+// scalar start-frame image_url and the reference_image_urls array (maxItems 9);
+// findNative binds the scalar first, so a three-reference turn — the exact
+// shape another recorded turn refused with "accepts a single image" — must land
+// on the array. The live model now also carries a builtin pin, so its turns map
+// directly onto the array with no rebind diagnostic — the machinery itself is
+// exercised against synthetic both-shapes schemas. The guardrail stays honest:
+// a genuinely scalar-only schema still refuses, an explicit fal-overrides.json
+// pin is respected, and the rebound array's maxItems still caps. The video side
+// gets the same rebind against a synthetic both-shapes schema.
 func TestResolveVideoBodyMultiSourceRebindsToArrayField(t *testing.T) {
 	live := loadSchema(t, "minimax-h3-max-reference-to-video")
 	threeImages := []string{"data:image/png;base64,A", "data:image/png;base64,B", "data:image/png;base64,C"}
@@ -1694,14 +1692,13 @@ func TestResolveVideoBodyUnmappedSourceRefusals(t *testing.T) {
 	}
 }
 
-// TestResolveVideoBodySilentRequestOnModelWithoutToggle reproduces the
-// conv_e30f67cc834d4e98e1a49631 regression: a user asks for "no audio"
-// (generateAudio:false) against a model that emits synchronized audio by
-// default yet exposes no generate_audio input — alibaba/happy-horse is the
-// real-world case. The resolver must not silently drop the flag (that lets
-// audio through after the user explicitly declined it); it emits a notice so
-// the failure is visible, and leaves generate_audio out of the body since the
-// endpoint has no such field to set.
+// TestResolveVideoBodySilentRequestOnModelWithoutToggle reproduces a recorded
+// regression: a user asks for "no audio" (generateAudio:false) against a model
+// that emits synchronized audio by default yet exposes no generate_audio input
+// — alibaba/happy-horse is the real-world case. The resolver must not silently
+// drop the flag (that lets audio through after the user explicitly declined
+// it); it emits a notice so the failure is visible, and leaves generate_audio
+// out of the body since the endpoint has no such field to set.
 func TestResolveVideoBodySilentRequestOnModelWithoutToggle(t *testing.T) {
 	silent := false
 	body, notices, _, _ := resolveVideoBody(loadSchema(t, "happy-horse-image-to-video"),
@@ -1808,9 +1805,9 @@ func TestResolveVideoBodyKeyframesPopulatesEndFrame(t *testing.T) {
 // end_image_url, and the o1 image-to-video schema declares NO other image
 // field — so before start_image_url joined the sourceImage synonyms a keyframe
 // turn on the configured keyframe model was refused up front claiming the
-// model had no source-image input at all (conv_0be96ef58c6e66d6371afa7f).
-// Both keyframe images must land on their renamed fields, and a plain
-// single-image image-to-video turn must ride the same rename.
+// model had no source-image input at all. Both keyframe images must land on
+// their renamed fields, and a plain single-image image-to-video turn must ride
+// the same rename.
 func TestResolveVideoBodyKeyframesPopulateO1Fields(t *testing.T) {
 	req := VideoGenerateRequest{
 		Model:     "fal-ai/kling-video/o1/standard/image-to-video",
@@ -1853,10 +1850,10 @@ func TestResolveVideoBodyKeyframesPopulateO1Fields(t *testing.T) {
 // refusal: a keyframe turn on a model whose schema declares no end-frame field
 // cannot anchor a transition, and degrading — trimming to the start frame, or
 // letting both frames ride as loose references — bills a clip that does not end
-// at the frame the user named as the ending (conv_3bf4561b7c7dbb19316e2936 ran
-// the silent reference rebind; conv_c10e9937ac0dba41911a64f5 the honest-but-
-// still-wrong notice). Both shapes refuse with errFalKeyframesUnsupported: the
-// scalar-only kling i2v dialect and the reference-only minimax/h3 dialect.
+// at the frame the user named as the ending (one recorded conversation ran the
+// silent reference rebind; a second, the honest-but-still-wrong notice). Both
+// shapes refuse with errFalKeyframesUnsupported: the scalar-only kling i2v
+// dialect and the reference-only minimax/h3 dialect.
 func TestResolveVideoBodyKeyframesRefusesWithoutEndField(t *testing.T) {
 	req := VideoGenerateRequest{
 		Model:     "fal-ai/kling-video/v2/master/image-to-video",
@@ -2021,14 +2018,14 @@ func extendVideoWithDurationSchema() *ModelInputSchema {
 	}
 }
 
-// TestResolveVideoBodyExtendDurationSentNoSemanticsNotice reproduces
-// conv_484449cf8fe4a13c1ffa6bb4: the planner had no duration field for video, so
-// "extend another 5s" sent no duration and fal applied its default. Now the
-// video tool exposes duration, and against an extend model with an integer-
-// typed duration input the value is forwarded as an integer. The extension-
-// length semantics (duration = length appended, not total clip) are documented
-// in the param schema rather than surfaced as a runtime notice, so a successful
-// send must produce NO notice.
+// TestResolveVideoBodyExtendDurationSentNoSemanticsNotice reproduces a recorded
+// failure: the planner had no duration field for video, so "extend another 5s"
+// sent no duration and fal applied its default. Now the video tool exposes
+// duration, and against an extend model with an integer-typed duration input
+// the value is forwarded as an integer. The extension-length semantics
+// (duration = length appended, not total clip) are documented in the param
+// schema rather than surfaced as a runtime notice, so a successful send must
+// produce NO notice.
 func TestResolveVideoBodyExtendDurationSentNoSemanticsNotice(t *testing.T) {
 	body, notices, _, _ := resolveVideoBody(extendVideoWithDurationSchema(),
 		VideoGenerateRequest{
@@ -2085,15 +2082,15 @@ func TestResolveVideoBodyExtendDurationSnapsToEnumNearest(t *testing.T) {
 	}
 }
 
-// TestResolveVideoBodyAutoDurationResolvesToModelDefault reproduces
-// conv_2c4fa3a2fb515a792869ca1c / conv_c72f1ce6470a957fb4df62eb: minimax/h3's
-// published duration input is a bare integer (5–15, default 5) with no enum, so
-// the canonical "auto" (the configured default — Seedance's let-the-model-
-// decide value) passed the enum guard vacuously and reached fal as the string
-// "auto", 422ing int_parsing. "auto" must resolve to the model's own default —
-// the field is omitted and the notice names the default — while a numeric
-// duration still sends, coerced to the schema's integer type, and a model whose
-// enum lists "auto" (Seedance) keeps sending it verbatim.
+// TestResolveVideoBodyAutoDurationResolvesToModelDefault reproduces two
+// recorded turns: minimax/h3's published duration input is a bare integer
+// (5–15, default 5) with no enum, so the canonical "auto" (the configured
+// default — Seedance's let-the-model-decide value) passed the enum guard
+// vacuously and reached fal as the string "auto", 422ing int_parsing. "auto"
+// must resolve to the model's own default — the field is omitted and the notice
+// names the default — while a numeric duration still sends, coerced to the
+// schema's integer type, and a model whose enum lists "auto" (Seedance) keeps
+// sending it verbatim.
 func TestResolveVideoBodyAutoDurationResolvesToModelDefault(t *testing.T) {
 	schema := &ModelInputSchema{
 		Properties: map[string]SchemaProperty{
@@ -2159,16 +2156,16 @@ func TestResolveVideoBodyAutoDurationResolvesToModelDefault(t *testing.T) {
 	}
 }
 
-// TestResolveVideoBodyExtendExplicitRatioNoToggle reproduces
-// conv_484449cf8fe4a13c1ffa6bb4: an explicit aspect ratio on an extend model
-// that has no aspect_ratio input (xai/grok-imagine-video/extend-video). The
-// model derives orientation from the source clip, so the text-to-video notice
-// ("has no aspect-ratio control; ignoring the requested aspect ratio") was
-// false — extend inherits the source video's ratio, exactly like image-to-
-// video inherits the source frame. The resolver now says honestly that the
-// ratio is only honored if the source video already matches, and that the
-// video was not reshaped. aspect_ratio must not appear in the body (the model
-// has no such field) and video_url is still sent.
+// TestResolveVideoBodyExtendExplicitRatioNoToggle reproduces a recorded
+// failure: an explicit aspect ratio on an extend model that has no aspect_ratio
+// input (xai/grok-imagine-video/extend-video). The model derives orientation
+// from the source clip, so the text-to-video notice ("has no aspect-ratio
+// control; ignoring the requested aspect ratio") was false — extend inherits
+// the source video's ratio, exactly like image-to-video inherits the source
+// frame. The resolver now says honestly that the ratio is only honored if the
+// source video already matches, and that the video was not reshaped.
+// aspect_ratio must not appear in the body (the model has no such field) and
+// video_url is still sent.
 func TestResolveVideoBodyExtendExplicitRatioNoToggle(t *testing.T) {
 	body, notices, _, _ := resolveVideoBody(extendVideoNoAspectSchema(),
 		VideoGenerateRequest{
@@ -2237,7 +2234,7 @@ func TestResolveVideoBodyExtendDropsDefaultRatio(t *testing.T) {
 // published schema declares a scalar image_url, but the runtime rejects it with
 // 422 demanding image_urls (a list). The builtin override forces the source
 // image onto image_urls as a one-element slice, so an image-to-video turn
-// succeeds instead of 422ing. See conv_3232dd3836e50aa6402d8f51.
+// succeeds instead of 422ing.
 func TestResolveVideoBodyKlingImageToVideo(t *testing.T) {
 	body, notices, _, _ := resolveVideoBody(loadSchema(t, "kling-image-to-video"),
 		VideoGenerateRequest{
@@ -2268,13 +2265,13 @@ func TestResolveVideoBodyKlingImageToVideo(t *testing.T) {
 }
 
 // TestResolveVideoBodyKlingO3ProImageUrlsArray is the end-to-end regression for
-// conv_9bbf4d6894859debe3430fdb: the Kling o3/pro reference-to-video model
-// declares image_urls as anyOf:[{type:array, items:{...}}, {type:null}], which
-// the schema parser used to read as an empty scalar — so resolveVideoBody
-// concluded "has no source-image input" and silently dropped the user's image,
-// producing a text-only video. Now that the parser unwraps the nullable array
-// union, image_urls is schemaArray and the source lands as a one-element list.
-// Skips when the live schema cache is absent (CI without a fal key).
+// a recorded failure: the Kling o3/pro reference-to-video model declares
+// image_urls as anyOf:[{type:array, items:{...}}, {type:null}], which the
+// schema parser used to read as an empty scalar — so resolveVideoBody concluded
+// "has no source-image input" and silently dropped the user's image, producing
+// a text-only video. Now that the parser unwraps the nullable array union,
+// image_urls is schemaArray and the source lands as a one-element list. Skips
+// when the live schema cache is absent (CI without a fal key).
 func TestResolveVideoBodyKlingO3ProImageUrlsArray(t *testing.T) {
 	path := filepath.Join(os.Getenv("HOME"), ".atelier", "schema-cache", "fal-ai_kling-video_o3_pro_reference-to-video.json")
 	raw, err := os.ReadFile(path)
@@ -2318,14 +2315,14 @@ func TestResolveVideoBodyKlingO3ProImageUrlsArray(t *testing.T) {
 	}
 }
 
-// TestResolveVideoBodyImageToVideoExplicitRatioNoToggle reproduces
-// conv_e30f67cc834d4e98e1a49631: an explicit aspect ratio on an image-to-video
-// model that has no aspect_ratio input (alibaba/happy-horse). The model derives
-// orientation from the source frame, so the old notice ("has no aspect-ratio
-// control; ignoring the requested aspect ratio") was false on both counts. The
-// resolver now says honestly that the ratio is only honored if the source image
-// already matches, and that the image was not reshaped. aspect_ratio must not
-// appear in the body (the model has no such field) and image_url is still sent.
+// TestResolveVideoBodyImageToVideoExplicitRatioNoToggle reproduces a recorded
+// failure: an explicit aspect ratio on an image-to-video model that has no
+// aspect_ratio input (alibaba/happy-horse). The model derives orientation from
+// the source frame, so the old notice ("has no aspect-ratio control; ignoring
+// the requested aspect ratio") was false on both counts. The resolver now says
+// honestly that the ratio is only honored if the source image already matches,
+// and that the image was not reshaped. aspect_ratio must not appear in the body
+// (the model has no such field) and image_url is still sent.
 func TestResolveVideoBodyImageToVideoExplicitRatioNoToggle(t *testing.T) {
 	body, notices, _, _ := resolveVideoBody(loadSchema(t, "happy-horse-image-to-video"),
 		VideoGenerateRequest{
@@ -2392,12 +2389,12 @@ func imageVideoWithAspectSchema() *ModelInputSchema {
 	}
 }
 
-// TestResolveVideoBodyImageToVideoDropsDefaultRatio verifies the fix for
-// conv_26cc3f515d6d645b316763cb: an attached image without an explicitly
-// requested ratio must NOT send aspect_ratio, so the model inherits the source
-// frame's orientation instead of getting a config default (e.g. "16:9") stamped
-// onto a portrait image. Both the schema-driven and legacy nil-schema paths
-// follow the same gate.
+// TestResolveVideoBodyImageToVideoDropsDefaultRatio verifies the fix for a
+// recorded failure: an attached image without an explicitly requested ratio
+// must NOT send aspect_ratio, so the model inherits the source frame's
+// orientation instead of getting a config default (e.g. "16:9") stamped onto a
+// portrait image. Both the schema-driven and legacy nil-schema paths follow the
+// same gate.
 func TestResolveVideoBodyImageToVideoDropsDefaultRatio(t *testing.T) {
 	t.Run("schema-driven", func(t *testing.T) {
 		body, _, _, _ := resolveVideoBody(imageVideoWithAspectSchema(),
@@ -2612,12 +2609,12 @@ func referenceToVideoSchema() *ModelInputSchema {
 	}
 }
 
-// TestResolveVideoBodyReferenceVideoBothSources is the regression test for
-// conv_16bf42ce64997fad02f769a9: seedance reference-to-video accepts reference
-// videos via a plural video_urls array, but the sourceVideo synonyms only knew
-// the singular video_url — the attached video was dropped with a false "has no
-// source-video input" notice on a model that accepts it. Both sources must
-// reach the body with no notices.
+// TestResolveVideoBodyReferenceVideoBothSources is the regression test for a
+// recorded failure: seedance reference-to-video accepts reference videos via a
+// plural video_urls array, but the sourceVideo synonyms only knew the singular
+// video_url — the attached video was dropped with a false "has no source-video
+// input" notice on a model that accepts it. Both sources must reach the body
+// with no notices.
 func TestResolveVideoBodyReferenceVideoBothSources(t *testing.T) {
 	body, notices, _, err := resolveVideoBody(referenceToVideoSchema(),
 		VideoGenerateRequest{
@@ -2657,9 +2654,9 @@ func TestResolveVideoBodyReferenceVideoBothSources(t *testing.T) {
 // TestResolveVideoBodyMultipleReferenceVideos pins the plural source-video
 // plumbing: reference-mode generate_video sends every attached video, so a
 // model declaring video_urls receives all of them in attachment order and the
-// legend maps each onto its @VideoN token. This is the capability
-// conv_f4048032debc0e335da6a085 needed — a character sheet plus two style
-// reference clips, all as references rather than a motion source.
+// legend maps each onto its @VideoN token. This is the capability one recorded
+// turn needed — a character sheet plus two style reference clips, all as
+// references rather than a motion source.
 func TestResolveVideoBodyMultipleReferenceVideos(t *testing.T) {
 	body, notices, _, err := resolveVideoBody(referenceToVideoSchema(),
 		VideoGenerateRequest{
@@ -3168,8 +3165,8 @@ func TestResolveLipsyncBodyAudioToVideo(t *testing.T) {
 	}
 }
 
-// TestResolveLipsyncBodyImageOnVideoOnlyModel is the regression test for
-// conv_ff1caffa123d39a9fd98f2ac: an audio+image turn was routed to Kling's
+// TestResolveLipsyncBodyImageOnVideoOnlyModel is the regression test for a
+// recorded failure: an audio+image turn was routed to Kling's
 // lipsync/audio-to-video endpoint, which despite its name is video-only
 // (required: video_url, audio_url — no image input). Previously the image was
 // dropped with a notice and the request 422'd downstream with a confusing
@@ -3450,7 +3447,7 @@ func TestResolveAudioExtendBody(t *testing.T) {
 	// packagings differ only in the per-side cap (120 small, 380 medium) and the
 	// sampling defaults, none of which the resolver writes.
 	t.Run("stable audio 3 outpainting sends the prompt the endpoint requires", func(t *testing.T) {
-		// conv_1902e78b1c9b1eae182a3d6e's exact call. The id used to classify as
+		// One recorded conversation's exact call. The id used to classify as
 		// ace-step — "audio-outpaint" is a prefix of "audio-outpainting" — so
 		// the description went out as tags with no prompt and 422ed three
 		// rounds running.

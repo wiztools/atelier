@@ -3,7 +3,7 @@ package main
 // Tests for the forwarded-media feed log (harness.go mediaFeedLog): a chained
 // pipeline's intermediate output (extract_audio's .m4a feeding convert_audio,
 // generate_speech feeding lip_sync) must not ride the reply as an attachment
-// beside the deliverable (conv_34a07011 attached both playbacks). Evidence,
+// beside the deliverable (one recorded turn attached both playbacks). Evidence,
 // activities, and user-attached media are never touched.
 
 import (
@@ -114,11 +114,10 @@ func TestMediaFeedLogNilSafety(t *testing.T) {
 }
 
 // TestChainedToolIntermediateNotAttached drives the real gateway through the
-// conv_047accca composition (generate_speech → lip_sync) the way
-// runHarnessToolCalls does — flag, execute, record — and asserts the speech
-// clip is dropped from the attachment collection while the lipsynced video
-// stays. The user's turn shows one player, not a stepping stone plus the
-// deliverable.
+// recorded composition (generate_speech → lip_sync) the way runHarnessToolCalls
+// does — flag, execute, record — and asserts the speech clip is dropped from
+// the attachment collection while the lipsynced video stays. The user's turn
+// shows one player, not a stepping stone plus the deliverable.
 func TestChainedToolIntermediateNotAttached(t *testing.T) {
 	audioBytes := []byte{0xFF, 0xE0, 0x00, 0x00, 'n', 'a', 'r', 'r', 'a', 't', 'e'}
 	registry := newHarnessToolRegistry([]HarnessToolDefinition{

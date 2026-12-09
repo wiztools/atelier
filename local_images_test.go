@@ -480,9 +480,9 @@ func TestSipsConvertExecutes(t *testing.T) {
 }
 
 // TestSipsConvertExecutesMultipleImages pins the multi-image contract: every
-// attached image converts in one call (conv_ffc9301ac5dcb54eb15d914b — a
-// two-attachment "convert these to png" converted only the first), the result
-// merges one entry per image, and the summary pluralizes.
+// attached image converts in one call (a two-attachment "convert these to png"
+// converted only the first), the result merges one entry per image, and the
+// summary pluralizes.
 func TestSipsConvertExecutesMultipleImages(t *testing.T) {
 	config, bin := sipsTestConfig(t)
 	result := executeImageTool(t, config, HarnessToolExecutionContext{AttachedImages: []string{imageDataURL("FIRST"), imageDataURL("SECOND")}}, "convert_image", HarnessToolCall{Format: "png"})

@@ -47,7 +47,7 @@ function useDurationOptions({videoProvider, falVideoModel, replicateVideoModel, 
   // (ListFalVideoDurations → the model's published schema enum), then reconciles
   // the picker's current value into that set — so switching models never leaves
   // a duration selected that the model would 422 on (e.g. Seedance-only "auto"
-  // on an integer-only model; see conv_4feb919a). The fetch refires only on
+  // on an integer-only model). The fetch refires only on
   // model change; the value reconcile reads the latest state inside the setter.
   // An empty/error result falls back to the generic option set.
   useEffect(() => {

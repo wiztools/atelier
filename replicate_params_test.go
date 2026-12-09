@@ -142,11 +142,10 @@ func TestResolveReplicateImageInputArrayImages(t *testing.T) {
 // first synonym present regardless of kind, so a model declaring BOTH a
 // scalar frame input and a references array must send multi-image turns to
 // the array instead of dying on "accepts a single image" (the fal-side
-// minimax/h3-max lesson, conv_55b72dfecbd1eb7f43a68633). The guardrail stays
-// honest: a scalar-only schema still refuses, and the rebound array's
-// maxItems still caps. The extend-side video backstop keeps its plain
-// refusal — the sourceVideo table lists no array names, so there is nothing
-// to rebind onto.
+// minimax/h3-max lesson). The guardrail stays honest: a scalar-only schema
+// still refuses, and the rebound array's maxItems still caps. The extend-side
+// video backstop keeps its plain refusal — the sourceVideo table lists no array
+// names, so there is nothing to rebind onto.
 func TestResolveReplicateSourceRebindsToArrayField(t *testing.T) {
 	twoImages := []string{"data:image/png;base64," + tinyPNG, "data:image/png;base64," + tinyPNG}
 	for _, tc := range []struct {
@@ -337,8 +336,7 @@ const replicateWan27VideoModelSchema = `{"components":{"schemas":{"Input":{"type
 
 // TestResolveReplicateVideoInputWan27FirstFrame pins the synonym for wan 2.7's
 // renamed input: before it landed, the unmapped image was dropped and the
-// prediction failed server-side demanding first_frame/first_clip
-// (conv_d5f5177320da74a0ce3caebb).
+// prediction failed server-side demanding first_frame/first_clip.
 func TestResolveReplicateVideoInputWan27FirstFrame(t *testing.T) {
 	schema := parseReplicateFixtureSchema(t, replicateWan27VideoModelSchema)
 	input, notices, _, err := resolveReplicateVideoInput(schema, VideoGenerateRequest{

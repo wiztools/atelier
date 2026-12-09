@@ -123,11 +123,12 @@ func TestLoadSkillIndexSkipsMissingWorkspaceSkillDir(t *testing.T) {
 }
 
 // TestSkillGuidesPlannerSuppressesBodyForGenerationModes is the core guard for
-// conv_473c1357: the skill selector picked `mediabunny` (a browser audio/video
-// metadata library) for an image-generation turn, its body was injected into the
-// planner, and the planner then decided no tool call was needed — producing
-// zero images. Generation is a built-in tool, not a workflow a SKILL.md guides,
-// so a model-selected skill body must not steer the planner in those modes.
+// a recorded failure: the skill selector picked `mediabunny` (a browser
+// audio/video metadata library) for an image-generation turn, its body was
+// injected into the planner, and the planner then decided no tool call was
+// needed — producing zero images. Generation is a built-in tool, not a workflow
+// a SKILL.md guides, so a model-selected skill body must not steer the planner
+// in those modes.
 func TestSkillGuidesPlannerSuppressesBodyForGenerationModes(t *testing.T) {
 	skill := &LoadedSkill{SkillIndexEntry: SkillIndexEntry{Name: "mediabunny"}, Body: "workflow guidance"}
 	for _, mode := range []string{"image", "video", "audio"} {
@@ -207,9 +208,9 @@ func TestPlannerPromptKeepsUserRequestedSkillBodyInImageMode(t *testing.T) {
 // gemma4:e4b-mlx as the harness model burned its whole 160-token output cap on
 // the reasoning preamble, and every "skill" step failed identically with
 // done_reason "length" and "no valid skill selection JSON found"
-// (conv_f70468e4 and siblings). decodeSkillSelectionPlan now mirrors triage's
-// tolerance: mis-typed fields coerce, and a truncation after a complete
-// skillName value still selects.
+// (one conversation and its siblings). decodeSkillSelectionPlan now mirrors
+// triage's tolerance: mis-typed fields coerce, and a truncation after a
+// complete skillName value still selects.
 
 // TestDecodeSkillSelectionPlanParsesValidResponses covers the strict path,
 // including the mis-typed-field coercion borrowed from triage.

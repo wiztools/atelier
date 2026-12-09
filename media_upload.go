@@ -407,9 +407,9 @@ func stagedUploadPosterPath(stagedPath string) string {
 // artifacts directory under its final artifact filename. Link, not move: the
 // turn's REQUEST still carries the staged /atelier-artifact/ URL, and the
 // tools read their sources from it after persistence — a move would strand
-// every tool call on a path that no longer exists (conv_15ecb089: the planner
-// called extract_audio and the staged open failed). A second directory entry
-// costs no bytes — the staged name is reclaimed by the age sweep — and
+// every tool call on a path that no longer exists (the planner called
+// extract_audio and the staged open failed). A second directory entry costs no
+// bytes — the staged name is reclaimed by the age sweep — and
 // DiscardMediaUpload stays able to remove it. The copy fallback covers the
 // impossible cross-device case and likewise keeps the source.
 func adoptStagedUploadFile(stagedPath, artifactPath string) error {

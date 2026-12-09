@@ -2136,7 +2136,7 @@ func absFloat(value float64) float64 {
 // of the attached video, as JPEGs attached to the reply. The batch forms are
 // one call regardless of frame count — the plan cap is 3 calls per round, so
 // "10 screenshots at equal intervals" as 10 calls is structurally unreachable
-// (conv_8ba2eae289b5f884d7064b18: 3 of 10 frames, loop budget spent).
+// (3 of 10 frames, loop budget spent).
 func screenshotVideoToolDefinition() HarnessToolDefinition {
 	return HarnessToolDefinition{
 		Name:        "screenshot_video",
@@ -2427,9 +2427,9 @@ func contactSheetVideoToolDefinition() HarnessToolDefinition {
 // splitVideoToolDefinition exposes split_video: cut a segment out of the
 // attached video (trim away the rest). One call keeps exactly one segment —
 // the description teaches the planner that a multi-part split is one call per
-// part in the same plan (conv_e11bdd971b1b1e674d23c6e3: "split into two
-// parts at the 10s mark" produced only the tail clip because the planner
-// mapped the whole task onto a single start=10 call).
+// part in the same plan ("split into two parts at the 10s mark" produced only
+// the tail clip because the planner mapped the whole task onto a single
+// start=10 call).
 func splitVideoToolDefinition() HarnessToolDefinition {
 	return HarnessToolDefinition{
 		Name:        "split_video",
@@ -3390,9 +3390,8 @@ func convertAudioTargetPhrase(format string, quality int) string {
 
 // convertVideoToolDefinition exposes convert_video: re-encode the attached
 // video into another container — the video sibling of convert_audio, and the
-// tool a "convert to mp4" ask routes to (conv_62e121b8: with no video
-// conversion tool, triage routed the ask to text and the reply claimed a
-// conversion was "initiated").
+// tool a "convert to mp4" ask routes to (with no video conversion tool, triage
+// routed the ask to text and the reply claimed a conversion was "initiated").
 func convertVideoToolDefinition() HarnessToolDefinition {
 	return HarnessToolDefinition{
 		Name:        "convert_video",
@@ -3674,8 +3673,8 @@ func executeBurnSubtitles(ctx context.Context, tools HarnessToolExecutionContext
 	}
 	// The subtitles filter is libass's, not ffmpeg's core: a build compiled
 	// without it parses no filtergraph and dies instantly (exit 234, the real
-	// error drowned under the build banner — conv_84ff8fa9dea9621f290e31e8).
-	// Refuse before staging a clip's worth of bytes, with the fix.
+	// error drowned under the build banner). Refuse before staging a clip's
+	// worth of bytes, with the fix.
 	if available, known := subtitlesFilterAvailable(ctx, tools.Config); known && !available {
 		return ToolVideoResult{}, "subtitle burning needs an ffmpeg build with libass", errors.New(burnSubtitlesFilterMissingMessage)
 	}

@@ -13,9 +13,9 @@ import (
 
 // TestMediaGenUnavailableNoteForbidsFabrication asserts the model-facing note
 // tells the final model the capability is absent and, crucially, not to claim
-// the media was created or queued — the exact failure in
-// conv_20a0df2b2db9b4e9ea5a1ad9, where a small model answered "Video Extension
-// initiated … queued … rendering shortly" for a clip that never existed.
+// the media was created or queued — the exact failure of one recorded turn,
+// where a small model answered "Video Extension initiated … queued … rendering
+// shortly" for a clip that never existed.
 func TestMediaGenUnavailableNoteForbidsFabrication(t *testing.T) {
 	note := mediaGenUnavailableNote("video", false, "fal", "fal")
 	if note == "" {
@@ -145,14 +145,14 @@ func TestGenerationToolAvailableReflectsRegistry(t *testing.T) {
 }
 
 // TestHarnessForceToolsVideoModeWhenTriageMisreadsToolset is the end-to-end
-// regression for conv_50e4aaae3af7ef150ec5c48a. fal IS configured
-// (generate_video sits in the registry), but triage mis-reads the toolset —
-// "the specific tool for extending a video clip is not available" — and returns
-// needsTools:false with responseMode:"video". Neither the unavailable-tool
-// decline note nor the planner-exhausted guard fires on that combination, so
-// the final model narrated a 2-second extension that never ran. The harness
-// must cross-check the registry and force the planner on, so the extension
-// actually happens and the turn persists a real video artifact.
+// regression for a recorded failure. fal IS configured (generate_video sits in
+// the registry), but triage mis-reads the toolset — "the specific tool for
+// extending a video clip is not available" — and returns needsTools:false with
+// responseMode:"video". Neither the unavailable-tool decline note nor the
+// planner-exhausted guard fires on that combination, so the final model
+// narrated a 2-second extension that never ran. The harness must cross-check
+// the registry and force the planner on, so the extension actually happens and
+// the turn persists a real video artifact.
 func TestHarnessForceToolsVideoModeWhenTriageMisreadsToolset(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -276,8 +276,8 @@ func TestHarnessForceToolsVideoModeWhenTriageMisreadsToolset(t *testing.T) {
 }
 
 // TestHarnessDeclinesVideoExtensionWithoutTool is the end-to-end regression for
-// conv_20a0df2b2db9b4e9ea5a1ad9. Triage routes an extend-the-clip request to
-// video mode but finds no generate_video tool (no fal config), so it returns
+// a recorded failure. Triage routes an extend-the-clip request to video mode
+// but finds no generate_video tool (no fal config), so it returns
 // needsTools:false. Without the capability-gap guard the final model is free to
 // hallucinate a "queued / rendering shortly" confirmation and it is saved
 // verbatim. The turn must instead carry the deterministic decline notice and
@@ -377,10 +377,9 @@ func TestHarnessDeclinesVideoExtensionWithoutTool(t *testing.T) {
 // appearance) is generation, and the local CLI image tools are no remedy for
 // it — so a "make the head smaller" turn routes to image mode with
 // generate_image and the attachment as reference instead of collapsing to
-// text. conv_d53a86bd51bd5740ed30e683: the edit was routed to text on the
-// theory that image tools only transform whole images, and the final model —
-// which never saw the stripped attachment — asked for the image it had been
-// sent.
+// text. In one recorded conversation, the edit was routed to text on the theory
+// that image tools only transform whole images, and the final model — which
+// never saw the stripped attachment — asked for the image it had been sent.
 func TestTriagePromptRoutesSemanticImageEditsToImageMode(t *testing.T) {
 	registry := newHarnessToolRegistry([]HarnessToolDefinition{imageGenerationToolDefinition(AppConfig{})})
 	prompt := triageSystemPrompt(registry, nil, "/tmp/ws", false)

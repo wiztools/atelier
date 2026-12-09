@@ -141,12 +141,12 @@ func TestEnumValueForCanonicalSpelling(t *testing.T) {
 //
 // happy-horse (alibaba/happy-horse/image-to-video) declares duration as an
 // INTEGER enum [3..15], unlike Kling/Veo/Seedance which declare it as a string.
-// Two bugs in conv_4feb919a stemmed from this: (1) "auto" was offered because
-// numeric enum values were silently dropped during parsing, leaving the enum
-// empty and bypassing the guard; (2) a valid "10" was sent as a JSON STRING and
-// 422'd because fal wanted integer 10. These tests pin both fixes: numeric
-// enums survive parsing (so the guard catches "auto"), and an integer-typed
-// duration is coerced to a JSON number on the wire.
+// Two bugs, both recorded in one conversation, stemmed from this: (1) "auto"
+// was offered because numeric enum values were silently dropped during parsing,
+// leaving the enum empty and bypassing the guard; (2) a valid "10" was sent as
+// a JSON STRING and 422'd because fal wanted integer 10. These tests pin both
+// fixes: numeric enums survive parsing (so the guard catches "auto"), and an
+// integer-typed duration is coerced to a JSON number on the wire.
 
 // TestResolveVideoBodyIntegerDurationSentAsNumber asserts that against the
 // happy-horse schema (duration type: integer, enum [3..15]), a valid numeric
@@ -166,7 +166,7 @@ func TestResolveVideoBodyIntegerDurationSentAsNumber(t *testing.T) {
 		t.Fatalf("expected duration in body, got %v", body)
 	}
 	// Must be an int (JSON number), NOT the string "10". A string here is the
-	// exact regression that 422'd at fal in conv_4feb919a.
+	// exact regression that 422'd at fal in a recorded turn.
 	n, isInt := got.(int)
 	if !isInt {
 		t.Fatalf("duration must be int for an integer-typed schema, got %T (%v)", got, got)
@@ -204,7 +204,8 @@ func TestVideoDurationSendableRespectsNumericBounds(t *testing.T) {
 // TestResolveVideoBodyAutoDroppedForIntegerEnum asserts that once numeric enum
 // values survive parsing, the enum guard catches a non-numeric "auto" against
 // an integer enum and drops it with a notice (rather than sending it and 422ing
-// or, worse, coercing "auto" to a number). This is bug (1) from conv_4feb919a.
+// or, worse, coercing "auto" to a number). This is bug (1) from that recorded
+// turn.
 func TestResolveVideoBodyAutoDroppedForIntegerEnum(t *testing.T) {
 	body, notices, _, _ := resolveVideoBody(loadSchema(t, "happy-horse-image-to-video"),
 		VideoGenerateRequest{
@@ -330,12 +331,12 @@ func TestResolveVideoBodyDurationClampsIntegerEnum(t *testing.T) {
 	}
 }
 
-// TestResolveVideoBodyDurationRidesOnH3MaxReference is the conv_a38c8da150fcc0a1a899c115
-// pin: minimax/h3-max/reference-to-video declares duration as a number
+// TestResolveVideoBodyDurationRidesOnH3MaxReference is the pin for one recorded
+// turn: minimax/h3-max/reference-to-video declares duration as a number
 // (0.92–15, default 5), so a planner-passed "3" reaches fal as 3 and renders
-// the requested 3s — the 10s that conversation saw was the planner dropping
-// the length entirely, not this resolver. A 30s over-ask clamps to the 15s
-// ceiling instead of falling to the default.
+// the requested 3s — the 10s that conversation saw was the planner dropping the
+// length entirely, not this resolver. A 30s over-ask clamps to the 15s ceiling
+// instead of falling to the default.
 func TestResolveVideoBodyDurationRidesOnH3MaxReference(t *testing.T) {
 	body, notices, _, _ := resolveVideoBody(loadSchema(t, "minimax-h3-max-reference-to-video"),
 		VideoGenerateRequest{

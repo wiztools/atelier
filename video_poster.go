@@ -159,9 +159,8 @@ func generateVideoPoster(config AppConfig, videoPath string) bool {
 // quarter-turn matrix, the frames are stored on their side, and the ffmpeg
 // CLI turns them upright BEFORE the poster's scale filter runs. Scaled to the
 // stored pair, the upright 1080x1920 frame was squeezed into 512x288 — every
-// portrait phone clip got a squat landscape thumbnail
-// (conv_540a02613076787b6e7b878d). So the axes swap on a quarter turn, and
-// the frame is resampled to the shape it plays at.
+// portrait phone clip got a squat landscape thumbnail. So the axes swap on a
+// quarter turn, and the frame is resampled to the shape it plays at.
 func videoPosterDisplaySize(data []byte) (int, int) {
 	width, height, ok := mediasniff.MP4VideoDimensions(data)
 	if !ok {

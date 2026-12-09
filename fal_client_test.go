@@ -724,11 +724,11 @@ func TestFalClientGenerateVideoRejectsNonVideo(t *testing.T) {
 	}
 }
 
-// TestFalClientUsesSubmitStatusAndResponseURLs is the regression test for
-// conv_346b8787832e3d922a66d673: the submit succeeded but the status poll 405'd
-// because the client reconstructed the status path from the full endpoint id.
-// fal returns status_url/response_url under the app id (fal-ai/kling-video, not
-// the full .../v2/master/image-to-video); the client must use them verbatim.
+// TestFalClientUsesSubmitStatusAndResponseURLs is the regression test for a
+// recorded failure: the submit succeeded but the status poll 405'd because the
+// client reconstructed the status path from the full endpoint id. fal returns
+// status_url/response_url under the app id (fal-ai/kling-video, not the full
+// .../v2/master/image-to-video); the client must use them verbatim.
 func TestFalClientUsesSubmitStatusAndResponseURLs(t *testing.T) {
 	model := "fal-ai/kling-video/v2/master/image-to-video"
 	statusURL := "https://queue.fal.run/fal-ai/kling-video/requests/req-x/status"
@@ -765,9 +765,9 @@ func TestFalClientUsesSubmitStatusAndResponseURLs(t *testing.T) {
 	}
 }
 
-// TestFalImageURL is the regression for conv_784c285332d0d971d62e7a68: bare
-// base64 (what the frontend sends) must be wrapped as a data URI, since fal
-// rejects raw base64 with a 422. URLs and existing data URIs pass through.
+// TestFalImageURL is the regression for a recorded failure: bare base64 (what
+// the frontend sends) must be wrapped as a data URI, since fal rejects raw
+// base64 with a 422. URLs and existing data URIs pass through.
 func TestFalImageURL(t *testing.T) {
 	if got := falImageURL(tinyPNG); got != "data:image/png;base64,"+tinyPNG {
 		t.Errorf("bare base64 not wrapped as a png data URI: %q", got[:40])
@@ -903,11 +903,11 @@ func TestFalAppPath(t *testing.T) {
 	}
 }
 
-// TestFalClientSubmitFollowsRedirectPreservingPost reproduces the failure from
-// conv_a89e35615db14bdeec29cfff: fal 3xx-redirects the queue submit to a
-// canonical endpoint. The default net/http client would downgrade the followed
-// POST to a GET, which the submit endpoint answers with 405. do() must follow
-// the redirect with the POST (and body) intact.
+// TestFalClientSubmitFollowsRedirectPreservingPost reproduces a recorded
+// failure: fal 3xx-redirects the queue submit to a canonical endpoint. The
+// default net/http client would downgrade the followed POST to a GET, which the
+// submit endpoint answers with 405. do() must follow the redirect with the POST
+// (and body) intact.
 func TestFalClientSubmitFollowsRedirectPreservingPost(t *testing.T) {
 	model := "bytedance/seedance-2.0/fast/text-to-video"
 	canonicalPath := "/fal-ai/bytedance/seedance/v2/fast/text-to-video"

@@ -94,14 +94,15 @@ const reframeDurationToleranceSeconds = 0.5
 
 // noteReframeDurationMismatch is the reframe duration guard: generative
 // reframers (LTX-2.3, Luma Ray) re-render every frame and decide the output
-// length themselves — their schemas carry no duration input to pin it, and
-// conv_0d756d03's 15.08s source came back 14.2s from ltx-2.3/reframe. When the
-// rendered clip's own container disagrees with the staged source beyond the
-// tolerance, a notice rides the result so the reply says so instead of leaving
-// it to be discovered on playback. Fail-soft everywhere: an unreadable source
-// or an unparseable output container skips the guard, like the pricing
-// estimate. The tool description already points frame-exact needs at the local
-// transform_video (crop/blur/pad), which the notice names as the alternative.
+// length themselves — their schemas carry no duration input to pin it, and one
+// recorded conversation's 15.08s source came back 14.2s from ltx-2.3/reframe.
+// When the rendered clip's own container disagrees with the staged source
+// beyond the tolerance, a notice rides the result so the reply says so instead
+// of leaving it to be discovered on playback. Fail-soft everywhere: an
+// unreadable source or an unparseable output container skips the guard, like
+// the pricing estimate. The tool description already points frame-exact needs
+// at the local transform_video (crop/blur/pad), which the notice names as the
+// alternative.
 func noteReframeDurationMismatch(generated *GeneratedVideo, sourceSeconds float64, sourceReadable bool) {
 	if !sourceReadable || sourceSeconds <= 0 {
 		return
@@ -417,12 +418,11 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 			// rule): extend and video-to-video endpoints fetch video_url
 			// server-side and cannot read an inline data URI — pixverse extend
 			// failed with file_download_error on a 528KB clip that stayed
-			// inline under the 1 MB threshold (conv_9543bb0fbd8a7026a9a15776).
-			// Image sources keep the threshold-gated resolveMediaURL: image
-			// endpoints accept data URIs broadly, and only oversized payloads
-			// must leave the request. SourceVideos() unifies the legacy scalar
-			// Video into the slice, so the resolver and transport below see
-			// one list.
+			// inline under the 1 MB threshold. Image sources keep the
+			// threshold-gated resolveMediaURL: image endpoints accept data URIs
+			// broadly, and only oversized payloads must leave the request.
+			// SourceVideos() unifies the legacy scalar Video into the slice, so
+			// the resolver and transport below see one list.
 			videos := req.SourceVideos()
 			// The source clips' billed input duration is parsed from the staged
 			// data URLs BEFORE hosting replaces them with fal CDN URLs whose
@@ -636,12 +636,12 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 			// Pre-resolve all three media references with the force-host variant:
 			// the driving audio and the face source (image or video). sync-lipsync
 			// v3 rejects inline data URIs at the downstream layer (500
-			// "downstream_service_error" on a data:image/...;base64 image_url — see
-			// conv_b54423f43ab17a060948e74f), even though fal's own queue accepts
-			// them and Seedance consumes the same inline payload fine. Hosting every
-			// media reference sidesteps the downstream rejection; resolveMediaURLHosted
-			// uploads regardless of size and falls back to an inline data URI on
-			// upload failure so the request still goes through.
+			// "downstream_service_error" on a data:image/...;base64 image_url),
+			// even though fal's own queue accepts them and Seedance consumes the same
+			// inline payload fine. Hosting every media reference sidesteps the
+			// downstream rejection; resolveMediaURLHosted uploads regardless of size
+			// and falls back to an inline data URI on upload failure so the request
+			// still goes through.
 			//
 			// The image face is normalized to a model-decodable format first
 			// (model_image_compat.go) — a HEIC face source can't ride fal's
@@ -683,8 +683,7 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 				// v2): the rendered clip's own container prices it, with the
 				// driving audio's duration as the stand-in. Before the
 				// minutes unit was taught, the estimate priced to zero and
-				// the activity stamped costUnknown
-				// (conv_d5a03dfe20e5225352212c2b).
+				// the activity stamped costUnknown.
 				hints := falBillingHints{Requests: 1}
 				if seconds, ok := falLipsyncBillingSeconds(generated.Data, audioData); ok {
 					hints.Seconds = seconds
@@ -1217,7 +1216,7 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 				// clip, so the staged source's own container is the billed
 				// quantity — the rendered clip was long the proxy on the
 				// preserve-length assumption, but the model can drift
-				// (conv_0d756d03: 15.08s in, 14.2s out, ~6% underbilled).
+				// (15.08s in, 14.2s out, ~6% underbilled).
 				hints := falBillingHints{Requests: 1}
 				if seconds, ok := reframeBilledSeconds(sourceSeconds, sourceReadable, generated.Data); ok {
 					hints.Seconds = seconds
@@ -1787,9 +1786,8 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 			}
 			// The cloud extend workers decode sources with libsndfile, which
 			// cannot read the AAC clip extract_audio produces
-			// (conv_78f17db8d3f2125ded13e263): it becomes WAV first, under a
-			// notice. The hosted upload then carries the container the bytes
-			// really are, never a fixed .mp3.
+			// (it becomes WAV first, under a notice. The hosted upload then
+			// carries the container the bytes really are, never a fixed .mp3.
 			var sourceNotices []string
 			if converted, notice := prepareAudioExtendSource(ctx, config, req.SourceAudio); notice != "" {
 				req.SourceAudio = converted

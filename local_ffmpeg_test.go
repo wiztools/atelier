@@ -1034,7 +1034,7 @@ func TestPadAudioDescriptionTeachesTotalFromAmount(t *testing.T) {
 
 // TestSplitVideoDescriptionTeachesOneSegmentPerCall pins the planner-facing
 // count contract on split_video: one call keeps one segment, so a multi-part
-// split is one call per part in the same plan. conv_e11bdd971b1b1e674d23c6e3:
+// split is one call per part in the same plan. In one recorded conversation,
 // "split into two parts at the 10s mark" produced only the tail clip because
 // the planner mapped the whole task onto a single start=10 call.
 func TestSplitVideoDescriptionTeachesOneSegmentPerCall(t *testing.T) {
@@ -1046,10 +1046,10 @@ func TestSplitVideoDescriptionTeachesOneSegmentPerCall(t *testing.T) {
 	}
 }
 
-// TestScreenshotDescriptionTeachesEndToken pins the planner-facing contract
-// conv_defa533b380d7131939a59b4 left on the tool: "last frame" asks route to
-// at "end" (the count form's count=1 lands at t=0 — the FIRST frame), and a
-// past-end timestamp falls back to the final frame rather than failing.
+// TestScreenshotDescriptionTeachesEndToken pins the planner-facing contract one
+// recorded turn left on the tool: "last frame" asks route to at "end" (the
+// count form's count=1 lands at t=0 — the FIRST frame), and a past-end
+// timestamp falls back to the final frame rather than failing.
 func TestScreenshotDescriptionTeachesEndToken(t *testing.T) {
 	desc := screenshotVideoToolDefinition().Description
 	for _, fragment := range []string{`"end"`, "final frame", "last frame"} {
@@ -1103,7 +1103,7 @@ func TestFFmpegScreenshotRequiresVideo(t *testing.T) {
 	}
 }
 
-// TestFFmpegScreenshotPastEndFallsBackToFinalFrame pins conv_defa533b's fix:
+// TestFFmpegScreenshotPastEndFallsBackToFinalFrame pins the recorded fix:
 // "capture the frame at 25.71" against a 25.708s clip — the quoted container
 // duration sits past the last video frame, so the plain seek decodes nothing —
 // must land on the clip's final frame with a substitution notice, not fail.
@@ -1490,8 +1490,8 @@ func TestSplitTimestampTokens(t *testing.T) {
 
 // TestEqualIntervalTimestamps pins the count-mode spacing: i/count × duration,
 // first frame at 0, last at (count-1)/count — never the clip's final frame.
-// 90.833333s / 10 is the conv_8ba2eae289b5f884d7064b18 arithmetic the planner
-// had to do in-plan (and got right); here the tool does it.
+// 90.833333s / 10 is the recorded arithmetic the planner had to do in-plan (and
+// got right); here the tool does it.
 func TestEqualIntervalTimestamps(t *testing.T) {
 	got := equalIntervalTimestamps(90.833333, 10)
 	if len(got) != 10 {
@@ -1528,7 +1528,7 @@ func TestScreenshotTimestampsPhrase(t *testing.T) {
 // TestScreenshotDescriptionTeachesBatch pins the planner-facing batch
 // contract: the description is what rides the planner prompt, and without it a
 // "10 screenshots at equal intervals" turn plans 10 calls against the 3-per-
-// round cap (conv_8ba2eae289b5f884d7064b18).
+// round cap.
 func TestScreenshotDescriptionTeachesBatch(t *testing.T) {
 	desc := screenshotVideoToolDefinition().Description
 	for _, fragment := range []string{"comma-separated", "count", "equal intervals", "single call", "no probe_media", "at wins"} {
@@ -5260,10 +5260,10 @@ func TestFFmpegBurnSubtitlesRequiresSources(t *testing.T) {
 	}
 }
 
-// TestFFmpegBurnSubtitlesAcceptsMentionForm pins the conv_84ff8fa9 shape end
-// to end: the planner passes the composer's truncated @-mention display form
-// verbatim, and the ladder's unique-prefix match still lands the burn on the
-// right artifact.
+// TestFFmpegBurnSubtitlesAcceptsMentionForm pins the recorded shape end to end:
+// the planner passes the composer's truncated @-mention display form verbatim,
+// and the ladder's unique-prefix match still lands the burn on the right
+// artifact.
 func TestFFmpegBurnSubtitlesAcceptsMentionForm(t *testing.T) {
 	config, _ := ffmpegTestConfig(t, fakeFFmpegScript, "")
 	storage := libraryTestStorage(t)
@@ -5332,9 +5332,9 @@ func TestParseFilterHelpAvailable(t *testing.T) {
 }
 
 // TestFFmpegBurnSubtitlesRefusesFilterlessBuild pins the capability gate on
-// the conv_84ff8fa9 shape: a build without libass refuses BEFORE any media
-// work — no staged clip, no doomed encode — with the error naming libass and
-// the fix, instead of exit 234 buried under the build banner.
+// the recorded shape: a build without libass refuses BEFORE any media work — no
+// staged clip, no doomed encode — with the error naming libass and the fix,
+// instead of exit 234 buried under the build banner.
 func TestFFmpegBurnSubtitlesRefusesFilterlessBuild(t *testing.T) {
 	config, bin := ffmpegTestConfig(t, fakeFFmpegNoSubtitlesScript, "")
 	storage := libraryTestStorage(t)

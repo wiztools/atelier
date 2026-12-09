@@ -1563,12 +1563,12 @@ func TestToolResultMessagesCapOversizedResults(t *testing.T) {
 	}
 }
 
-// TestToolResultMessagesStripDataURIFromError is the regression test for
-// conv_ff1caffa123d39a9fd98f2ac: fal's 422 echoed the entire submitted audio as
-// a base64 data URI inside the error body, which (a) dumped megabytes into the
-// model's context and (b) let the final model over-read the raw "video_url:
-// Field required" as a user instruction to "attach a video". The error fed to
-// the model must have the inline media collapsed to a placeholder and be
+// TestToolResultMessagesStripDataURIFromError is the regression test for a
+// recorded failure: fal's 422 echoed the entire submitted audio as a base64
+// data URI inside the error body, which (a) dumped megabytes into the model's
+// context and (b) let the final model over-read the raw "video_url: Field
+// required" as a user instruction to "attach a video". The error fed to the
+// model must have the inline media collapsed to a placeholder and be
 // length-capped. The original error is still recorded verbatim on the harness
 // step for debugging — this only governs model-facing evidence.
 func TestToolResultMessagesStripDataURIFromError(t *testing.T) {
@@ -1605,12 +1605,12 @@ func TestToolResultMessagesStripDataURIFromError(t *testing.T) {
 }
 
 // TestHarnessThinkingNoteStripsDataURIFromToolError is the regression for the
-// second leak path in conv_3232dd3836e50aa6402d8f51: the role:"tool" message
-// path was already sanitized (TestToolResultMessagesStripDataURIFromError
-// above), but formatHarnessPreparationThinking re-marshaled round.ToolResults
-// verbatim into the "Tool results N" section of the model-facing thinking note
-// — so the full base64 image survived into the primary model's context via the
-// thinking block. The note must sanitize each result's error the same way the
+// second leak path of that failure: the role:"tool" message path was already
+// sanitized (TestToolResultMessagesStripDataURIFromError above), but
+// formatHarnessPreparationThinking re-marshaled round.ToolResults verbatim into
+// the "Tool results N" section of the model-facing thinking note — so the full
+// base64 image survived into the primary model's context via the thinking
+// block. The note must sanitize each result's error the same way the
 // tool-message path does, while the raw error stays on run.Steps[].Tools for
 // debugging telemetry.
 func TestHarnessThinkingNoteStripsDataURIFromToolError(t *testing.T) {
@@ -3498,15 +3498,15 @@ func TestHarnessExecutesFilesystemToolBeforeSelectedModel(t *testing.T) {
 	}
 }
 
-// TestHarnessPlannerSeesAttachmentNote is the regression test for
-// conv_dc0c0433ceb1b84826cec959: triage routed a "lip sync the audio to the
-// video" turn to lip_sync (it saw the attachments via messagesWithAttachmentNotes),
-// but the planner received the bare user text with no attachment note and so
-// concluded the required audio+video "weren't provided" — making no tool call.
-// The fix annotates the planner's latest user message with the same note. This
-// test asserts the note reaches the planner request, not the lip_sync outcome
-// itself (that would require mocking fal.ai); the attachment visibility is the
-// exact gap that caused the missed call.
+// TestHarnessPlannerSeesAttachmentNote is the regression test for a recorded
+// failure: triage routed a "lip sync the audio to the video" turn to lip_sync
+// (it saw the attachments via messagesWithAttachmentNotes), but the planner
+// received the bare user text with no attachment note and so concluded the
+// required audio+video "weren't provided" — making no tool call. The fix
+// annotates the planner's latest user message with the same note. This test
+// asserts the note reaches the planner request, not the lip_sync outcome itself
+// (that would require mocking fal.ai); the attachment visibility is the exact
+// gap that caused the missed call.
 func TestHarnessPlannerSeesAttachmentNote(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -3991,12 +3991,12 @@ func TestHarnessCautionsFinalModelAfterRepeatedInvalidPlans(t *testing.T) {
 	}
 }
 
-// TestGenerationPlanningExhaustedReplacesFinalModel reproduces
-// conv_930b7b065de90e53087acd24: an image-mode turn where the planner emitted
-// malformed (non-JSON) tool-call syntax for every planning round, exhausting
-// the loop without ever running a tool. Previously the harness fell through to
-// the final chat model, which hallucinated a dalle.text2im JSON stub. Now the
-// harness bypasses the final model and emits a deterministic notice instead.
+// TestGenerationPlanningExhaustedReplacesFinalModel reproduces a recorded
+// failure: an image-mode turn where the planner emitted malformed (non-JSON)
+// tool-call syntax for every planning round, exhausting the loop without ever
+// running a tool. Previously the harness fell through to the final chat model,
+// which hallucinated a dalle.text2im JSON stub. Now the harness bypasses the
+// final model and emits a deterministic notice instead.
 func TestGenerationPlanningExhaustedReplacesFinalModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -4046,8 +4046,8 @@ func TestGenerationPlanningExhaustedReplacesFinalModel(t *testing.T) {
 				// recovery (planner_dialect_recovery_test.go) could salvage — so the
 				// turn genuinely exhausts. A recoverable dialect would instead
 				// execute the call; this test guards the truly-unrecoverable path,
-				// mirroring the final-model hallucination in
-				// conv_930b7b065de90e53087acd24.
+				// mirroring the final-model hallucination in that recorded
+				// turn.
 				body := `<|tool_call|>Action: render the sunset image now<|tool_call|>`
 				return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(`{"model":"harness-model","message":{"role":"assistant","content":` + strconv.Quote(body) + `},"done":true,"done_reason":"stop","eval_count":10}`)), Header: http.Header{"Content-Type": []string{"application/json"}}}, nil
 			}
@@ -4453,8 +4453,8 @@ func TestHarnessGeneratesImageViaPlannedTool(t *testing.T) {
 	}
 }
 
-// TestGenerationModeRequiresToolCall is the unit guard for conv_7832ea8b: a
-// generation-mode turn (image/video/audio) triaged to tools must not be
+// TestGenerationModeRequiresToolCall is the unit guard for a recorded failure:
+// a generation-mode turn (image/video/audio) triaged to tools must not be
 // declined outright by the planner. A plan with no tool call is a correction,
 // not a valid "no tools needed" outcome — but only before any tool has run.
 func TestGenerationModeRequiresToolCall(t *testing.T) {
@@ -4480,22 +4480,23 @@ func TestGenerationModeRequiresToolCall(t *testing.T) {
 	}
 }
 
-// TestTriageTaskRequiresToolCall is the unit guard for conv_536c4186a526032430fdda6d:
-// an "Extract audio from this." turn triaged correctly (toolTask "extract_audio"),
+// TestTriageTaskRequiresToolCall is the unit guard for a recorded failure: an
+// "Extract audio from this." turn triaged correctly (toolTask "extract_audio"),
 // but the planner closed the loop with zero calls — its brief claimed "the tool
-// call extract_audio was already requested by the triage and is being executed",
-// misreading the routing request as an executed call. The loop broke silently and
-// the final model, blind to both the attachment and the planner's brief, answered
-// with a DIY ffmpeg tutorial. A text-mode toolTask that names a registry tool must
-// correct a no-call plan the way a generation responseMode does.
+// call extract_audio was already requested by the triage and is being
+// executed", misreading the routing request as an executed call. The loop broke
+// silently and the final model, blind to both the attachment and the planner's
+// brief, answered with a DIY ffmpeg tutorial. A text-mode toolTask that names a
+// registry tool must correct a no-call plan the way a generation responseMode
+// does.
 func TestTriageTaskRequiresToolCall(t *testing.T) {
 	registry := newHarnessToolRegistry([]HarnessToolDefinition{
 		{Name: "extract_audio"},
 		{Name: "split_video"},
 	})
 	emptyPlan := HarnessToolPlan{NeedsTools: false, ToolCalls: nil}
-	// The exact conv_536c4186a526032430fdda6d toolTask: the correction must
-	// name the tool triage requested.
+	// The exact recorded toolTask: the correction must name the tool triage
+	// requested.
 	msg := triageTaskRequiresToolCall("extract_audio", emptyPlan, nil, registry)
 	if msg == "" {
 		t.Fatal("a toolTask naming extract_audio with no tool calls must yield a correction")
@@ -4582,11 +4583,11 @@ func TestGenerationPlanningExhaustedNotice(t *testing.T) {
 	}
 }
 
-// TestPlannerCorrectionPromptForNonJSON is the guard for conv_85c18bae: when the
-// planner emitted code/call syntax (tool_code, print(...)) instead of JSON, the
-// correction must be emphatic about format — naming the forbidden dialects and
-// demanding only the JSON object. A vague "not a valid plan" left a weak model
-// free to repeat the dialect for three rounds.
+// TestPlannerCorrectionPromptForNonJSON is the guard for a recorded failure:
+// when the planner emitted code/call syntax (tool_code, print(...)) instead of
+// JSON, the correction must be emphatic about format — naming the forbidden
+// dialects and demanding only the JSON object. A vague "not a valid plan" left
+// a weak model free to repeat the dialect for three rounds.
 func TestPlannerCorrectionPromptForNonJSON(t *testing.T) {
 	parseErrs := []string{"plan JSON could not be parsed: invalid character 'T' looking for beginning of value"}
 	prompt := plannerCorrectionPrompt(parseErrs)
@@ -4639,7 +4640,7 @@ func imageGenerationTestRegistry() HarnessToolRegistry {
 	return defaultHarnessToolRegistry(context.Background(), config, nil)
 }
 
-// TestParseRecoversGeminiToolCodeDialect reproduces conv_f1afe11a: Gemini via
+// TestParseRecoversGeminiToolCodeDialect reproduces a recorded turn: Gemini via
 // OpenRouter persists in its native "code execution" dialect — a JSON array of
 // {"tool_code": "print(atelier_tools.generate_image(prompt='...', aspect_ratio='16:9'))"}
 // — instead of the {brief,needsTools,reason,toolCalls} schema, ignoring the
@@ -4647,7 +4648,8 @@ func imageGenerationTestRegistry() HarnessToolRegistry {
 // that dialect rather than failing the turn.
 func TestParseRecoversGeminiToolCodeDialect(t *testing.T) {
 	registry := imageGenerationTestRegistry()
-	// Verbatim shape from conv_f1afe11a (atelier_tools prefix, Python kwargs).
+	// Verbatim shape from that recorded turn (atelier_tools prefix, Python
+	// kwargs).
 	content := `[{"tool_code": "print(atelier_tools.generate_image(prompt='a tomb at dawn', negative_prompt='text, watermark', aspect_ratio='16:9', seed=1234))"}]`
 	plan, errs := parseHarnessToolPlanWithRegistry(content, registry)
 	if len(errs) != 0 {
@@ -4728,10 +4730,11 @@ func TestParseIgnoresNonToolCallsInDialect(t *testing.T) {
 	}
 }
 
-// TestHarnessRetriesWhenPlannerDeclinesImageTools reproduces conv_7832ea8b: an
-// image-mode turn where the planner returns needsTools:false on round 1. The
-// harness must feed that back as a correction and retry, not silently break with
-// zero output. On retry the planner emits the generate_image call.
+// TestHarnessRetriesWhenPlannerDeclinesImageTools reproduces a recorded
+// failure: an image-mode turn where the planner returns needsTools:false on
+// round 1. The harness must feed that back as a correction and retry, not
+// silently break with zero output. On retry the planner emits the
+// generate_image call.
 func TestHarnessRetriesWhenPlannerDeclinesImageTools(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -4774,9 +4777,9 @@ func TestHarnessRetriesWhenPlannerDeclinesImageTools(t *testing.T) {
 					return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(`{"model":"harness-model","message":{"role":"assistant","content":` + strconv.Quote(decision) + `},"done":true,"done_reason":"stop","eval_count":2}`)), Header: http.Header{"Content-Type": []string{"application/json"}}}, nil
 				}
 				planningRounds++
-				// Round 1: decline tools (the conv_7832ea8b defect). Round 2,
-				// after the correction, emit the generate_image call. Round 3,
-				// once the image exists, close the loop.
+				// Round 1: decline tools (the recorded defect). Round 2, after
+				// the correction, emit the generate_image call. Round 3, once
+				// the image exists, close the loop.
 				var plan string
 				switch planningRounds {
 				case 1:
@@ -5263,8 +5266,8 @@ func TestLatestAttachedImageForTurn(t *testing.T) {
 // model-generated image artifact, and an assistant turn carrying a
 // model-generated video artifact. imageNewest controls which of the two
 // artifacts ends up most recent, mirroring the two orderings a follow-up
-// turn can meet (conv_150c5923a5c31be0cda40397 had the image newest;
-// the inverse exercises video-extend).
+// turn can meet (one recorded conversation had the image newest; the inverse
+// exercises video-extend).
 func writeConversationWithImageAndVideo(t *testing.T, imageNewest bool) (ConfigStorage, string) {
 	t.Helper()
 	root := t.TempDir()
@@ -5334,12 +5337,11 @@ func mediaArtifactIDByType(t *testing.T, storage ConfigStorage, conversationID, 
 	return ""
 }
 
-// TestResolveTurnMediaPureFollowUpBackfillsNewestKindOnly pins the fix for
-// conv_150c5923a5c31be0cda40397: a bare "Animate the image" follow-up must
-// not silently pick up one artifact of every kind — that pairing routes
-// generate_video to motion control instead of image-to-video. With no
-// explicit media, history backfills exactly one kind: whichever artifact is
-// newest.
+// TestResolveTurnMediaPureFollowUpBackfillsNewestKindOnly pins the fix for a
+// recorded failure: a bare "Animate the image" follow-up must not silently pick
+// up one artifact of every kind — that pairing routes generate_video to motion
+// control instead of image-to-video. With no explicit media, history backfills
+// exactly one kind: whichever artifact is newest.
 func TestResolveTurnMediaPureFollowUpBackfillsNewestKindOnly(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -6662,10 +6664,10 @@ func TestTriageChatTurnDecodeErrorFailsSafe(t *testing.T) {
 }
 
 // TestTriageChatTurnRetriesInvalidJSONWithCorrection pins the correction retry:
-// a harness model that answers in prose instead of routing (the exact failure
-// in conv_b8581c45e97098773e5bd238 — "invalid character 'T'") gets one retry
-// whose prompt names the parse error and demands only the JSON object, and a
-// valid decision on the retry is used rather than fail-safing.
+// a harness model that answers in prose instead of routing (the exact recorded
+// failure — "invalid character 'T'") gets one retry whose prompt names the
+// parse error and demands only the JSON object, and a valid decision on the
+// retry is used rather than fail-safing.
 func TestTriageChatTurnRetriesInvalidJSONWithCorrection(t *testing.T) {
 	calls := 0
 	var retryBody string
@@ -6829,12 +6831,12 @@ func TestTriageChatTurnRecordsStepPerAttempt(t *testing.T) {
 	})
 }
 
-// TestTriageChatTurnFailsSafeToVisionWhenImageAttached covers the regression
-// behind conv_e403a9baf550bb82b28daf82: when triage fails (either the provider
-// call errors or the JSON is unparseable — e.g. truncated by num_predict), the
-// fail-safe must lean toward "vision" if the latest user turn carries an image.
-// Defaulting to "text" strips the only signal that would have kept the primary
-// model's attention on the attachment.
+// TestTriageChatTurnFailsSafeToVisionWhenImageAttached covers a recorded
+// regression: when triage fails (either the provider call errors or the JSON is
+// unparseable — e.g. truncated by num_predict), the fail-safe must lean toward
+// "vision" if the latest user turn carries an image. Defaulting to "text"
+// strips the only signal that would have kept the primary model's attention on
+// the attachment.
 func TestTriageChatTurnFailsSafeToVisionWhenImageAttached(t *testing.T) {
 	withImage := ChatRequest{
 		BaseURL:  "http://ollama.test",
@@ -6848,7 +6850,7 @@ func TestTriageChatTurnFailsSafeToVisionWhenImageAttached(t *testing.T) {
 	t.Run("decode failure with image routes to vision", func(t *testing.T) {
 		app := NewApp()
 		app.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			// Truncated JSON, the exact failure mode in conv_e403a9baf550bb82b28daf82.
+			// Truncated JSON, the exact recorded failure mode.
 			body := `{"model":"chat-box-model","message":{"role":"assistant","content":"{\"needsTools\":true,\"respon"},"done":true,"done_reason":"length","eval_count":256}`
 			return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{}}, nil
 		})
@@ -6892,10 +6894,10 @@ func TestTriageChatTurnFailsSafeToVisionWhenImageAttached(t *testing.T) {
 }
 
 func TestTriageNumPredictBudgetsJSONCompletion(t *testing.T) {
-	// Regression for conv_e403a9baf550bb82b28daf82: triage there ended with
-	// done_reason "length" at 256 tokens and an "unexpected end of JSON input"
-	// decode error. The budget must be large enough for the four-field decision
-	// on a wordy harness model.
+	// Regression for a turn where triage ended with done_reason "length" at 256
+	// tokens and an "unexpected end of JSON input" decode error. The budget
+	// must be large enough for the four-field decision on a wordy harness
+	// model.
 	if triageNumPredict < 512 {
 		t.Fatalf("triageNumPredict = %d, want >= 512 so a wordy harness model can finish the decision JSON", triageNumPredict)
 	}
@@ -6924,12 +6926,12 @@ func TestToolEvidenceNoteUsesFixedNotesOnly(t *testing.T) {
 	}
 }
 
-// TestPreparedResponseRequestDeliversToolEvidenceAsUserRole reproduces
-// conv_339c14b91d95f8a7ec17c527: the primary model (Mistral via OpenRouter)
-// crashed with "Unexpected role 'tool' after role 'user'" because tool
-// results were appended as bare role:"tool" messages after the user message.
-// The fix renders tool evidence as a single user-role message so strict
-// providers never reject the ordering.
+// TestPreparedResponseRequestDeliversToolEvidenceAsUserRole reproduces a
+// recorded failure: the primary model (Mistral via OpenRouter) crashed with
+// "Unexpected role 'tool' after role 'user'" because tool results were appended
+// as bare role:"tool" messages after the user message. The fix renders tool
+// evidence as a single user-role message so strict providers never reject the
+// ordering.
 func TestPreparedResponseRequestDeliversToolEvidenceAsUserRole(t *testing.T) {
 	engine := newHarnessEngine(defaultAppConfig(), nil)
 	req := ChatRequest{
@@ -6981,9 +6983,9 @@ func TestPreparedResponseRequestDeliversToolEvidenceAsUserRole(t *testing.T) {
 // accept. Without this, a non-audio primary model (e.g. mistral-large on
 // OpenRouter, input_modalities text+image+file) rejects the request with "No
 // endpoints found that support input audio". This is the regression test for the
-// lip sync failure in conv_957f490a. The capability decision is now data-driven
-// (architecture.input_modalities) rather than the old "strip when tools ran"
-// heuristic, so the test exercises the capability helper directly.
+// lip sync failure of one recorded turn. The capability decision is now
+// data-driven (architecture.input_modalities) rather than the old "strip when
+// tools ran" heuristic, so the test exercises the capability helper directly.
 func TestPreparedResponseRequestStripsMediaForNonAudioModel(t *testing.T) {
 	// mistral-large: text+image+file, no audio or video.
 	model := openRouterModel{
@@ -7046,13 +7048,12 @@ func TestPreparedResponseRequestKeepsMediaWhenNoApp(t *testing.T) {
 }
 
 // TestStripUnsupportedMediaStripsImagesForNonVisionOllamaModel is the
-// regression test for conv_43aae839dac1a88cba567c37: a motion-control turn
-// (image + video attached) routed and submitted correctly, but the
-// final-response call sent the attached PNG to text-only gemma4:e4b-mlx and
-// the whole turn died with 400 "this model does not support image input" —
-// Ollama rejects image input it can't handle, it does not silently drop the
-// bytes. stripUnsupportedMedia must consult /api/show's vision capability and
-// strip the images first.
+// regression test for a recorded failure: a motion-control turn (image + video
+// attached) routed and submitted correctly, but the final-response call sent
+// the attached PNG to text-only gemma4:e4b-mlx and the whole turn died with 400
+// "this model does not support image input" — Ollama rejects image input it
+// can't handle, it does not silently drop the bytes. stripUnsupportedMedia must
+// consult /api/show's vision capability and strip the images first.
 func TestStripUnsupportedMediaStripsImagesForNonVisionOllamaModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -7235,12 +7236,12 @@ func TestPreparedResponseRequestInjectsHistoryImage(t *testing.T) {
 	}
 }
 
-// TestImageModelAsChatModelDeliversImagesDespiteResponseError reproduces
-// conv_4777a3e5a8865dc82d56050b: the user selected an image generation model
-// as the primary model (different from the configured image model) and asked
-// for an image. The tool path generates the image with the configured image
-// model, and the harness model writes the text caption because the primary
-// model cannot produce text.
+// TestImageModelAsChatModelDeliversImagesDespiteResponseError reproduces a
+// recorded turn: the user selected an image generation model as the primary
+// model (different from the configured image model) and asked for an image. The
+// tool path generates the image with the configured image model, and the
+// harness model writes the text caption because the primary model cannot
+// produce text.
 func TestImageModelAsChatModelDeliversImagesDespiteResponseError(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -7347,13 +7348,13 @@ func TestImageModelAsChatModelDeliversImagesDespiteResponseError(t *testing.T) {
 	}
 }
 
-// TestImageGenerationIgnoresCrossProviderChatModel reproduces
-// conv_db3e63445e7d37d4874d838d: the chat provider is OpenRouter and the image
-// provider is Ollama. The harness model (Ollama) triages the turn as image mode
-// and plans a generate_image call. The primary (chat) model is an OpenRouter
-// text model unrelated to image generation, so the generate_image tool must use
-// the configured Ollama image model — not send the OpenRouter chat model id to
-// Ollama's image endpoint (which 404s).
+// TestImageGenerationIgnoresCrossProviderChatModel reproduces a recorded turn:
+// the chat provider is OpenRouter and the image provider is Ollama. The harness
+// model (Ollama) triages the turn as image mode and plans a generate_image
+// call. The primary (chat) model is an OpenRouter text model unrelated to image
+// generation, so the generate_image tool must use the configured Ollama image
+// model — not send the OpenRouter chat model id to Ollama's image endpoint
+// (which 404s).
 func TestImageGenerationIgnoresCrossProviderChatModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -7714,9 +7715,9 @@ func TestOllamaToolSpecs(t *testing.T) {
 }
 
 // TestSanitizeOllamaImages guards against the 400 "illegal base64 data" crash
-// from conv_a89e35615db14bdeec29cfff: a hydrated /atelier-artifact/ history URL
-// (or any non-base64 reference) must be dropped before reaching Ollama, while a
-// data: URL is unwrapped and real base64 is preserved.
+// from one recorded turn: a hydrated /atelier-artifact/ history URL (or any
+// non-base64 reference) must be dropped before reaching Ollama, while a data:
+// URL is unwrapped and real base64 is preserved.
 func TestSanitizeOllamaImages(t *testing.T) {
 	valid := base64.StdEncoding.EncodeToString([]byte("not-really-an-image-but-valid-base64"))
 	messages := []ChatMessage{
@@ -8376,8 +8377,8 @@ func TestNativeToolsFallsBackWhenCapabilityAbsent(t *testing.T) {
 }
 
 // TestNativeTruncatedPlanRetriesInsteadOfSilentlySucceeding reproduces the
-// conv_a8fa3aa5 failure: on the native tool-calling path, a planner response
-// that hits the output token limit (done_reason "length") with no surviving
+// recorded failure: on the native tool-calling path, a planner response that
+// hits the output token limit (done_reason "length") with no surviving
 // tool_calls must be treated as a validation error and retried — not silently
 // concluded as "needs no tools". Without the truncation guard in
 // parseNativePlannerResponse, the loop would exit after one iteration and the

@@ -52,14 +52,14 @@ func TestImageSizeForAspectRatio(t *testing.T) {
 	}
 }
 
-// TestGenerateVideoParamSchemaExposesDuration is the regression for
-// conv_484449cf8fe4a13c1ffa6bb4: a request to "extend another 5s" produced a
-// ~10s clip because the planner had no duration field to express the 5, so it
-// landed only in the prompt text and fal applied its default. The video tool
-// must expose a `duration` param (mirroring the audio tool) so the planner can
-// carry an explicit clip length / extension length, and its description must
-// flag the extend-vs-total distinction (otherwise a "5s" extend reads as total
-// length and the same confusion recurs).
+// TestGenerateVideoParamSchemaExposesDuration is the regression for a recorded
+// failure: a request to "extend another 5s" produced a ~10s clip because the
+// planner had no duration field to express the 5, so it landed only in the
+// prompt text and fal applied its default. The video tool must expose a
+// `duration` param (mirroring the audio tool) so the planner can carry an
+// explicit clip length / extension length, and its description must flag the
+// extend-vs-total distinction (otherwise a "5s" extend reads as total length
+// and the same confusion recurs).
 func TestGenerateVideoParamSchemaExposesDuration(t *testing.T) {
 	schema := generateVideoParamSchema()
 	props, ok := schema["properties"].(map[string]any)
@@ -82,12 +82,12 @@ func TestGenerateVideoParamSchemaExposesDuration(t *testing.T) {
 // line), so a successful call used everything attached and the summary can
 // phrase delivery straight from the attachments. Before those refusals, a
 // dropped side degraded with a notice and the summary must not have claimed a
-// motion transfer that never carried the video — in conv_16bf42ce64997fad02f769a9
-// the contradictory pair ("transferred the attached video's motion..." + "the
+// motion transfer that never carried the video — in one recorded turn the
+// contradictory pair ("transferred the attached video's motion..." + "the
 // attached video was ignored") both reached the final model as evidence and it
 // repeated both claims. The one remaining way a side goes unused is the tool
-// layer's own source-mode trimming (source:"video" drops the images before
-// the call), which the attachments the executor sees already reflect.
+// layer's own source-mode trimming (source:"video" drops the images before the
+// call), which the attachments the executor sees already reflect.
 func TestVideoToolSummaryMatchesDeliveredSources(t *testing.T) {
 	const model = "bytedance/seedance-2.0/reference-to-video"
 	def := videoGenerationToolDefinition(AppConfig{}, false)
@@ -127,9 +127,9 @@ func TestVideoToolSummaryMatchesDeliveredSources(t *testing.T) {
 // routes to the configured reference-capable image model and sends EVERY
 // attached video, while the default keeps source semantics — motion control
 // with an image, Veo extend without — and trims the request to the first clip
-// with a notice pointing at reference mode. conv_f4048032debc0e335da6a085
-// routed a character sheet plus two style reference clips to motion control,
-// whose motion analyzer rejected the freeze-frame-heavy references.
+// with a notice pointing at reference mode. One recorded turn routed a
+// character sheet plus two style reference clips to motion control, whose
+// motion analyzer rejected the freeze-frame-heavy references.
 func TestGenerateVideoUseVideoAsRouting(t *testing.T) {
 	const (
 		imageModel    = "bytedance/seedance-2.5/reference-to-video"
@@ -290,12 +290,11 @@ func TestGenerateVideoImageRoleValidation(t *testing.T) {
 }
 
 // TestGenerateVideoRejectsForeignParams pins the foreign-param corrections
-// (conv_c10e9937ac0dba41911a64f5): a triage note naming the frame artifact ids
-// led the planner to split the turn into one generate_video call per image,
-// binding each id through artifactId (a convert_subtitles/burn_subtitles param
-// the executor silently ignores) alongside screenshot_video's at. The
-// attachments already ride the call, and a transition is ONE call — the
-// correction must say both.
+// (a triage note naming the frame artifact ids led the planner to split the
+// turn into one generate_video call per image, binding each id through
+// artifactId (a convert_subtitles/burn_subtitles param the executor silently
+// ignores) alongside screenshot_video's at. The attachments already ride the
+// call, and a transition is ONE call — the correction must say both.
 func TestGenerateVideoRejectsForeignParams(t *testing.T) {
 	def := videoGenerationToolDefinition(AppConfig{}, false)
 
@@ -320,8 +319,7 @@ func TestGenerateVideoRejectsForeignParams(t *testing.T) {
 // two frame-param corrections: each must tell the planner to OMIT the param,
 // since that is the fix for a single starting frame. The old imageRole message
 // named only "keyframes", which a planner holding one image read as an
-// impossible requirement and gave up on the video
-// (conv_85f269b404afda6d3bf7f845).
+// impossible requirement and gave up on the video.
 func TestGenerateVideoFrameCorrectionsNameTheOmitRemedy(t *testing.T) {
 	def := videoGenerationToolDefinition(AppConfig{}, false)
 
@@ -419,13 +417,12 @@ func TestGenerateVideoImageRoleKeyframesRouting(t *testing.T) {
 }
 
 // TestGenerateVideoKeyframesRecoveredFromTriage pins the keyframe-intent
-// recovery (conv_3bf4561b7c7dbb19316e2936): triage routed the turn as a
-// start→end transition, the planner authored the call without imageRole, and
-// the bare two-image call degraded to the reference diagnosis — both frames
-// rode as loose guidance and the clip's ending was never anchored to the end
-// frame. When the triage toolTask names keyframes and the call expresses no
-// role of its own, the executor binds the transition; the planner's explicit
-// choices always win.
+// recovery (triage routed the turn as a start→end transition, the planner
+// authored the call without imageRole, and the bare two-image call degraded to
+// the reference diagnosis — both frames rode as loose guidance and the clip's
+// ending was never anchored to the end frame. When the triage toolTask names
+// keyframes and the call expresses no role of its own, the executor binds the
+// transition; the planner's explicit choices always win.
 func TestGenerateVideoKeyframesRecoveredFromTriage(t *testing.T) {
 	const (
 		keyframeModel = "fal-ai/test/keyframe"
@@ -613,12 +610,12 @@ func TestGenerateVideoKeyframesRecoveredFromTriage(t *testing.T) {
 }
 
 // TestGenerateVideoKeyframesSlotFallback pins the frame-less keyframes-pin
-// fallback (conv_c10e9937ac0dba41911a64f5): the recovered transition landed on
-// the pinned keyframes model, whose schema declares no frame fields, degraded
-// to loose references, and the paid clip again ignored the end frame. The
-// resolver now refuses such a request before any money moves
-// (errFalKeyframesUnsupported) and the executor retargets the transition onto
-// the frame-capable image-to-video slot once, under a notice naming the swap.
+// fallback (the recovered transition landed on the pinned keyframes model,
+// whose schema declares no frame fields, degraded to loose references, and the
+// paid clip again ignored the end frame. The resolver now refuses such a
+// request before any money moves (errFalKeyframesUnsupported) and the executor
+// retargets the transition onto the frame-capable image-to-video slot once,
+// under a notice naming the swap.
 func TestGenerateVideoKeyframesSlotFallback(t *testing.T) {
 	const (
 		refusedModel = "fal-ai/test/keyframe-frameless"
@@ -966,9 +963,9 @@ func TestGenerateVideoOpeningFrameValidation(t *testing.T) {
 // built, so the resolver's start/end split (first → start_image_url, last →
 // end_image_url) opens on the second image. The slot order is attachments then
 // @-mentions (resolveTurnMedia), which need not match the order the user's
-// words name the frames — conv_0f9cc90f61402bae64acf707 named the mention as
-// the start frame, but the mention resolved second and the generated clip ran
-// the transition backwards. The default (no openingFrame) keeps slot order.
+// words name the frames — in one recorded turn the mention was named as the
+// start frame, but the mention resolved second and the generated clip ran the
+// transition backwards. The default (no openingFrame) keeps slot order.
 func TestGenerateVideoOpeningFrameSwapsKeyframes(t *testing.T) {
 	const (
 		keyframeModel = "fal-ai/test/keyframe"
@@ -1153,7 +1150,7 @@ func TestGenerateVideoSourceRouting(t *testing.T) {
 
 	t.Run("source image fetches the history image when only a video is attached", func(t *testing.T) {
 		// Video newest, so the turn's fallback slot carries the video while the
-		// user asked to animate the image — the conv_150c5923 gap.
+		// user asked to animate the image — the recorded gap.
 		storage, conversationID := writeConversationWithImageAndVideo(t, false)
 		call := HarnessToolCall{Name: "generate_video", Content: "animate the watercolour", Source: "image"}
 		gotReq, _, summary, err := run(nil, []string{"data:video/mp4;base64,BBB"}, storage, conversationID, call)
@@ -1501,10 +1498,10 @@ func TestHarnessRunCostMicros(t *testing.T) {
 // TestTranscribeAudioSubtitleParamContract pins the planner-facing contract of
 // the subtitle ask: the param schema declares `subtitle` with a description
 // naming the file formats, the tool description teaches it unconditionally (a
-// same-language "create subtitle" ask has no translate clause to lean on —
-// conv_8ef7cf03a54ec7d30b62bce1's turn 6), and transcribeRequestTimestamps
-// folds subtitle:true to segment timings so the whisper runner writes -ovtt
-// and the .vtt artifact rides the reply.
+// same-language "create subtitle" ask has no translate clause to lean on — one
+// recorded conversation's turn 6), and transcribeRequestTimestamps folds
+// subtitle:true to segment timings so the whisper runner writes -ovtt and the
+// .vtt artifact rides the reply.
 func TestTranscribeAudioSubtitleParamContract(t *testing.T) {
 	schema := transcribeAudioParamSchema()
 	props, ok := schema["properties"].(map[string]any)

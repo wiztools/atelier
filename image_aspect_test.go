@@ -26,12 +26,11 @@ func dataURIPNG(t *testing.T, w, h int) string {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
-// TestGenerateImageToolAspectRatioInheritance is the regression test for
-// conv_65bc186e6035c885660b369c: a single portrait source image used to come
-// back landscape because the configured default ("16:9") was sent to edit
-// models that honor image_size. The fix: with no explicit aspectRatio on the
-// call and exactly one attached image, the output inherits the source frame's
-// orientation.
+// TestGenerateImageToolAspectRatioInheritance is the regression test for a
+// recorded failure: a single portrait source image used to come back landscape
+// because the configured default ("16:9") was sent to edit models that honor
+// image_size. The fix: with no explicit aspectRatio on the call and exactly one
+// attached image, the output inherits the source frame's orientation.
 func TestGenerateImageToolAspectRatioInheritance(t *testing.T) {
 	// A 3:4 portrait frame — aspectRatioFromImage maps it to "3:4".
 	portrait := dataURIPNG(t, 150, 200)
@@ -113,9 +112,9 @@ func TestGenerateImageToolAspectRatioInheritance(t *testing.T) {
 
 // TestGenerateImageToolAspectRatioInheritsSourceNotPixels is a focused check
 // that inheritance drives a *portrait* dimension pair for a portrait source —
-// the concrete shape that was wrong in conv_65bc186e6035c885660b369c, where a
-// portrait input produced 2048x1152 (landscape). imageSizeForPresetAndRatio
-// turns the inherited "3:4" ratio into portrait pixels.
+// the concrete shape that was wrong in one recorded turn, where a portrait
+// input produced 2048x1152 (landscape). imageSizeForPresetAndRatio turns the
+// inherited "3:4" ratio into portrait pixels.
 func TestGenerateImageToolAspectRatioInheritsSourceNotPixels(t *testing.T) {
 	portrait := dataURIPNG(t, 150, 200)
 	var captured ImageGenerateRequest

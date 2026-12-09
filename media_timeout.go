@@ -8,8 +8,8 @@ package main
 // runMediaGeneration exists to keep that server-side afterlife deliberate:
 // a job that completed despite the timeout is fetched and delivered (the bill
 // stands either way), and one still running is cancelled so it stops metering
-// with nobody watching (conv_004f379a: a reframe sat 41 minutes in fal's queue
-// on a downstream that had already died, then surfaced a 504).
+// with nobody watching (a reframe sat 41 minutes in fal's queue on a downstream
+// that had already died, then surfaced a 504).
 
 import (
 	"context"

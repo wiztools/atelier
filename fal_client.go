@@ -183,8 +183,7 @@ const (
 	// actually accepts an image_url face source (required: image_url, audio_url).
 	// Do NOT use kling-video/lipsync/audio-to-video here: despite its name it is a
 	// video-to-video endpoint (required: video_url, audio_url) with no image
-	// input — selecting it for an audio+image turn drops the image and 422s. See
-	// conv_ff1caffa123d39a9fd98f2ac.
+	// input — selecting it for an audio+image turn drops the image and 422s.
 	defaultFalLipsyncImageModel = "fal-ai/sync-lipsync/v3/image-to-video"
 	// defaultFalLipsyncVideoModel is the video-to-video lip sync endpoint used
 	// when the user attaches an audio clip plus a video — re-lip-syncs an
@@ -525,9 +524,9 @@ func renderTranscriptVTT(chunks []transcriptChunk) string {
 
 // maxIdenticalTranscriptCues bounds how many consecutive identical cue texts a
 // legitimate transcript may carry. Real repetition exists (a song's refrain),
-// but a decoder hallucination loop dwarfs it — conv_863887f9cfcfc746ee9b7a4c's
-// VTT carried the same line 471 times across half an hour of near-silent
-// audio, each VAD blip decoded independently into the model's silence prior.
+// but a decoder hallucination loop dwarfs it — one recorded conversation's VTT
+// carried the same line 471 times across half an hour of near-silent audio,
+// each VAD blip decoded independently into the model's silence prior.
 const maxIdenticalTranscriptCues = 10
 
 // collapseTranscriptLoops tames the speech-to-text decoders' repetition
@@ -539,10 +538,10 @@ const maxIdenticalTranscriptCues = 10
 // chunks, since a backend's top-level text still carries the loop). A
 // timestamp-less transcript collapses repeated identical LINES under the same
 // bound — whisper's plain .txt writes one segment per line, so its loops look
-// identical there (conv_8ef7cf03a54ec7d30b62bce1's first transcript carried
-// the same 471). Word-level chunks are never touched: consecutive identical
-// words are ordinary speech, not a loop. The returned transcript carries a
-// notice when anything was dropped, so the reply states the collapse.
+// identical there (that conversation's first transcript carried the same 471).
+// Word-level chunks are never touched: consecutive identical words are ordinary
+// speech, not a loop. The returned transcript carries a notice when anything
+// was dropped, so the reply states the collapse.
 func collapseTranscriptLoops(transcript GeneratedTranscript) GeneratedTranscript {
 	if transcript.Timestamps == "segments" && len(transcript.Chunks) > 0 {
 		filtered, dropped := collapseTranscriptCueLoops(transcript.Chunks, maxIdenticalTranscriptCues)
@@ -873,11 +872,11 @@ func (client FalClient) resolveMediaURL(ctx context.Context, reference, defaultM
 // Already-hosted http(s) URLs pass through. This exists because some fal
 // endpoints reject inline data URIs at the downstream layer even when fal's own
 // queue accepts them — sync-lipsync v3 returns 500 "downstream_service_error"
-// on a data:image/...;base64 image_url (see conv_b54423f43ab17a060948e74f and
-// neighbors), while Seedance happily accepts the same inline payload. Hosting
-// the media sidesteps the downstream rejection. On upload failure the original
-// data URI is returned so the request still goes through (the same fail-soft
-// contract as resolveMediaURL); the caller surfaces fal's error verbatim.
+// on a data:image/...;base64 image_url (on several recorded turns), while
+// Seedance happily accepts the same inline payload. Hosting the media sidesteps
+// the downstream rejection. On upload failure the original data URI is returned
+// so the request still goes through (the same fail-soft contract as
+// resolveMediaURL); the caller surfaces fal's error verbatim.
 func (client FalClient) resolveMediaURLHosted(ctx context.Context, reference, defaultMediaType, filename string) (string, error) {
 	return client.resolveMediaURLWith(ctx, reference, defaultMediaType, filename, true)
 }
@@ -2231,10 +2230,11 @@ func (client FalClient) ListModels(ctx context.Context, category string, maxMode
 const maxFalRedirects = 5
 
 // maxFalTransientRetries is the number of times do() will re-issue a request
-// after a transient 5xx response. A single retry covers the common case in
-// conv_4fcc40eb3398a9bb21cb7d00 — a fal result-fetch 500 "downstream_service_error"
-// that succeeds on the immediate next attempt — without compounding load during
-// a real fal outage. 4xx and network errors are never retried.
+// after a transient 5xx response. A single retry covers the common case, seen
+// in one recorded conversation — a fal result-fetch 500
+// "downstream_service_error" that succeeds on the immediate next attempt —
+// without compounding load during a real fal outage. 4xx and network errors are
+// never retried.
 const maxFalTransientRetries = 1
 
 // maxFalRateLimitRetries / falRateLimitRetryWait give 429 responses their own,
@@ -2243,10 +2243,10 @@ const maxFalTransientRetries = 1
 // ~30 paginated /v1/models requests on load and fal 429s the tail of that
 // burst — the audio listers sit last in the chain, and their swallowed
 // failures used to leave those model pickers with zero options and no
-// dropdown (conv_2595b488 follow-up: the speech combobox "didn't open"). Two
-// waits (2s, 4s) ride out a short window; a longer one still surfaces the
-// error to the caller's own degrade path. Bounded by the caller's context, so
-// a canceled call stops waiting.
+// dropdown (one recorded follow-up: the speech combobox "didn't open"). Two
+// waits (2s, 4s) ride out a short window; a longer one still surfaces the error
+// to the caller's own degrade path. Bounded by the caller's context, so a
+// canceled call stops waiting.
 const (
 	maxFalRateLimitRetries = 2
 	falRateLimitRetryWait  = 2 * time.Second
@@ -2369,11 +2369,11 @@ func (client FalClient) doOnce(ctx context.Context, noFollow *http.Client, metho
 }
 
 // isFalTransientStatus reports whether a fal HTTP status is worth retrying. fal
-// surfaces upstream provider failures as 500 "downstream_service_error" (see
-// conv_4fcc40eb3398a9bb21cb7d00) and occasional 502/503/504 from its own edge;
-// all are transient. 429 is excluded here because it already has a dedicated
-// rate-limit message, and 4xx are excluded because they are deterministic
-// (auth, validation) and would just fail again.
+// surfaces upstream provider failures as 500 "downstream_service_error" and
+// occasional 502/503/504 from its own edge; all are transient. 429 is excluded
+// here because it already has a dedicated rate-limit message, and 4xx are
+// excluded because they are deterministic (auth, validation) and would just
+// fail again.
 func isFalTransientStatus(code int) bool {
 	switch code {
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:

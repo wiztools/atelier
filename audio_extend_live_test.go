@@ -19,10 +19,9 @@ import (
 // with the keychain key — the end-to-end check no mock can give for three
 // conversation fixes:
 //
-//   - conv_5745231eed289e0f2a187570 and conv_1902e78b1c9b1eae182a3d6e: a
-//     stable-audio-3 audio-outpainting endpoint receives the prompt it
+//   - A stable-audio-3 audio-outpainting endpoint receives the prompt it
 //     requires and the seconds to add, under its own input names;
-//   - conv_78f17db8d3f2125ded13e263: the AAC clip extract_audio produces by
+//   - The AAC clip extract_audio produces by
 //     copy is converted to WAV before the upload, because the worker decodes
 //     with libsndfile.
 //
@@ -34,9 +33,9 @@ import (
 //
 // ATELIER_LIVE_FAL_AUDIO_EXTEND_MODEL picks the endpoint — one paid call per
 // run — defaulting to the small sfx packaging; fal-ai/stable-audio-25/inpaint
-// is the conv_78f17db8d3f2125ded13e263 one. It needs an ffmpeg on PATH, both
-// to synthesize the AAC source and to convert it. The key is read in-process
-// and never logged: nothing here may route it through a shell pipe or print a
+// is the AAC-source fix's endpoint. It needs an ffmpeg on PATH, both to
+// synthesize the AAC source and to convert it. The key is read in-process and
+// never logged: nothing here may route it through a shell pipe or print a
 // request's headers.
 //
 //	ATELIER_LIVE_FAL_AUDIO_EXTEND=1 go test -run TestLiveFalAudioExtend -v .

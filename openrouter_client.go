@@ -517,9 +517,9 @@ func openRouterChatBody(req ChatRequest, stream bool) map[string]any {
 		// parameters we send (notably response_format json_schema). Without it, a
 		// model whose catalog union advertises structured outputs can still be
 		// routed to a specific provider endpoint that drops response_format, so the
-		// planner's strict-JSON contract silently degrades to free-text
-		// (conv_ae48b36d). Requiring the parameters trades a possible provider
-		// switch for a schema the harness can actually rely on.
+		// planner's strict-JSON contract silently degrades to free-text.
+		// Requiring the parameters trades a possible provider switch for a
+		// schema the harness can actually rely on.
 		"provider": map[string]any{"require_parameters": true},
 	}
 	// The OpenAI protocol only includes usage in a stream when the caller opts
@@ -619,7 +619,7 @@ func (client OpenRouterClient) CompleteChat(ctx context.Context, req ChatRequest
 	// json_schema. The provider's explanation rides in the choice content.
 	// Surfacing this as a Go error (rather than a successful-looking completion
 	// carrying Reason:"error") lets the harness mark the step failed with the
-	// real cause instead of silently moving on. See conv_d404742b: a planner
+	// real cause instead of silently moving on. In one recorded turn, a planner
 	// call came back finish_reason:"error" and the harness treated it as a
 	// completed-but-empty plan, producing zero images and no diagnostics.
 	if choice.FinishReason == "error" {

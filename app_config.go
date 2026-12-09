@@ -379,10 +379,10 @@ type ConfigLocalProviders struct {
 // transcodes it to 16 kHz mono once, cuts it into that-many-minute segments
 // with one ffmpeg pass, transcribes each chunk under its own timeout, and
 // stitches the cues back together with offset timestamps — the full-file run's
-// VAD behaves differently on long inputs (conv_863887f9cfcfc746ee9b7a4c: it
-// decodes the silent gaps and hallucinates instead of the quiet speech), and
-// short clips do not. Needs local ffmpeg; without it, or when the clip can't
-// be measured, the runner falls back to the single pass.
+// VAD behaves differently on long inputs (it decodes the silent gaps and
+// hallucinates instead of the quiet speech), and short clips do not. Needs
+// local ffmpeg; without it, or when the clip can't be measured, the runner
+// falls back to the single pass.
 type ConfigLocalWhisper struct {
 	Binary       string `json:"binary,omitempty"`
 	Model        string `json:"model,omitempty"`

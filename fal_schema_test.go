@@ -44,10 +44,9 @@ func TestParseModelInputSchemaNesting(t *testing.T) {
 // TestParseModelInputSchemaRequired pins the required-list capture against the
 // real luma/agent/ray/v3.2/reframe doc (captured 2026-11-21): its input
 // declares prompt beside video_url/aspect_ratio as REQUIRED — the demand the
-// prompt-less reframe body violated three rounds running
-// (conv_def985b24422d39a7410f722). enable_safety_checker declares a default
-// and must carry it through, since unfillableRequiredInputs skips
-// defaulted properties.
+// prompt-less reframe body violated three rounds running. enable_safety_checker
+// declares a default and must carry it through, since unfillableRequiredInputs
+// skips defaulted properties.
 func TestParseModelInputSchemaRequired(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "fal-schemas", "luma-agent-ray-v3.2-reframe.json"))
 	if err != nil {
@@ -139,12 +138,12 @@ func TestParseModelInputSchemaMaxItems(t *testing.T) {
 	}
 }
 
-// TestToSchemaPropertyUnwrapsNullableArrayUnion is the regression for
-// conv_9bbf4d6894859debe3430fdb: fal declares optional array fields as
-// anyOf:[{type:array, items:{...}}, {type:null}] with no top-level "type". Before
-// the unwrap, the property parsed as an empty scalar and the resolver dropped the
-// attached image with "has no source-image input". The concrete array branch
-// must surface so coerceImages builds the list fal's runtime requires.
+// TestToSchemaPropertyUnwrapsNullableArrayUnion is the regression for a
+// recorded failure: fal declares optional array fields as anyOf:[{type:array,
+// items:{...}}, {type:null}] with no top-level "type". Before the unwrap, the
+// property parsed as an empty scalar and the resolver dropped the attached
+// image with "has no source-image input". The concrete array branch must
+// surface so coerceImages builds the list fal's runtime requires.
 func TestToSchemaPropertyUnwrapsNullableArrayUnion(t *testing.T) {
 	doc := `{"components":{"schemas":{"XInput":{"type":"object","properties":{
 		"image_urls":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}]}
@@ -342,9 +341,9 @@ func TestToSchemaPropertyUnwrapsOneOf(t *testing.T) {
 // deterministic when a doc declares more than one. The Kling o3/pro doc also
 // declares KlingV3ComboElementInput (a nested-element sub-schema with no
 // image_urls); a plain first-match map scan picked either nondeterministically,
-// so conv_9bbf4d6894859debe3430fdb intermittently resolved against the helper
-// schema and dropped the attached image. The parser must pick the *Input with
-// the most properties (the top-level request input).
+// so one recorded turn intermittently resolved against the helper schema and
+// dropped the attached image. The parser must pick the *Input with the most
+// properties (the top-level request input).
 func TestParseModelInputSchemaPicksPrimaryInput(t *testing.T) {
 	doc := `{"components":{"schemas":{
 		"KlingV3ComboElementInput":{"type":"object","properties":{"frontal_image_url":{"type":"string"},"voice_id":{"type":"string"}}},
@@ -364,9 +363,9 @@ func TestParseModelInputSchemaPicksPrimaryInput(t *testing.T) {
 }
 
 // TestParseModelInputSchemaKlingO3ProImageUrlsIsArray is the end-to-end
-// regression for conv_9bbf4d6894859debe3430fdb against the real cached fal
-// schema: image_urls must parse as schemaArray so resolveVideoBody sends a list,
-// not the scalar string fal rejects. Skips when the live cache is absent (CI
+// regression for a recorded failure against the real cached fal schema:
+// image_urls must parse as schemaArray so resolveVideoBody sends a list, not
+// the scalar string fal rejects. Skips when the live cache is absent (CI
 // without a fal key), since the synthetic unit tests above cover the shape.
 func TestParseModelInputSchemaKlingO3ProImageUrlsIsArray(t *testing.T) {
 	path := filepath.Join(os.Getenv("HOME"), ".atelier", "schema-cache", "fal-ai_kling-video_o3_pro_reference-to-video.json")
@@ -603,8 +602,8 @@ func TestParseModelInputSchemaSizeUnionWithRef(t *testing.T) {
 // size union, a plain unwrap, and the direct scalar — must copy it onto the
 // parsed property. The body builders consult these bounds before sending a
 // preset enum whose pinned resolution can violate the endpoint's own floor
-// (conv_2d4937338a9bd96d05420e98: the enum-legal "landscape_16_9" resolves to
-// 1024x576 = 589,824 px, under the 655,360-px minimum, and 422s).
+// (the enum-legal "landscape_16_9" resolves to 1024x576 = 589,824 px, under the
+// 655,360-px minimum, and 422s).
 func TestToSchemaPropertyCarriesXFalAreaWindow(t *testing.T) {
 	const window = `"x-fal":{"min_area":655360,"max_area":20000000}`
 	docs := map[string]string{

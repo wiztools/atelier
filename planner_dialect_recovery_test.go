@@ -26,7 +26,7 @@ func registryWithVideoGen(t *testing.T) HarnessToolRegistry {
 	return registry
 }
 
-// TestRecoverBraceShorthandDialect is the regression for conv_ae48b36d52278f08e88e9bee:
+// TestRecoverBraceShorthandDialect is the regression for a recorded failure:
 // gemma-4-31b (OpenRouter, native tools) returned zero tool_calls and wrote the
 // call into content as a curly-brace shorthand with colon-separated kwargs. The
 // call is correct — only the serialization is off — so it must be recovered.
@@ -49,8 +49,8 @@ func TestRecoverBraceShorthandDialect(t *testing.T) {
 	}
 }
 
-// TestRecoverClaudeXMLDialect is the regression for conv_6016bcaee42eaf191fdb62bd:
-// the planner emitted the correct generate_video call in the Anthropic
+// TestRecoverClaudeXMLDialect is the regression for a recorded failure: the
+// planner emitted the correct generate_video call in the Anthropic
 // <function_calls><invoke name=…><parameter…> XML dialect instead of the plan
 // JSON. The call must be recovered from that markup.
 func TestRecoverClaudeXMLDialect(t *testing.T) {
@@ -138,10 +138,10 @@ func TestCanonicalToolNameResolvesExtendVideo(t *testing.T) {
 	}
 }
 
-// TestFormatPlannerResolvesExtendVideoAlias is the regression for
-// conv_01f6031b769a58fe66d13f6a: the planner emitted schema-valid JSON naming a
-// nonexistent extend_video tool. The alias must rewrite it to generate_video so
-// the plan validates instead of exhausting on an unknown-tool rejection.
+// TestFormatPlannerResolvesExtendVideoAlias is the regression for a recorded
+// failure: the planner emitted schema-valid JSON naming a nonexistent
+// extend_video tool. The alias must rewrite it to generate_video so the plan
+// validates instead of exhausting on an unknown-tool rejection.
 func TestFormatPlannerResolvesExtendVideoAlias(t *testing.T) {
 	registry := registryWithVideoGen(t)
 	content := `{"brief":"extend the clip","needsTools":true,"reason":"extend","toolCalls":[{"name":"extend_video","content":"girl keeps running","duration":"3"}]}`

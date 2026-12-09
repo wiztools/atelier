@@ -9,8 +9,8 @@ import (
 // native tool-calling is not wired through the OpenRouter client (openRouterChatBody
 // drops req.Tools and CompleteChat ignores tool_calls), so claiming native support
 // would send neither tools nor a response_format schema — a plain request the model
-// free-forms (conv_ae48b36d). supportsNativeTools must return false for OpenRouter so
-// the planner uses the strict json_schema format path instead.
+// free-forms. supportsNativeTools must return false for OpenRouter so the
+// planner uses the strict json_schema format path instead.
 func TestOpenRouterHarnessAvoidsNativeTools(t *testing.T) {
 	app := NewApp()
 	h := newHarnessEngine(defaultAppConfig(), app)

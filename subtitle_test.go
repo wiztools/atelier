@@ -308,8 +308,8 @@ func TestNewestSubtitleArtifact(t *testing.T) {
 	}
 
 	// The composer's @-mention display form — a leading @ and the truncated
-	// short id (conv_84ff8fa9dea9621f290e31e8: the planner passed it verbatim)
-	// — resolves through the unique prefix match.
+	// short id (the planner passed it verbatim) — resolves through the unique
+	// prefix match.
 	content, extension, err = newestSubtitleArtifact(storage, "convert_subtitles", "conv_sub", "@trc_new")
 	if err != nil {
 		t.Fatalf("newestSubtitleArtifact(@mention) returned error: %v", err)
@@ -339,10 +339,10 @@ func TestNewestSubtitleArtifact(t *testing.T) {
 }
 
 // TestNewestSubtitleArtifactMentionRecarry mirrors the shape a real
-// @-mention produces (conv_84ff8fa9dea9621f290e31e8): the cited artifact
-// re-rides the citing user turn under its original id, so the same id
-// legitimately appears on two turns. Prefix candidates are counted by
-// DISTINCT id — the re-carry must not read as ambiguity.
+// @-mention produces in one recorded conversation: the cited artifact re-rides
+// the citing user turn under its original id, so the same id legitimately
+// appears on two turns. Prefix candidates are counted by DISTINCT id — the
+// re-carry must not read as ambiguity.
 func TestNewestSubtitleArtifactMentionRecarry(t *testing.T) {
 	storage := libraryTestStorage(t)
 	artifacts := filepath.Join(storage.History, "conversations", "2026/10/conv_mention", "artifacts")
@@ -369,7 +369,7 @@ func TestNewestSubtitleArtifactMentionRecarry(t *testing.T) {
 	}
 	// The newest turn re-carrying the cited artifact makes IT the default —
 	// the mention is the strongest recency signal, which is exactly what
-	// would have made conv_84ff8fa9's default path burn the right file.
+	// would have made that conversation's default path burn the right file.
 	content, _, err = newestSubtitleArtifact(storage, "burn_subtitles", "conv_mention", "")
 	if err != nil || content.ArtifactID != "trc_one" {
 		t.Fatalf("default = %s/%v, want trc_one (the cited re-carry on the newest turn)", content.ArtifactID, err)

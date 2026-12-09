@@ -118,9 +118,9 @@ func TestVideoModelSupportsAudio_FalseWhenSchemaMissing(t *testing.T) {
 // TestVideoModelSupportsAudio_RunwareReadsTheIndexAudioTag pins the Runware
 // branch: its video schemas carry no generate_audio toggle, so the capability
 // comes from the public models index, whose "audio" tag marks the packagings
-// that render synchronized audio from the prompt. conv_f20d9814014b5f5204178459
-// is the failure being fixed: with the branch hard-wired false, the planner
-// never learned that MiniMax H3 can voice a line itself, called generate_video
+// that render synchronized audio from the prompt. One recorded conversation is
+// the failure being fixed: with the branch hard-wired false, the planner never
+// learned that MiniMax H3 can voice a line itself, called generate_video
 // without the spoken text, and paid for a separate generate_speech clip the
 // turn then delivered unassembled.
 func TestVideoModelSupportsAudio_RunwareReadsTheIndexAudioTag(t *testing.T) {
@@ -309,7 +309,7 @@ func TestTriagePromptListsAudioTools(t *testing.T) {
 	if !strings.Contains(prompt, "generate_speech, generate_sound, generate_voice, extend_audio, or add_sound_effects tool") {
 		t.Fatalf("audio-mode guidance should name all five audio tools:\n%s", prompt)
 	}
-	// conv_2595b488f3e0d4dc4a856464: a "create tts voice" brief was routed to
+	// In one recorded conversation, a "create tts voice" brief was routed to
 	// text as "not directly executable" and the reply invented a vocal spec
 	// instead of generating the voice. The prompt must split the lookalike
 	// asks: designing a voice is generate_voice's, speaking text is
@@ -323,10 +323,10 @@ func TestTriagePromptListsAudioTools(t *testing.T) {
 	if !strings.Contains(prompt, "sound effects ONTO an attached video") {
 		t.Fatalf("audio-mode guidance should route video sound effects to add_sound_effects:\n%s", prompt)
 	}
-	// conv_a1990c38b8ee9269525a4c0a: a small harness model routed a bare
-	// "extend this clip by 20s" (clip attached) to text mode to ask what the
-	// addition should sound like. The prompt must connect attached clips to
-	// extend_audio and bless the description-less request.
+	// In one recorded conversation a small harness model routed a bare "extend
+	// this clip by 20s" (clip attached) to text mode to ask what the addition
+	// should sound like. The prompt must connect attached clips to extend_audio
+	// and bless the description-less request.
 	if !strings.Contains(prompt, "extend_audio can extend an attached audio clip") {
 		t.Fatalf("attachments line should name extend_audio:\n%s", prompt)
 	}
@@ -372,13 +372,13 @@ func TestTriagePromptRoutesSilencePaddingToPadAudio(t *testing.T) {
 }
 
 // TestTriagePromptBaresVideoExtendAsVideoMode pins the video sibling of the
-// audio-extend guidance above: conv_c9a17b4c860500ddff15984f, a bare "extend
-// this video by 5s" follow-up with no attachment, was routed to text mode
-// because the small harness model reasoned "there is no 'extend_video' tool"
-// — no tool ran, and the primary model claimed in prose that the extension
-// happened. The prompt must teach that generate_video IS the extend tool, that
-// the source clip is fetched from history when not attached, and that the
-// video-mode enumeration itself names extension.
+// audio-extend guidance above: in one recorded turn, a bare "extend this video
+// by 5s" follow-up with no attachment, was routed to text mode because the
+// small harness model reasoned "there is no 'extend_video' tool" — no tool ran,
+// and the primary model claimed in prose that the extension happened. The
+// prompt must teach that generate_video IS the extend tool, that the source
+// clip is fetched from history when not attached, and that the video-mode
+// enumeration itself names extension.
 func TestTriagePromptBaresVideoExtendAsVideoMode(t *testing.T) {
 	registry := newHarnessToolRegistry([]HarnessToolDefinition{videoGenerationToolDefinition(AppConfig{}, false)})
 	prompt := triageSystemPrompt(registry, nil, "/tmp/ws", false)
@@ -417,15 +417,15 @@ func TestTriagePromptExplainsAvailableMediaNote(t *testing.T) {
 	}
 }
 
-// TestTriageChatTurnGroundsHistoryVideoForExtend reproduces the routing half
-// of conv_a90d8a8fec4a33e58e635b37: after an earlier generate_video turn, a
-// bare "Extend this video: ..." follow-up with no attachment was routed to
-// text mode as "feedback on the previous response format" — the routing model
-// had no evidence any video existed (assistant media is stripped from history
-// and generated artifacts never ride back as attachments). resolveTurnMedia's
-// history fallback holds the clip, so triage must surface it as an
-// "[Available media: 1 video]" note on the latest user message while still
-// keeping the bytes out of the routing request.
+// TestTriageChatTurnGroundsHistoryVideoForExtend reproduces the routing half of
+// a recorded failure: after an earlier generate_video turn, a bare "Extend this
+// video: ..." follow-up with no attachment was routed to text mode as "feedback
+// on the previous response format" — the routing model had no evidence any
+// video existed (assistant media is stripped from history and generated
+// artifacts never ride back as attachments). resolveTurnMedia's history
+// fallback holds the clip, so triage must surface it as an "[Available media: 1
+// video]" note on the latest user message while still keeping the bytes out of
+// the routing request.
 func TestTriageChatTurnGroundsHistoryVideoForExtend(t *testing.T) {
 	var requestBodies []string
 	app := NewApp()
@@ -571,7 +571,7 @@ func TestTempVideoFileAsDataURL_RoundTrip(t *testing.T) {
 
 // TestForwardableMediaFromAudioResult asserts a completed generate_audio result
 // contributes a data URL built from its temp file. This is the exact extraction
-// that feeds lip_sync in the conv_047accca scenario.
+// that feeds lip_sync in the recorded scenario.
 func TestForwardableMediaFromAudioResult(t *testing.T) {
 	audio := []byte{0xFF, 0xE0, 0x00, 0x00, 'x'}
 	tmp, err := os.CreateTemp("", "atelier-audio-*.mp3")
@@ -694,14 +694,14 @@ func TestForwardableMediaNewestFirstShadows(t *testing.T) {
 
 // --- Fix #3 integration: the generate_speech → lip_sync composition ---
 //
-// This is the headline regression test for conv_047accca33610598408b8cf8: a
-// planner requests generate_speech then lip_sync in the same round, and lip_sync
-// must see the audio the first call produced. It builds a ToolGateway with fake
-// tool functions (same package, so unexported fields are reachable) and applies
-// the same per-result forward-feed runHarnessToolCalls does, so the composition
+// This is the headline regression test for a recorded failure: a planner
+// requests generate_speech then lip_sync in the same round, and lip_sync must
+// see the audio the first call produced. It builds a ToolGateway with fake tool
+// functions (same package, so unexported fields are reachable) and applies the
+// same per-result forward-feed runHarnessToolCalls does, so the composition
 // itself is exercised end to end without a keychain or network.
 
-// TestGenerateSpeechFeedsLipSyncInSameBatch verifies the conv_047accca scenario:
+// TestGenerateSpeechFeedsLipSyncInSameBatch verifies the recorded scenario:
 // generate_speech produces audio, then lip_sync consumes it without the
 // "requires an attached audio clip" error that previously failed the turn.
 func TestGenerateSpeechFeedsLipSyncInSameBatch(t *testing.T) {
@@ -938,11 +938,11 @@ func TestUserAttachedClipSelectsCloningPath(t *testing.T) {
 
 // TestTriagePromptRoutesTranscriptionToText pins the transcription carve-out
 // in triage's mode guidance: a transcript is a TEXT deliverable gathered by
-// transcribe_audio, never "audio" mode. conv_f70468e4f91ae1dd5ab9ead1 and its
-// successors kept tagging "transcribe this clip with timestamps" as audio mode
-// because the request is phrased about audio — the prompt must say explicitly
-// that analyzing/transcribing an EXISTING clip is text while only GENERATING
-// a new clip is audio.
+// transcribe_audio, never "audio" mode. One conversation and its successors
+// kept tagging "transcribe this clip with timestamps" as audio mode because the
+// request is phrased about audio — the prompt must say explicitly that
+// analyzing/transcribing an EXISTING clip is text while only GENERATING a new
+// clip is audio.
 func TestTriagePromptRoutesTranscriptionToText(t *testing.T) {
 	registry := newHarnessToolRegistry([]HarnessToolDefinition{
 		speechGenerationToolDefinition(false, "fal"),

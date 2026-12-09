@@ -153,11 +153,10 @@ type VideoGenerateRequest struct {
 	// style references) rather than the canvas — the fal resolver withdraws
 	// the gateway's image-derived ratio and sends this instead: reference
 	// models don't inherit orientation from their reference media
-	// (conv_8b8bffd58dcb383ee1cbfeae: a 2752x1536 landscape character sheet
-	// produced a 720x1280 portrait clip when no ratio reached fal and
-	// seedance-2.5's "auto" default ignored the reference). May be "auto" —
-	// the let-the-model-decide sentinel. Tagged json:"-" — internal
-	// provenance, like AspectRatioExplicit.
+	// (a 2752x1536 landscape character sheet produced a 720x1280 portrait clip
+	// when no ratio reached fal and seedance-2.5's "auto" default ignored the
+	// reference). May be "auto" — the let-the-model-decide sentinel. Tagged
+	// json:"-" — internal provenance, like AspectRatioExplicit.
 	ConfigAspectRatio string `json:"-"`
 	// VideoRole mirrors generate_video's useVideoAs ("" / "motion" default,
 	// "reference") so resolveVideoBody can tell reference-video turns from

@@ -54,9 +54,9 @@ func TestFalBillingHintsQuantityForUnit(t *testing.T) {
 	}{
 		{unit: "image", wantQty: 4, wantOK: true},
 		{unit: "Image", wantQty: 4, wantOK: true},
-		// The nano-banana-pro family's plural spelling of the same unit —
-		// conv_a465108a5f7ec78267191163 priced a nano-banana-pro/edit call "?"
-		// before the plural was taught.
+		// The nano-banana-pro family's plural spelling of the same unit — one
+		// recorded turn priced a nano-banana-pro/edit call "?" before the
+		// plural was taught.
 		{unit: "images", wantQty: 4, wantOK: true},
 		{unit: "second", wantQty: 7.5, wantOK: true},
 		{unit: "seconds", wantQty: 7.5, wantOK: true},
@@ -75,8 +75,8 @@ func TestFalBillingHintsQuantityForUnit(t *testing.T) {
 		{unit: "cloned voices", wantQty: 1, wantOK: true},
 		{unit: "cloned voice", wantQty: 1, wantOK: true},
 		// fal's generic per-output unit — seedream v5 returns "units" per
-		// generated image (conv_26ef0c4f), so an image call's count is its
-		// images while every other call bills one per request.
+		// generated image, so an image call's count is its images while every
+		// other call bills one per request.
 		{unit: "units", wantQty: 4, wantOK: true},
 		// Token vocabulary fal's pricing API returns for seedance-2.x: the
 		// unit names how many tokens one billed block covers.
@@ -315,10 +315,10 @@ func TestFalVideoTokenEstimate(t *testing.T) {
 	if got := falVideoTokenEstimate(schema, req, 0, 10); got != 216000 {
 		t.Fatalf("token estimate = %v, want 216000", got)
 	}
-	// The conv_859908bf turn: seedance-2.5 reference-to-video over a 2.25s
-	// source clip, 10.030998s rendered at the 720p default. fal's formula
-	// bills input + output duration: 900 × (2.25 + 10.030998) × 24 =
-	// 265,269.5568 tokens — the estimate this turn used to skip entirely.
+	// The recorded turn: seedance-2.5 reference-to-video over a 2.25s source
+	// clip, 10.030998s rendered at the 720p default. fal's formula bills input
+	// + output duration: 900 × (2.25 + 10.030998) × 24 = 265,269.5568 tokens —
+	// the estimate this turn used to skip entirely.
 	reqWithVideo := req
 	reqWithVideo.Videos = []string{"data:video/mp4;base64,AAAA"}
 	if got := falVideoTokenEstimate(schema, reqWithVideo, 2.25, 10.030998); got != 265269.5568 {
@@ -387,10 +387,10 @@ func TestFalVideoBilledMegapixels(t *testing.T) {
 	schema := &ModelInputSchema{Properties: map[string]SchemaProperty{
 		"num_frames": {Name: "num_frames", Default: float64(121)},
 	}}
-	// The motivating turn (conv_801b5619): ltx-2.3-22b extend over a 1344×768
-	// clip. The rendered output carries 339 frames (243 source + 96 extension),
-	// but the bill is the 121 generated frames — the schema default the request
-	// rode when the planner set no duration knob.
+	// The motivating turn: ltx-2.3-22b extend over a 1344×768 clip. The
+	// rendered output carries 339 frames (243 source + 96 extension), but the
+	// bill is the 121 generated frames — the schema default the request rode
+	// when the planner set no duration knob.
 	extend := VideoGenerateRequest{Prompt: "earthquake", Videos: []string{"data:video/mp4;base64,AAAA"}}
 	if got := falVideoBilledMegapixels(schema, extend, mediasnifftest.MP4WithVideoTrack(1344, 768, 339)); got != 124.895232 {
 		t.Fatalf("extend megapixels = %v, want 124.895232 (1344×768×121/1e6)", got)
@@ -610,8 +610,8 @@ func TestFalPricingCacheFailureNegativeTTL(t *testing.T) {
 	}
 }
 
-// TestFalPricingCachePoisonedBatchFallsBackToSolo is the regression shape of
-// conv_ebcb7dff: a non-endpoint value typed into a Settings model slot rides
+// TestFalPricingCachePoisonedBatchFallsBackToSolo is the regression shape of a
+// recorded turn: a non-endpoint value typed into a Settings model slot rides
 // the configured batch, fal rejects the WHOLE batched pricing request for it,
 // and the speech generation under test priced to zero even though its own
 // endpoint had a good quote ($0.1 per 1000 characters). The cache must fall
@@ -660,8 +660,8 @@ func TestEstimateFalCostMicros(t *testing.T) {
 		t.Fatalf("image estimate = %d, want 12000", got)
 	}
 	// The nano-banana-pro family's plural "images" unit prices identically —
-	// conv_a465108a5f7ec78267191163's turn stamped costUnknown because the
-	// plural fell through every case. 1 image × $0.15.
+	// one recorded turn stamped costUnknown because the plural fell through
+	// every case. 1 image × $0.15.
 	got = estimateFalCostMicros(ctx, cache, client, "key", "fal-ai/nano-banana-pro/edit", nil, falBillingHints{Images: 1, Requests: 1})
 	if got != 150000 {
 		t.Fatalf("nano-banana estimate = %d, want 150000", got)
@@ -683,11 +683,11 @@ func TestEstimateFalCostMicros(t *testing.T) {
 	if got != 1814400 {
 		t.Fatalf("discounted token estimate = %d, want 1814400", got)
 	}
-	// The conv_859908bf bill, end to end: a seedance-2.5 reference-to-video
-	// turn over a 2.25s source clip that rendered 10.030998s at the 720p
-	// default — 265,269.5568 tokens at $0.0214/1000, ×0.6 video-reference
-	// discount = $3.406061. Before this pricing path existed the turn reported
-	// only the text-model's $0.000067.
+	// The recorded bill, end to end: a seedance-2.5 reference-to-video turn
+	// over a 2.25s source clip that rendered 10.030998s at the 720p default —
+	// 265,269.5568 tokens at $0.0214/1000, ×0.6 video-reference discount =
+	// $3.406061. Before this pricing path existed the turn reported only the
+	// text-model's $0.000067.
 	schema := &ModelInputSchema{Properties: map[string]SchemaProperty{
 		"resolution":   {Name: "resolution", Enum: []string{"480p", "720p", "1080p"}, Default: "720p"},
 		"aspect_ratio": {Name: "aspect_ratio", Enum: []string{"auto", "16:9", "9:16"}, Default: "auto"},
@@ -699,10 +699,10 @@ func TestEstimateFalCostMicros(t *testing.T) {
 		PriceMultiplier: falVideoReferenceDiscount("bytedance/seedance-2.5/reference-to-video"),
 	})
 	if got != 3406061 {
-		t.Fatalf("conv_859908bf estimate = %d, want 3406061", got)
+		t.Fatalf("recorded-turn estimate = %d, want 3406061", got)
 	}
-	// Unit-billed: seedream v5 prices "units" per generated image
-	// (conv_26ef0c4f) — 1 unit × $0.0675 = $0.0675.
+	// Unit-billed: seedream v5 prices "units" per generated image — 1 unit ×
+	// $0.0675 = $0.0675.
 	got = estimateFalCostMicros(ctx, cache, client, "key", "bytedance/seedream/v5/pro/edit", nil, falBillingHints{Images: 1, Requests: 1})
 	if got != 67500 {
 		t.Fatalf("unit-billed estimate = %d, want 67500", got)
@@ -712,26 +712,26 @@ func TestEstimateFalCostMicros(t *testing.T) {
 	if got != 6000 {
 		t.Fatalf("character-billed estimate = %d, want 6000", got)
 	}
-	// Voice design (the conv_1a989138830e7eaa29f6c429 bill): fal prices the
-	// endpoint per "cloned voices" — $3 per designed voice, one per call —
-	// so a design with the 91-character default preview prices a flat $3.00
-	// whatever the preview says. While the unit was unknown the turn stamped
-	// costUnknown and rendered "est. ?".
+	// Voice design (the recorded bill): fal prices the endpoint per "cloned
+	// voices" — $3 per designed voice, one per call — so a design with the
+	// 91-character default preview prices a flat $3.00 whatever the preview
+	// says. While the unit was unknown the turn stamped costUnknown and
+	// rendered "est. ?".
 	got = estimateFalCostMicros(ctx, cache, client, "key", "fal-ai/minimax/voice-design", nil, falBillingHints{Requests: 1, Characters: 91})
 	if got != 3000000 {
 		t.Fatalf("voice-design estimate = %d, want 3000000", got)
 	}
-	// Per-second sound generation (the conv_a3fecc876e6360a50ed6e8b5 bill): the
-	// elevenlabs sound-effects model rendered a 3s clip at $0.002/s = $0.006 —
-	// before the audio path carried a Seconds hint the turn read "?" for it.
+	// Per-second sound generation (the recorded bill): the elevenlabs
+	// sound-effects model rendered a 3s clip at $0.002/s = $0.006 — before the
+	// audio path carried a Seconds hint the turn read "?" for it.
 	got = estimateFalCostMicros(ctx, cache, client, "key", "fal-ai/elevenlabs/sound-effects/v2", nil, falBillingHints{Seconds: 3, Requests: 1})
 	if got != 6000 {
 		t.Fatalf("per-second audio estimate = %d, want 6000", got)
 	}
-	// Per-minute lipsync (the conv_d5a03dfe20e5225352212c2b bill): sync-lipsync
-	// v2 prices per minute of output video — the turn's 0.875s rendered clip
-	// is 0.875/60 min × $3 = $0.04375. Before the minutes unit was taught the
-	// estimate priced to zero and the activity stamped costUnknown.
+	// Per-minute lipsync (the recorded bill): sync-lipsync v2 prices per minute
+	// of output video — the turn's 0.875s rendered clip is 0.875/60 min × $3 =
+	// $0.04375. Before the minutes unit was taught the estimate priced to zero
+	// and the activity stamped costUnknown.
 	got = estimateFalCostMicros(ctx, cache, client, "key", "fal-ai/sync-lipsync/v2", nil, falBillingHints{Requests: 1, Seconds: 0.875})
 	if got != 43750 {
 		t.Fatalf("per-minute lipsync estimate = %d, want 43750", got)
@@ -778,7 +778,7 @@ func TestFalVideoBilledSeconds(t *testing.T) {
 // audio's data-URL duration stands in when the container won't parse, and
 // neither measurable means not-ok — the cost is skipped rather than guessed.
 func TestFalLipsyncBillingSeconds(t *testing.T) {
-	// Container wins: the conv_d5a03dfe turn's 0.875s output.
+	// Container wins: the recorded turn's 0.875s output.
 	if got, ok := falLipsyncBillingSeconds(mediasnifftest.MP4WithDuration(0, 1000, 875), "data:audio/mp4;base64,AAAA"); !ok || got != 0.875 {
 		t.Fatalf("lipsync billed seconds = (%v, %v), want (0.875, true) from the container", got, ok)
 	}
@@ -799,12 +799,12 @@ func TestFalLipsyncBillingSeconds(t *testing.T) {
 }
 
 // TestFalBillsWholeMinutes pins the whole-minute rule the elevenlabs voice
-// changer bills by. conv_8a298a46840d3419c906c462: two change_voice turns over
-// a 10.144s source recorded $0.05072 each — 10.144/60 of fal's $0.30/min —
-// while fal's dashboard charged $0.30 for the request, one full minute. The
-// flag rides the endpoint alone (lipsync's per-minute quote stays pro rata),
-// the length rounds the way fal documents its per-minute audio billing, and
-// the estimate lands on the whole minute.
+// changer bills by. In one recorded conversation, two change_voice turns over a
+// 10.144s source recorded $0.05072 each — 10.144/60 of fal's $0.30/min — while
+// fal's dashboard charged $0.30 for the request, one full minute. The flag
+// rides the endpoint alone (lipsync's per-minute quote stays pro rata), the
+// length rounds the way fal documents its per-minute audio billing, and the
+// estimate lands on the whole minute.
 func TestFalBillsWholeMinutes(t *testing.T) {
 	// The rule is the endpoint's, not the unit's: fal's own comparison
 	// prices a 10s Lipsync 2 Pro clip at roughly $0.83 against $5/min.
@@ -859,7 +859,7 @@ func TestFalBillsWholeMinutes(t *testing.T) {
 	// What the same turn recorded before the rule: the fractional minute.
 	hints.WholeMinutes = false
 	if got := estimateFalCostMicros(ctx, cache, client, "key", defaultFalVoiceChangerModel, nil, hints); got != 50720 {
-		t.Errorf("a 10.144s voice change at a fractional minute = %d micros, want the 50720 conv_8a298a46840d3419c906c462 recorded", got)
+		t.Errorf("a 10.144s voice change at a fractional minute = %d micros, want the 50720 one recorded conversation was billed", got)
 	}
 	// Lipsync keeps its pro-rata minute: the call site's own expression
 	// (falBillsWholeMinutes on the model it prices) leaves the quote alone.
@@ -903,10 +903,10 @@ func TestConfiguredFalEndpointIDs(t *testing.T) {
 // TestGatewayGenerateVideoPricesTokenBilledModel drives the real GenerateVideo
 // gateway closure against a mocked fal (schema + queue + download + pricing)
 // and pins the stamped CostMicros for a token-billed model. This is the
-// regression shape of conv_c9a17b4c860500ddff15984f: a seedance-2.0
-// image-to-video turn where the planner emitted neither duration nor
-// resolution — the estimate must now come from the schema-default tier
-// ("720p") and the rendered clip's own container duration.
+// regression shape of a recorded turn: a seedance-2.0 image-to-video turn where
+// the planner emitted neither duration nor resolution — the estimate must now
+// come from the schema-default tier ("720p") and the rendered clip's own
+// container duration.
 func TestGatewayGenerateVideoPricesTokenBilledModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -981,7 +981,7 @@ func TestGatewayGenerateVideoPricesTokenBilledModel(t *testing.T) {
 }
 
 // TestGatewayGenerateVideoPricesTokenBilledVideoSourceTurn is the regression
-// shape of conv_859908bf: a seedance-2.5 reference-to-video turn over an
+// shape of the recorded turn: a seedance-2.5 reference-to-video turn over an
 // attached 2.25s source clip that rendered 10.030998s at the 720p default.
 // fal's token formula bills input_video_duration + output_duration, and the
 // model page multiplies the price by 0.6 when video references ride: 900 ×
@@ -1146,11 +1146,10 @@ func TestGatewayGenerateVideoPricesMegapixelBilledModel(t *testing.T) {
 // TestGatewayGenerateLipsyncPricesMinuteBilledModel drives the real
 // GenerateLipsync gateway closure against a mocked fal (schema + CDN upload +
 // queue + download + pricing) and pins the stamped CostMicros for a
-// per-minute-billed model. This is the regression shape of
-// conv_d5a03dfe20e5225352212c2b: a sync-lipsync/v2 call over a 0.84s audio
-// clip that rendered 0.875s of video — the estimate must come from the
-// rendered clip's own container duration, and before the minutes unit was
-// taught the turn stamped costUnknown.
+// per-minute-billed model. This is the regression shape of the recorded turn: a
+// sync-lipsync/v2 call over a 0.84s audio clip that rendered 0.875s of video —
+// the estimate must come from the rendered clip's own container duration, and
+// before the minutes unit was taught the turn stamped costUnknown.
 func TestGatewayGenerateLipsyncPricesMinuteBilledModel(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -1718,14 +1717,14 @@ func TestFalBillsRequestedDuration(t *testing.T) {
 }
 
 // TestGatewayGenerateVideoPricesTieredReferenceToVideo is the regression shape
-// of conv_3e8e49c2839590e100f5128c: a minimax/h3-max/reference-to-video turn
-// the planner sent with neither duration nor resolution, so the configured
-// defaults rode — 10s at 1080p — and the model rendered a 10.144s container.
-// fal bills that turn $0.16/s × the REQUESTED 10s = $1.60; the ledger recorded
-// $0.5072, the pricing API's 480p base rate × the rendered container, because
-// the quote is a base price that billing scales by resolution. The estimate
-// now rides the tier the request actually sent and the duration it asked for,
-// and fal's own charge replaces it as soon as billing has posted the event.
+// of a recorded turn: a minimax/h3-max/reference-to-video turn the planner sent
+// with neither duration nor resolution, so the configured defaults rode — 10s
+// at 1080p — and the model rendered a 10.144s container. fal bills that turn
+// $0.16/s × the REQUESTED 10s = $1.60; the ledger recorded $0.5072, the pricing
+// API's 480p base rate × the rendered container, because the quote is a base
+// price that billing scales by resolution. The estimate now rides the tier the
+// request actually sent and the duration it asked for, and fal's own charge
+// replaces it as soon as billing has posted the event.
 func TestGatewayGenerateVideoPricesTieredReferenceToVideo(t *testing.T) {
 	// Minimal h3-max reference-to-video-shaped input schema: the dials the
 	// resolver maps (duration, resolution with fal's uppercase enum, the

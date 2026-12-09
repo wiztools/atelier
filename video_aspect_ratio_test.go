@@ -14,28 +14,28 @@ import (
 
 // === Reference-guided aspect ratio + the "auto" sentinel ===
 //
-// conv_8b8bffd58dcb383ee1cbfeae: a 2752x1536 (16:9 landscape) character sheet
+// In one recorded conversation, a 2752x1536 (16:9 landscape) character sheet
 // attached to bytedance/seedance-2.5/reference-to-video produced a 720x1280
 // (9:16 portrait) clip. The gateway correctly derived "16:9" from the image,
 // but resolveVideoBody's source-present gate dropped every non-explicit ratio
-// on the assumption that sourced models inherit the source media's
-// orientation — reference models don't. Their reference images are guidance
-// (prompt-addressed @ImageN arrays), so fal ran seedance's aspect_ratio
-// default "auto", which ignored the reference and went portrait.
+// on the assumption that sourced models inherit the source media's orientation
+// — reference models don't. Their reference images are guidance
+// (prompt-addressed @ImageN arrays), so fal ran seedance's aspect_ratio default
+// "auto", which ignored the reference and went portrait.
 //
 // The fix distinguishes guidance from canvas by the model's schema-declared
 // input: reference-style inputs (image_urls, reference_image_urls, video_urls
 // — plural, prompt-addressed, or self-described @ImageN/@VideoN) get the
 // CONFIGURED default sent (the user's standing preference, never the
 // reference image's shape); frame inputs (image_url and friends), extends,
-// and motion control keep the inherit rule (conv_26cc3f515d6d645b316763cb).
-// "auto" joins the vocabulary as the let-the-model-decide sentinel, dropping
-// silently where a model's enum lacks it.
+// and motion control keep the inherit rule. "auto" joins the vocabulary as the
+// let-the-model-decide sentinel, dropping silently where a model's enum lacks
+// it.
 
 // TestResolveVideoBodyReferenceImageSendsConfiguredRatio is the direct
-// regression for conv_8b8bffd58dcb383ee1cbfeae: a reference-style model
-// (seedance-2.5's image_urls array) with an attached image and no explicit
-// ratio must SEND the configured default instead of withholding it.
+// regression for a recorded failure: a reference-style model (seedance-2.5's
+// image_urls array) with an attached image and no explicit ratio must SEND the
+// configured default instead of withholding it.
 func TestResolveVideoBodyReferenceImageSendsConfiguredRatio(t *testing.T) {
 	body, notices, _, _ := resolveVideoBody(loadSchema(t, "seedance-2.5-reference-to-video"),
 		VideoGenerateRequest{
@@ -173,10 +173,10 @@ func TestResolveVideoBodyReferenceImageNoAspectInput(t *testing.T) {
 }
 
 // TestResolveVideoBodyFrameImageStillInheritsOrientation pins the inherit
-// rule for true frame inputs (conv_26cc3f515d6d645b316763cb): seedance-2.0
-// image-to-video declares a scalar image_url ("the starting frame image"), so
-// neither the configured default nor the sentinel may be stamped onto the
-// request — the output continues the attached frame.
+// rule for true frame inputs (seedance-2.0 image-to-video declares a scalar
+// image_url ("the starting frame image"), so neither the configured default nor
+// the sentinel may be stamped onto the request — the output continues the
+// attached frame.
 func TestResolveVideoBodyFrameImageStillInheritsOrientation(t *testing.T) {
 	for _, config := range []string{"16:9", "auto"} {
 		body, notices, _, _ := resolveVideoBody(loadSchema(t, "seedance-2.0-image-to-video"),
@@ -322,13 +322,13 @@ func TestIsAutoAspectRatio(t *testing.T) {
 	}
 }
 
-// TestHarnessReferenceImageSendsConfiguredVideoRatio replays
-// conv_8b8bffd58dcb383ee1cbfeae end to end: a character-sheet image attached
-// to a turn whose video-image model is seedance-2.5 reference-to-video, the
-// planner emitting no aspectRatio, and Settings at 16:9. The fal submission
-// must carry aspect_ratio "16:9" (the configured default) alongside the
-// reference image — not run seedance's "auto" default that ignored the
-// landscape reference and produced a portrait clip.
+// TestHarnessReferenceImageSendsConfiguredVideoRatio replays the recorded turn
+// end to end: a character-sheet image attached to a turn whose video-image
+// model is seedance-2.5 reference-to-video, the planner emitting no
+// aspectRatio, and Settings at 16:9. The fal submission must carry aspect_ratio
+// "16:9" (the configured default) alongside the reference image — not run
+// seedance's "auto" default that ignored the landscape reference and produced a
+// portrait clip.
 func TestHarnessReferenceImageSendsConfiguredVideoRatio(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

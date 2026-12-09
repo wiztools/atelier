@@ -10,12 +10,12 @@ import (
 
 // === Fix 1: lip_sync force-hosts media ===
 //
-// conv_b54423f43ab17a060948e74f (and the two before it) failed at lip_sync
-// with a deterministic fal 500 "downstream_service_error" because sync-lipsync
-// v3 rejects inline data:image URIs at the downstream layer. resolveMediaURL
-// kept small images inline (≤1 MB), so the data URI reached fal unmodified.
-// resolveMediaURLHosted force-uploads every payload regardless of size. These
-// tests mirror the existing resolveMediaURL tests (fal_client_test.go:711+).
+// Three recorded conversations in a row failed at lip_sync with a deterministic
+// fal 500 "downstream_service_error" because sync-lipsync v3 rejects inline
+// data:image URIs at the downstream layer. resolveMediaURL kept small images
+// inline (≤1 MB), so the data URI reached fal unmodified. resolveMediaURLHosted
+// force-uploads every payload regardless of size. These tests mirror the
+// existing resolveMediaURL tests (fal_client_test.go:711+).
 
 // TestResolveMediaURLHostedUploadsSmallPayload is the headline regression: a
 // small payload that resolveMediaURL would keep inline is uploaded by the
@@ -95,8 +95,8 @@ func newPlannerRegistry(audioCapable bool) HarnessToolRegistry {
 
 // TestPlannerMediaRoutingGuidancePresentWhenCapable asserts the routing rule
 // appears in BOTH planner prompt variants when the video model is audio-capable
-// — the gap behind conv_b54423f43ab17a060948e74f, where triage routed correctly
-// but the planner ignored it and ran generate_speech + lip_sync.
+// — the gap behind those turns, where triage routed correctly but the planner
+// ignored it and ran generate_speech + lip_sync.
 func TestPlannerMediaRoutingGuidancePresentWhenCapable(t *testing.T) {
 	engine := newHarnessEngine(defaultAppConfig())
 	registry := newPlannerRegistry(true)
@@ -215,13 +215,13 @@ func TestPlannerMediaRoutingGuidanceCarvesPadAudioOutOfLengthRule(t *testing.T) 
 	}
 }
 
-// TestPlannerMediaRoutingGuidanceIncludesExtendNote is the regression for
-// conv_b387ee0cf745e471d71e3207: triage routed the extend turn correctly, but
-// the planner hallucinated a nonexistent extend_video tool in native tool mode
-// (names are not enum-locked there) until the planning loop gave up. The extend
-// note must reach BOTH planner prompt variants whenever generate_video is
-// offered — including a non-audio-capable video model, which is exactly the
-// registry shape where the narration rule stays out.
+// TestPlannerMediaRoutingGuidanceIncludesExtendNote is the regression for a
+// recorded failure: triage routed the extend turn correctly, but the planner
+// hallucinated a nonexistent extend_video tool in native tool mode (names are
+// not enum-locked there) until the planning loop gave up. The extend note must
+// reach BOTH planner prompt variants whenever generate_video is offered —
+// including a non-audio-capable video model, which is exactly the registry
+// shape where the narration rule stays out.
 func TestPlannerMediaRoutingGuidanceIncludesExtendNote(t *testing.T) {
 	engine := newHarnessEngine(defaultAppConfig())
 	req := ChatRequest{Messages: []ChatMessage{{Role: "user", Content: "extend this video by 7s"}}}
@@ -245,12 +245,12 @@ func TestPlannerMediaRoutingGuidanceIncludesExtendNote(t *testing.T) {
 	}
 }
 
-// TestPlannerMediaRoutingGuidanceIncludesDurationNote is the regression for
-// conv_9639d9f6dbc3c6be9c09bc05: the user asked for "a 3s video", the planner
-// dropped the length entirely (no duration param, not even prose), and the
-// executor filled the gap with the configured default — a clip three times
-// the requested length. A stated length must ride the call's duration
-// parameter, and the note rides every length-taking generation tool.
+// TestPlannerMediaRoutingGuidanceIncludesDurationNote is the regression for a
+// recorded failure: the user asked for "a 3s video", the planner dropped the
+// length entirely (no duration param, not even prose), and the executor filled
+// the gap with the configured default — a clip three times the requested
+// length. A stated length must ride the call's duration parameter, and the note
+// rides every length-taking generation tool.
 func TestPlannerMediaRoutingGuidanceIncludesDurationNote(t *testing.T) {
 	got := plannerMediaRoutingGuidance(newPlannerRegistry(false))
 	if !strings.Contains(got, "Clip length is a parameter, not prose") {
@@ -267,14 +267,13 @@ func TestPlannerMediaRoutingGuidanceIncludesDurationNote(t *testing.T) {
 	}
 }
 
-// TestPlannerMediaRoutingGuidanceIncludesKeyframesNote is the regression for
-// conv_3bf4561b7c7dbb19316e2936: triage routed the turn as a two-frame
-// transition, but the planner authored the generate_video call without
-// imageRole — only prompt prose — and the executor's default diagnosis sent
-// both frames as loose reference media, so the paid clip's ending was never
-// anchored to the frame the user named as the end. A transition is a
-// structured role like the duration: it must ride the call, and the note
-// rides generate_video only.
+// TestPlannerMediaRoutingGuidanceIncludesKeyframesNote is the regression for a
+// recorded failure: triage routed the turn as a two-frame transition, but the
+// planner authored the generate_video call without imageRole — only prompt
+// prose — and the executor's default diagnosis sent both frames as loose
+// reference media, so the paid clip's ending was never anchored to the frame
+// the user named as the end. A transition is a structured role like the
+// duration: it must ride the call, and the note rides generate_video only.
 func TestPlannerMediaRoutingGuidanceIncludesKeyframesNote(t *testing.T) {
 	got := plannerMediaRoutingGuidance(newPlannerRegistry(false))
 	if !strings.Contains(got, "A start→end transition is a parameter, not prose") {
@@ -291,13 +290,13 @@ func TestPlannerMediaRoutingGuidanceIncludesKeyframesNote(t *testing.T) {
 	}
 }
 
-// TestPlannerMediaRoutingGuidancePromptCompletenessRule pins the
-// conv_f20d9814014b5f5204178459 rule: the user asked for "no lip movement",
-// the planner read it as a tool-choice reason, and the generate_video prompt
-// it wrote never mentioned lips — the constraint died in the rewrite on a paid
-// generation. The note must ride whenever ANY prompt-authored generation tool
-// is offered (the loss is the same everywhere) and stay out of a registry
-// with only exact-parameter tools.
+// TestPlannerMediaRoutingGuidancePromptCompletenessRule pins the rule a
+// recorded turn exposed: the user asked for "no lip movement", the planner read
+// it as a tool-choice reason, and the generate_video prompt it wrote never
+// mentioned lips — the constraint died in the rewrite on a paid generation. The
+// note must ride whenever ANY prompt-authored generation tool is offered (the
+// loss is the same everywhere) and stay out of a registry with only
+// exact-parameter tools.
 func TestPlannerMediaRoutingGuidancePromptCompletenessRule(t *testing.T) {
 	for _, registry := range []HarnessToolRegistry{
 		newPlannerRegistry(false),
@@ -330,12 +329,12 @@ func TestPlannerMediaRoutingGuidancePromptCompletenessRule(t *testing.T) {
 }
 
 // TestPlannerMediaRoutingGuidanceConstraintRetryRule pins the generation-
-// constraint retry note (conv_2d4937338a9bd96d05420e98): a generate_image 422
-// naming the model's output-area window came back with a planning round still
+// constraint retry note, from one recorded turn: a generate_image 422 naming
+// the model's output-area window came back with a planning round still
 // available and the planner apologized instead of resending the call with
 // explicit width/height inside the named range. The note rides the same
-// registry gate as the media-routing notes — present whenever a generation
-// tool is offered, absent from a non-media registry.
+// registry gate as the media-routing notes — present whenever a generation tool
+// is offered, absent from a non-media registry.
 func TestPlannerMediaRoutingGuidanceConstraintRetryRule(t *testing.T) {
 	if got := plannerMediaRoutingGuidance(newPlannerRegistry(false)); !strings.Contains(got, "Generation constraint failures") {
 		t.Fatalf("guidance must teach the constraint retry when generate_video is offered, got %q", got)

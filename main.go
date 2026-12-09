@@ -54,8 +54,8 @@ func artifactHandler(w http.ResponseWriter, r *http.Request) {
 // WebKit can decode an image between two of them, fail on the truncated data,
 // and keep the transparent result in its memory cache: every later use of that
 // URL then draws nothing, though the file is intact and fully loaded (a comic
-// page whose art the assets panel had already loaded opened empty —
-// conv_f93b7d3a6968948c441aa875). Images only: audio and video must stream.
+// page whose art the assets panel had already loaded opened empty). Images
+// only: audio and video must stream.
 type wholeBodyWriter struct {
 	http.ResponseWriter
 }

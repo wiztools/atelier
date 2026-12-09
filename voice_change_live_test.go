@@ -79,7 +79,7 @@ func TestLiveFalVoiceChangerPricing(t *testing.T) {
 	// The estimate end to end at the live rate, through the hints the gateway
 	// builds (WholeMinutes from falBillsWholeMinutes): the endpoint bills
 	// whole minutes, so a three-second source prices one full minute — the
-	// $0.30 fal's dashboard charged for conv_8a298a46840d3419c906c462's 10.1s
+	// $0.30 fal's dashboard charged for one recorded conversation's 10.1s
 	// source, against the $0.05 the fractional minute estimated.
 	hints := falBillingHints{Requests: 1, Seconds: 3, WholeMinutes: falBillsWholeMinutes(endpoint)}
 	micros := estimateFalCostMicros(ctx, cache, client, apiKey, endpoint, []string{endpoint}, hints)
@@ -116,9 +116,9 @@ func TestLiveFalVoiceChangerPricing(t *testing.T) {
 // MP3 from a 2.50s source, with the 21-name voice list read from the live
 // schema. The key could not read billing (HTTP 403), and the estimate that
 // run recorded — $0.0125, 2.5s as a fraction of a minute — understated the
-// bill: fal's dashboard charged $0.30 that day for the 10.144s source of
-// conv_8a298a46840d3419c906c462, a whole minute — the same minute this
-// test's ~3s conversion falls in.
+// bill: fal's dashboard charged $0.30 that day for the 10.144s source of one
+// recorded conversation, a whole minute — the same minute this test's ~3s
+// conversion falls in.
 //
 // The key is read in-process and never logged: nothing here may route it
 // through a shell pipe or print a request's headers.

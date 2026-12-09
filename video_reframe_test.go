@@ -105,8 +105,8 @@ func TestReframeVideoToolDefaultsAndMapping(t *testing.T) {
 // ride: the call's Content (where applyKwargs lands both prompt= and
 // content= kwargs) forwards as the request's Prompt, and the param schema
 // advertises prompt so tools-array planners can emit it — the channel whose
-// absence left conv_def985b24422d39a7410f722's planner narrating a fix it
-// could not express.
+// absence left one recorded conversation's planner narrating a fix it could not
+// express.
 func TestReframeVideoToolForwardsPrompt(t *testing.T) {
 	props, ok := videoReframeParamSchema()["properties"].(map[string]any)
 	if !ok || props["prompt"] == nil {
@@ -319,8 +319,7 @@ func TestResolveVideoReframeBody(t *testing.T) {
 
 // lumaReframeSchema parses the pinned luma/agent/ray/v3.2/reframe fixture —
 // the real endpoint whose schema declares prompt beside video_url/aspect_ratio
-// as REQUIRED and whose bare prompt-less body 422ed three rounds running
-// (conv_def985b24422d39a7410f722).
+// as REQUIRED and whose bare prompt-less body 422ed three rounds running.
 func lumaReframeSchema(t *testing.T) *ModelInputSchema {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "fal-schemas", "luma-agent-ray-v3.2-reframe.json"))
@@ -337,12 +336,12 @@ func lumaReframeSchema(t *testing.T) *ModelInputSchema {
 // TestResolveVideoReframeBodyPrompt pins the prompt contract: an authored
 // prompt binds where the schema declares the input; an endpoint that REQUIRES
 // one without an authored prompt gets the generic keep-the-scene steering
-// line under a notice (the runware SFX rule — conv_def985b24422d39a7410f722,
-// where the prompt-less body failed at fal three rounds in a row because the
-// planner had no channel to fix it); an optional prompt stays absent when
-// unauthored; a schema with no prompt input ignores an authored one with a
-// notice; and the legacy nil-schema fallback passes an authored prompt
-// through under the default field name.
+// line under a notice (the runware SFX rule — in one recorded turn the
+// prompt-less body failed at fal three rounds in a row because the planner had
+// no channel to fix it); an optional prompt stays absent when unauthored; a
+// schema with no prompt input ignores an authored one with a notice; and the
+// legacy nil-schema fallback passes an authored prompt through under the
+// default field name.
 func TestResolveVideoReframeBodyPrompt(t *testing.T) {
 	schema := videoReframeSchema(nil, nil)
 	schema.Properties["prompt"] = SchemaProperty{Name: "prompt", Kind: schemaScalar}
@@ -482,13 +481,13 @@ func TestResolveVideoReframeBodyLumaFixture(t *testing.T) {
 }
 
 // TestResolveVideoReframeBodyDurationWindow pins the pre-submit length guard
-// (conv_9f06e02c84054ee6d96045e3: a 10.144s clip rode into
-// luma/agent/ray/v3.2/reframe, whose video_url description reads "must be 10
-// seconds or less", and came back as a field-less fal 422 "input_value_error"
-// nothing could act on): a clip past the video input's own documented window
-// refuses before the submit naming split_video, exactly at the cap passes,
-// a clip under a documented floor refuses, and a model whose description
-// names no window sends regardless of length (the endpoint judges it).
+// (a 10.144s clip rode into luma/agent/ray/v3.2/reframe, whose video_url
+// description reads "must be 10 seconds or less", and came back as a field-less
+// fal 422 "input_value_error" nothing could act on): a clip past the video
+// input's own documented window refuses before the submit naming split_video,
+// exactly at the cap passes, a clip under a documented floor refuses, and a
+// model whose description names no window sends regardless of length (the
+// endpoint judges it).
 func TestResolveVideoReframeBodyDurationWindow(t *testing.T) {
 	t.Run("over the documented cap refuses naming split_video", func(t *testing.T) {
 		_, _, err := resolveVideoReframeBody(lumaReframeSchema(t),

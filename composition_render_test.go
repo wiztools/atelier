@@ -1163,11 +1163,11 @@ func TestCompositionRenderGraphsOnRealFFmpeg(t *testing.T) {
 		{"single clip", renderTestDoc(renderTestClip("c1", refA, 0, 3, nil)), compositionRenderOptions{}, true, 0, true},
 		{"cut with silent peer", cutWithSilent(), compositionRenderOptions{}, true, 0, true},
 		{"dissolve with crossfade", dissolveDoc(), compositionRenderOptions{}, true, 0, true},
-		// The conv_0ffd6212 shape: a cut junction (concat) ahead of a dissolve
+		// The recorded shape: a cut junction (concat) ahead of a dissolve
 		// junction (xfade). ffmpeg 9's concat junction outputs a 1/1000000
 		// timebase link while the incoming clip chain runs at 1/fps, and xfade
-		// refuses the mismatch — the settb stages on every junction-bound
-		// chain are what let this graph configure.
+		// refuses the mismatch — the settb stages on every junction-bound chain
+		// are what let this graph configure.
 		{"cut before dissolve", renderTestDoc(renderTestClip("c1", refA, 0, 3, nil), renderTestClip("c2", refB, 0, 3, dissolve), renderTestClip("c3", refA, 0, 3, nil)), compositionRenderOptions{}, true, 0, true},
 		{"wipe transition", renderTestDoc(renderTestClip("c1", refA, 0, 3, &CompositionTransition{Kind: "wipeleft", Seconds: 1}), renderTestClip("c2", refB, 0, 3, nil)), compositionRenderOptions{}, true, 0, true},
 		{"lanes with ducks", withLanes(), compositionRenderOptions{}, true, 0, true},

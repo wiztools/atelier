@@ -9,13 +9,13 @@ import (
 // Recovering what a weak planner drops from a generate_video call. The
 // planner authors the paid call, but it is not the only record of what the
 // user asked for: triage's toolTask is the harness's own routing note, and
-// the user's message is the request itself. conv_efa4b078cd9a24df88d76203
-// lost both the stated length and the whole brief in one call — triage wrote
+// the user's message is the request itself. One recorded conversation lost both
+// the stated length and the whole brief in one call — triage wrote
 // duration:"6", the planner (google/gemma-4-31b-it) sent no duration and a
-// generic "seamless transition" sentence in place of a beat-by-beat brief,
-// the executor filled the length with the configured 10s, and the reply
-// described beats the paid clip was never asked for. The keyframe-role
-// recovery (triageNamesKeyframes) is the same family.
+// generic "seamless transition" sentence in place of a beat-by-beat brief, the
+// executor filled the length with the configured 10s, and the reply described
+// beats the paid clip was never asked for. The keyframe-role recovery
+// (triageNamesKeyframes) is the same family.
 
 // triageDurationPattern reads the contract spelling the triage prompt teaches
 // ("duration:\"6\"", "duration: 8", "\"duration\":\"5s\"", "duration=4.5").
@@ -50,8 +50,8 @@ const (
 	// sentence carried about one word in twenty.
 	briefRestoreMaxRecall = 0.2
 	// briefRestoreMaxChars bounds what the restore may send: Kling o1's
-	// 2500-character prompt cap is the smallest known (conv_51b85fd58d6818d38b3fe5aa),
-	// and a brief past it is one the planner was right to condense.
+	// 2500-character prompt cap is the smallest known, and a brief past it is
+	// one the planner was right to condense.
 	briefRestoreMaxChars = 2500
 )
 

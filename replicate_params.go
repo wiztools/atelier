@@ -300,9 +300,8 @@ func resolveReplicateVideoInput(schema *ModelInputSchema, req VideoGenerateReque
 	if aspect := strings.TrimSpace(req.AspectRatio); aspect != "" {
 		// Image-to-video derives orientation from the source frame and an
 		// extend from the source clip, so a config/detected default is
-		// redundant and conflicting (the fal-side rule, conv_26cc3f515d6d645b);
-		// only an explicit planner request overrides it. Text-to-video always
-		// sends the ratio.
+		// redundant and conflicting (the fal-side rule); only an explicit
+		// planner request overrides it. Text-to-video always sends the ratio.
 		if (len(sourceImages) > 0 || len(sourceVideos) > 0) && !req.AspectRatioExplicit {
 			// skip — inherit the source media's orientation
 		} else if path, prop, ok := findNative(schema, ov, "replicate-video", req.Model, "aspectRatio"); ok {
@@ -387,9 +386,9 @@ func resolveReplicateVideoInput(schema *ModelInputSchema, req VideoGenerateReque
 			// The image is the request's whole purpose — the gateway routes
 			// image-to-video slots here — and every field is nullable, so
 			// Replicate accepts the prediction and the model fails server-side
-			// with a confusing native-input complaint (conv_d5f5177320da74a0ce3caebb:
-			// wan 2.7's first_frame before its synonym landed). The
-			// upscale/restyle resolvers hold the same line for their sources.
+			// with a confusing native-input complaint (wan 2.7's first_frame
+			// before its synonym landed). The upscale/restyle resolvers hold
+			// the same line for their sources.
 			return nil, notices, diagnostics, fmt.Errorf(
 				"the selected model %q has no source-image input to animate from; pick a different image-to-video model in Settings → Models",
 				req.Model)

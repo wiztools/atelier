@@ -390,7 +390,7 @@ func TestVoiceChangeToolValidate(t *testing.T) {
 	}
 	// Machine/TTS voice IDs (32-char hex HeyGen/Fish Audio IDs, designed
 	// ttv-voice-* IDs, snake_case MiniMax IDs) are caught before spending a 422
-	// at fal and steered back to generate_speech (conv_37c5d32918863ddc832b170e).
+	// at fal and steered back to generate_speech.
 	for _, id := range []string{
 		"aa9746e325ff46d482a54fe5bc87890f",
 		"abcdefabcdefabcdefabcdefabcdefab",
@@ -845,7 +845,7 @@ func TestHarnessChangesVoiceViaFal(t *testing.T) {
 	// The ledger: fal attribution, the change-voice command, and the
 	// whole-minute estimate over the source's own 2 seconds — the voice
 	// changer bills full minutes, so 2s is one minute at $0.3, not $0.01
-	// (conv_8a298a46840d3419c906c462: $0.05072 recorded against fal's $0.30).
+	// ($0.05072 recorded against fal's $0.30).
 	activity := persistedToolActivity(t, config)
 	if activity["name"] != voiceChangerToolName || activity["provider"] != "fal" || activity["mediaKind"] != "audio" {
 		t.Fatalf("activity = %+v, want change_voice on fal producing audio", activity)

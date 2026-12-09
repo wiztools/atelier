@@ -4,7 +4,7 @@
 // (org.matroska.mkv) declares no MIME tag, so WebKit hands the composer an
 // EMPTY file.type; a type-only check routed an attached MKV to the image
 // reader, the backend silently dropped the non-image payload, and the turn
-// shipped text-only ("Please provide the file" — conv_d3e32280). The extension
+// shipped text-only ("Please provide the file"). The extension
 // decides when it names a container, mirroring the staged-upload allowlists in
 // Go's media_upload.go; the type decides for anonymous pasted bytes with no
 // usable name. Nothing here validates bytes: the backend sniffs the content at
@@ -131,7 +131,7 @@ export const composerAcceptAttribute =
 // dropAcceptsFile is the composer drop's admission test, the drop-side twin of
 // the picker's accept list: containers ride mediaKindForFile (extension first —
 // an .mkv carries no MIME on macOS, and the filter that predates it turned such
-// a drop into a silent no-op, conv_d3e32280), subtitles and documents ride
+// a drop into a silent no-op), subtitles and documents ride
 // their extension-first mimes, and images ride the MIME type (macOS types them
 // reliably, and readFileAsAttachment's readImageFile fallthrough is the reader
 // the picker's image/* accept entry feeds). The image branch was dropped when

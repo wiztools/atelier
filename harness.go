@@ -51,11 +51,10 @@ const (
 // their post-training can parrot the "next protocol step" instead of
 // answering: google/gemma-4-31b-it replied {"action": "generate_video",
 // "action_input": ...} on 3 of its 13 video turns
-// (conv_829b7b19a758bd413eaf7a13, conv_92326645ac847c43aecda18d,
-// conv_fb75bbe88bb754644f71f55a) — an action-record dialect Atelier never
-// showed it, with tool params in a shape no Atelier call uses. The
-// instruction names the exact shape so pattern-matching models recognize it
-// as forbidden rather than infer it as expected.
+// (in three recorded conversations) — an action-record dialect Atelier never
+// showed it, with tool params in a shape no Atelier call uses. The instruction
+// names the exact shape so pattern-matching models recognize it as forbidden
+// rather than infer it as expected.
 const toolEvidenceSystemNote = "Atelier ran workspace tools for this turn. Their observations appear at the end of the conversation. Treat them as evidence: report failures honestly and do not claim an action succeeded unless an observation shows it. You cannot call tools yourself, and your reply must be plain prose for the user — never JSON, a tool call, or an action record such as {\"action\": ..., \"action_input\": ...}: the tools have already run, so describe their outcome in words. If the user asked for an action that no observation confirms, say plainly that it was not completed. A tool observation's \"notices\" field holds authoritative caveats that are shown to the user verbatim; account for their meaning (never claim a dropped capability succeeded) but do not quote them."
 
 const invalidPlanSystemNote = "Atelier could not produce a valid tool plan for this turn, so no tools ran. You cannot call tools or execute commands. Do not run commands, paste commands as if executed, or claim any tool action succeeded. If the user asked for a tool action, report plainly that it could not be completed."
@@ -109,8 +108,8 @@ type HarnessPreparedTurn struct {
 	// then delivers a code-authored decline note to the final model (and a
 	// deterministic blockquote fallback), instead of letting a small model
 	// hallucinate a "queued / rendering shortly" confirmation for media that was
-	// never generated (conv_20a0df2b2db9b4e9ea5a1ad9). MediaGenMode carries the
-	// responseMode so the notes can name the media kind.
+	// never generated. MediaGenMode carries the responseMode so the notes can
+	// name the media kind.
 	MediaGenUnavailable bool
 	MediaGenMode        string
 	// VoiceChangeUnavailable records that triage routed the turn as a voice
@@ -202,9 +201,8 @@ type HarnessToolCall struct {
 	// @img_y" puts the mention second even though the words call it the start.
 	// The planner, which sees the @-spelling in the message but not the slot
 	// bytes, names the opening frame here instead of letting slot order decide
-	// (conv_0f9cc90f61402bae64acf707: the end frame rode the attachment slot and
-	// the generated clip ran the transformation backwards). Planner-only, like
-	// ImageRole.
+	// (the end frame rode the attachment slot and the generated clip ran the
+	// transformation backwards). Planner-only, like ImageRole.
 	OpeningFrame string `json:"openingFrame,omitempty"`
 	// FaceFrom is an optional lip_sync input choosing which attached face
 	// drives the sync when both an image and a video are attached: "video"
@@ -586,13 +584,13 @@ func (h *HarnessEngine) RunChatStream(ctx context.Context, requestID string, req
 	// Video/audio generation has no text-only path either: the media can only
 	// come from a generate_* tool call. When triage leaves tools off but the
 	// registry carries the matching tool, that is a mis-read of the toolset, not
-	// a capability gap (conv_50e4aaae3af7ef150ec5c48a: triage claimed "the
-	// specific tool for extending a video clip is not available" while
-	// generate_video sat in the registry, and the final model then narrated a
-	// 2-second extension that never ran). The registry is the deterministic
-	// source, so force the planner on and let the media actually get made.
-	// When the tool is genuinely absent the decision stands and the
-	// MediaGenUnavailable note below carries the decline instead.
+	// a capability gap (triage claimed "the specific tool for extending a video
+	// clip is not available" while generate_video sat in the registry, and the
+	// final model then narrated a 2-second extension that never ran). The
+	// registry is the deterministic source, so force the planner on and let the
+	// media actually get made. When the tool is genuinely absent the decision
+	// stands and the MediaGenUnavailable note below carries the decline
+	// instead.
 	if !voiceChangeUnavailable && isGenerationMode(decision.ResponseMode) && decision.ResponseMode != "image" && !decision.NeedsTools &&
 		generationToolAvailable(h.toolRegistry(), decision.ResponseMode) {
 		decision.NeedsTools = true
@@ -708,13 +706,12 @@ func (h *HarnessEngine) RunChatStream(ctx context.Context, requestID string, req
 	// A generation-mode turn (image/video/audio) that exhausted the planner
 	// without ever emitting a valid tool call produces no media. A chat model
 	// cannot stand in for the missing artifact, and a weak one may hallucinate
-	// executable-looking content (e.g. a dalle.text2im JSON stub, see
-	// conv_930b7b065de90e53087acd24); bypass the final model and emit a
-	// deterministic harness-voiced notice instead. This only fires when no tool
-	// ran at all — once media exists, the normal caption path takes over. The
-	// reason propagates via result.Reason onto the saved turn and evaluation
-	// step (run.Loop.StopReason is set to "final" downstream, like every
-	// completed turn).
+	// executable-looking content (e.g. a dalle.text2im JSON stub); bypass the
+	// final model and emit a deterministic harness-voiced notice instead. This
+	// only fires when no tool ran at all — once media exists, the normal
+	// caption path takes over. The reason propagates via result.Reason onto the
+	// saved turn and evaluation step (run.Loop.StopReason is set to "final"
+	// downstream, like every completed turn).
 	var result finalResponseAttempt
 	var err error
 	if isGenerationMode(decision.ResponseMode) && len(preparation.ToolResults) == 0 && len(preparation.PlanValidationErrors) > 0 {
@@ -994,10 +991,10 @@ var toolErrorRemediationRules = []toolErrorRemediationRule{
 // toolErrorRemediationNotice extracts actionable remedies from failed tool
 // errors and formats them as blockquote lines. The final model already sees the
 // raw error as evidence, but it may paraphrase the remedy into something vague
-// — conv_8d9de0162061c9ff35cf3b8e turned fal's "Exhausted balance. Top up your
-// balance at fal.ai/dashboard/billing" into "account limitations" — so the
-// remedy is also appended verbatim. A remedy the model's answer already
-// carries is skipped, and repeated identical failures yield one line.
+// — one recorded reply turned fal's "Exhausted balance. Top up your balance at
+// fal.ai/dashboard/billing" into "account limitations" — so the remedy is also
+// appended verbatim. A remedy the model's answer already carries is skipped,
+// and repeated identical failures yield one line.
 func toolErrorRemediationNotice(results []HarnessToolResult, assistantContent string) string {
 	answer := strings.ToLower(assistantContent)
 	emitted := map[string]bool{}
@@ -1431,9 +1428,9 @@ func latestAttachedVideosForTurn(req ChatRequest, storage ConfigStorage) []strin
 // media first — this turn's attachments, then @-mentioned assets (direct
 // attachments before mentions, in mention order) — with the history fallback
 // gated across kinds. Two rules keep a stale artifact from changing the
-// generate_video mode (conv_150c5923a5c31be0cda40397: "Animate the image"
-// silently picked up a model-generated video from four turns earlier and
-// routed to motion control instead of image-to-video):
+// generate_video mode ("Animate the image" silently picked up a model-generated
+// video from four turns earlier and routed to motion control instead of
+// image-to-video):
 //
 //   - When neither an image nor a video is explicit, history backfills
 //     exactly one of the two — the kind of the most recent image-or-video
@@ -1609,11 +1606,11 @@ func (h *HarnessEngine) supportsNativeTools(ctx context.Context, baseURL string,
 		// openRouterChatBody sends no "tools" and CompleteChat reads no
 		// tool_calls. Claiming native support here would take the planner down a
 		// path that sends neither tool specs nor a response_format schema, so the
-		// model free-forms the call in content (conv_ae48b36d: a tools-capable
-		// Gemma emitted `call:generate_video{…}`). Returning false routes
-		// OpenRouter through the strict json_schema format path instead, which the
-		// client does send and which OpenRouter honors (require_parameters pins
-		// routing to an endpoint that supports it).
+		// model free-forms the call in content (a tools-capable Gemma emitted
+		// `call:generate_video{…}`). Returning false routes OpenRouter through
+		// the strict json_schema format path instead, which the client does
+		// send and which OpenRouter honors (require_parameters pins routing to
+		// an endpoint that supports it).
 		return false
 	default:
 		return false
@@ -1944,11 +1941,11 @@ type harnessTurnContext struct {
 	// are deterministic capabilities — but the skill selector is skipped:
 	// selection is another harness-model JSON judgment, and trusting the same
 	// model that just failed a simpler one compounds the failure instead of
-	// informing the planner (conv_b8581c45e97098773e5bd238: a failed triage
-	// let the selector match the knowledged skill, whose kc instructions
-	// produced a spurious permission prompt for a poem explanation). An
-	// explicitly referenced skill is unaffected — it short-circuits triage
-	// entirely, so TriageFailed is never set alongside ExplicitSkill.
+	// informing the planner (a failed triage let the selector match the
+	// knowledged skill, whose kc instructions produced a spurious permission
+	// prompt for a poem explanation). An explicitly referenced skill is
+	// unaffected — it short-circuits triage entirely, so TriageFailed is never
+	// set alongside ExplicitSkill.
 	TriageFailed bool
 	// Harness is the resolved model+provider for the skill-selection and
 	// planning calls, carried as a unit so neither can drift from the other.
@@ -2176,10 +2173,10 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 	}
 	// A skill selected for a generation turn (image/video/audio) is workflow
 	// guidance that cannot help a built-in generation tool call and can derail
-	// the planner (conv_473c1357). Its body is suppressed for the planner
-	// prompt in that case, but the selection is still recorded above so the
-	// choice is visible in telemetry. Annotate the reason so the suppression is
-	// diagnosable rather than silent.
+	// the planner. Its body is suppressed for the planner prompt in that case,
+	// but the selection is still recorded above so the choice is visible in
+	// telemetry. Annotate the reason so the suppression is diagnosable rather
+	// than silent.
 	if skillDecision != nil && skillDecision.Selected && loadedSkill != nil &&
 		!skillGuidesPlanner(loadedSkill, turn.ResponseMode, turn.ExplicitSkill != nil) {
 		note := fmt.Sprintf("skill body suppressed for %q mode: generation is a built-in tool, not a workflow", turn.ResponseMode)
@@ -2211,11 +2208,11 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 	// (media bytes never enter model context by design) and can reason itself
 	// out of calling an attachment-dependent tool — e.g. deciding lip_sync's
 	// required audio+video "weren't provided" even though the user attached
-	// both. See conv_dc0c0433ceb1b84826cec959: triage routed to lip_sync, but
-	// the planner made no call because it couldn't see the attachments. The
-	// turn's resolved media slots ride along too — the available-media note
-	// grounds bare "extend this video" follow-ups on the fail-safe path where
-	// triage never ran, with the same slots the executed tools will consume.
+	// both. In one recorded turn, triage routed to lip_sync, but the planner
+	// made no call because it couldn't see the attachments. The turn's resolved
+	// media slots ride along too — the available-media note grounds bare
+	// "extend this video" follow-ups on the fail-safe path where triage never
+	// ran, with the same slots the executed tools will consume.
 	messages := messagesWithAttachmentNotes(req.Messages, turnMediaSlots{
 		images:       turn.AttachedImages,
 		videos:       turn.AttachedVideos,
@@ -2281,9 +2278,9 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 		// any other validation error) gives the planner a chance to emit the
 		// required call instead of silently breaking the loop with zero output.
 		// This only applies before any tool has run: once a generation tool has
-		// produced output, the planner may legitimately close the loop. See
-		// conv_7832ea8b: the planner returned needsTools:false for an image turn,
-		// the loop broke, and no image was generated.
+		// produced output, the planner may legitimately close the loop. In one
+		// recorded turn, the planner returned needsTools:false for an image
+		// turn, the loop broke, and no image was generated.
 		if msg := generationModeRequiresToolCall(turn.ResponseMode, plan, prepared.ToolResults); msg != "" {
 			validationErrors = append(validationErrors, msg)
 		} else if msg := triageTaskRequiresToolCall(turn.ToolTask, plan, prepared.ToolResults, registry); msg != "" && !triageTaskCorrected {
@@ -2347,9 +2344,9 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 		// media on the original turn takes precedence — generated media only
 		// fills an empty slot, so an attached clip is never shadowed. This
 		// makes generate_speech (round 1) → lip_sync (round 2) work, the exact
-		// composition that failed in conv_047accca33610598408b8cf8.
-		// turn.VoiceReference is deliberately excluded: the cloning path must
-		// stay pinned to the user's own clip, never a generated one.
+		// composition that failed in one recorded turn. turn.VoiceReference is
+		// deliberately excluded: the cloning path must stay pinned to the
+		// user's own clip, never a generated one.
 		if len(turn.AttachedAudios) == 0 && strings.TrimSpace(batch.GeneratedAudio) != "" {
 			turn.AttachedAudios = []string{batch.GeneratedAudio}
 		}
@@ -2365,18 +2362,18 @@ func (h *HarnessEngine) prepareChatTurnLoop(ctx context.Context, requestID, conv
 		turn.TranscriptFiles = append(turn.TranscriptFiles, transcriptFilesFromResults(results)...)
 
 		// Refresh the budget when the round itself spent it: an all-failed
-		// round needs the planner's retry (conv_51b85fd6818d38b3fe5aa), and a
+		// round needs the planner's retry (as one recorded turn showed), and a
 		// round whose generation ran longer than the whole budget leaves the
 		// same shape — the loop would stop right here, and a chained call
 		// (replace_audio under the new clip, lip_sync, a screenshot of it)
 		// would never run. The final model cannot call tools, so the assembly
-		// lands on the user as homework (conv_f20d9814014b5f5204178459: a
-		// six-minute video generation spent the budget, the loop closed after
-		// round 1, and the reply told the user to combine the video and the
-		// voice themselves). The forward-feed slots are the signal: generated
-		// media is exactly what a later round consumes. harnessChatMaxSteps
-		// still bounds the loop, and a round that delivered plain evidence
-		// keeps today's semantics (stop; the final model answers from it).
+		// lands on the user as homework (a six-minute video generation spent
+		// the budget, the loop closed after round 1, and the reply told the
+		// user to combine the video and the voice themselves). The forward-feed
+		// slots are the signal: generated media is exactly what a later round
+		// consumes. harnessChatMaxSteps still bounds the loop, and a round that
+		// delivered plain evidence keeps today's semantics (stop; the final
+		// model answers from it).
 		if allToolCallsFailed(results) || batch.deliveredGeneratedMedia() {
 			deadline = time.Now().Add(harnessChatMaxWallTime)
 		}
@@ -2448,9 +2445,9 @@ func planParseFailed(validationErrors []string) bool {
 // toolTask written as call syntax), the correction is emphatic about format:
 // name the observed wrong dialects and demand only the JSON object. A vague
 // "not a valid plan" leaves a weak model free to repeat the same dialect, so
-// the parse-failure path forbids it explicitly. See conv_85c18bae: the planner
-// emitted `tool_code` + `print(generate_image(...))` for three rounds despite
-// corrections, because the correction never said "no code, only JSON".
+// the parse-failure path forbids it explicitly. In one recorded turn, the
+// planner emitted `tool_code` + `print(generate_image(...))` for three rounds
+// despite corrections, because the correction never said "no code, only JSON".
 //
 // A truncation indicator (the response hit the output token limit) takes
 // precedence over the format message: a truncated response may have started as
@@ -2523,10 +2520,10 @@ func parseNativePlannerResponse(completion ChatCompletionResult, registry Harnes
 	// content as a "code execution" dialect (Gemini's ```tool_code /
 	// print(default_api.generate_image(...))```) instead of populating the
 	// tool_calls field — recover them from the content. Without this the native
-	// path sees "no tools needed" and the turn produces nothing. See
-	// conv_f1afe11a / conv_4a956051: gemini-2.5-flash (which advertises the
-	// "tools" capability, so the harness uses native tool-calling) emitted
-	// tool_code in content for every planning round.
+	// path sees "no tools needed" and the turn produces nothing. In two
+	// recorded conversations, gemini-2.5-flash (which advertises the "tools"
+	// capability, so the harness uses native tool-calling) emitted tool_code in
+	// content for every planning round.
 	if len(calls) == 0 {
 		if recovered := toolCodeDialectToToolCalls(completion.Content, registry); len(recovered) > 0 {
 			calls = recovered
@@ -2587,21 +2584,20 @@ func mapNativeToolCalls(calls []ToolCall) ([]HarnessToolCall, []string) {
 // to both planner prompt variants. It mirrors the triage narration-routing hint
 // (triage.go) but is addressed to the planner — the model that actually selects
 // tools. The triage hint alone is insufficient because toolTask is non-binding
-// guidance a weak planner can override (see conv_b54423f43ab17a060948e74f:
-// triage routed to generate_video, the planner ran generate_speech + lip_sync
-// anyway). Restating the rule at the planning layer, where the tool choice is
-// made, closes that gap. It also tells the planner to fall back to the
-// audio-capable generate_video path if a lip_sync call fails, so a single tool
-// failure does not sink the turn when an alternative exists. The narration note
-// is empty when the configured video model cannot produce audio — in that case
-// the generate_speech + lip_sync chain is the correct path and no rule is
-// needed. The extend note mirrors the triage prompt's "there is no separate
-// extend_video tool" teaching and rides whenever generate_video is offered,
-// audio-capable or not: conv_b387ee0cf745e471d71e3207 had triage route
-// correctly, but the planner (native tool mode, so names are not enum-locked)
-// hallucinated extend_video three times — the audio-sibling extend_audio in the
-// catalog primes that name — and the turn exhausted its planning attempts
-// without any tool running. The duration note (conv_9639d9f6dbc3c6be9c09bc05)
+// guidance a weak planner can override (triage routed to generate_video, the
+// planner ran generate_speech + lip_sync anyway). Restating the rule at the
+// planning layer, where the tool choice is made, closes that gap. It also tells
+// the planner to fall back to the audio-capable generate_video path if a
+// lip_sync call fails, so a single tool failure does not sink the turn when an
+// alternative exists. The narration note is empty when the configured video
+// model cannot produce audio — in that case the generate_speech + lip_sync
+// chain is the correct path and no rule is needed. The extend note mirrors the
+// triage prompt's "there is no separate extend_video tool" teaching and rides
+// whenever generate_video is offered, audio-capable or not: in one recorded
+// conversation triage routed correctly, but the planner (native tool mode, so
+// names are not enum-locked) hallucinated extend_video three times — the
+// audio-sibling extend_audio in the catalog primes that name — and the turn
+// exhausted its planning attempts without any tool running. The duration note
 // rides whenever any length-taking generation tool is offered: a user-stated
 // length is a structured parameter, not prompt prose, and one that the planner
 // drops entirely is silently replaced by the configured default.
@@ -2613,7 +2609,7 @@ func plannerMediaRoutingGuidance(registry HarnessToolRegistry) string {
 	if _, ok := registry.Get("generate_video"); ok {
 		notes = append(notes, "Video extends: when the user asks to extend, continue, or lengthen an attached or recent video, call generate_video — content describes the ADDED segment, duration is the seconds to add, and the attached or most recent video is continued automatically (there is no separate extend_video tool). Never emit a tool name outside the ones listed for you: a plan corrected for an unknown tool name is invalid input, not a failed execution — re-emit the call with the listed tool instead of reporting failure.")
 	}
-	// conv_3bf4561b7c7dbb19316e2936: triage routed the turn as a two-frame
+	// In one recorded conversation, triage routed the turn as a two-frame
 	// transition, but the planner authored the generate_video call without
 	// imageRole — only prompt prose and an aspect ratio — and the executor's
 	// default diagnosis sent both frames as loose reference media, so the paid
@@ -2623,7 +2619,7 @@ func plannerMediaRoutingGuidance(registry HarnessToolRegistry) string {
 	if _, ok := registry.Get("generate_video"); ok {
 		notes = append(notes, "A start→end transition is a parameter, not prose: when the user supplies or names two images as the clip's first and last frames (\"start frame … end frame\", \"animate from @x to @y\"), pass imageRole:\"keyframes\" on the generate_video call — and openingFrame:\"second\" when the @-mentioned start frame resolves second (images resolve attached files first, then @-mentions). Without the flag both images ride as loose style/character references and the clip's ending is not anchored to the end frame.")
 	}
-	// conv_2d4937338a9bd96d05420e98: a generate_image 422 naming the model's
+	// In one recorded conversation, a generate_image 422 naming the model's
 	// output-area window ("Output area must be 655360 to 20000000 pixels ...
 	// Got 1024x576") came back with a retry still available, and the planner
 	// gave up and apologized instead of resending with explicit width/height
@@ -2634,8 +2630,8 @@ func plannerMediaRoutingGuidance(registry HarnessToolRegistry) string {
 	if hasImage || hasVideo {
 		notes = append(notes, "Generation constraint failures: when generate_image or generate_video fails with an error naming a parameter window — output pixel area, aspect ratio, width/height, or duration — resend the SAME call once with its parameters adjusted inside the stated window (an output-area error is fixed by explicit width and height inside the named range, e.g. 1280x720 for a 16:9 shape) before reporting failure. Report the failure to the final model only if the adjusted retry fails too.")
 	}
-	// conv_f20d9814014b5f5204178459: the user asked for "no lip movement",
-	// the planner read it as a reason to skip lip_sync, and the generate_video
+	// In one recorded conversation, the user asked for "no lip movement", the
+	// planner read it as a reason to skip lip_sync, and the generate_video
 	// prompt it wrote never mentioned lips — the constraint died in the
 	// rewrite, on a $1.30 clip. The rule is stated once for every tool whose
 	// prompt the planner authors, because the loss is the same everywhere: the
@@ -2646,7 +2642,7 @@ func plannerMediaRoutingGuidance(registry HarnessToolRegistry) string {
 			break
 		}
 	}
-	// conv_9639d9f6dbc3c6be9c09bc05: the user asked for "a 3s video", the
+	// In one recorded conversation, the user asked for "a 3s video", the
 	// planner expressed every camera direction in the prompt but dropped the
 	// length entirely — no duration param, not even prose — and the executor
 	// filled the gap with the configured default (10s), so the clip rendered
@@ -2666,7 +2662,7 @@ func plannerMediaRoutingGuidance(registry HarnessToolRegistry) string {
 	// length-taking tool whose duration is a finished total rather than the
 	// stated length, and the conversion needs the clip's length — which the
 	// attachment note now states. The rule is restated at the slot the generic
-	// one occupies, the way the narration hint is (conv_b54423f43ab17a060948e74f).
+	// one occupies, the way the narration hint is.
 	if _, ok := registry.Get("pad_audio"); ok {
 		notes = append(notes, "pad_audio's duration is a TOTAL, not the stated length: it is the finished length after padding. When the user asks to ADD silence (\"add 2s of silence at the end\", \"add 3 more seconds\"), duration is the attached recording's current length plus the amount — the attachment note states that length (\"1 audio clip (4.376s)\") — so \"add 2s\" on a 4.376s recording is duration:\"6.376\", never duration:\"2\". Only a request that names the total (\"pad this to 5 seconds\") passes its number through unchanged.")
 	}
@@ -2692,13 +2688,13 @@ var promptAuthoredGenerationTools = []string{
 // tool call (generate_image/generate_video/generate_speech/generate_sound) — a
 // SKILL.md cannot
 // help and can only confuse the planner, since its workflow steps are
-// irrelevant to generation. See conv_473c1357: the skill selector picked
+// irrelevant to generation. In one recorded turn, the skill selector picked
 // `mediabunny` (a browser audio/video metadata library) for an image-generation
 // turn; its body was injected into the planner, which then decided no tool call
-// was needed and produced zero images. Suppressing the body for generation modes
-// keeps the planner on the tool path while still recording that a skill was
-// considered. A skill explicitly named by the user (userRequested) always guides
-// the planner — the user overrode the routing on purpose.
+// was needed and produced zero images. Suppressing the body for generation
+// modes keeps the planner on the tool path while still recording that a skill
+// was considered. A skill explicitly named by the user (userRequested) always
+// guides the planner — the user overrode the routing on purpose.
 func skillGuidesPlanner(skill *LoadedSkill, responseMode string, userRequested bool) bool {
 	if skill == nil {
 		return false
@@ -2736,7 +2732,7 @@ func isGenerationMode(responseMode string) bool {
 // generate_speech/generate_sound OR transcribe_audio. The point is only that a
 // media-mode turn triaged to tools
 // must not be declined outright before anything has run — the planner
-// contradicting that routing is a defect. See conv_7832ea8b: the planner
+// contradicting that routing is a defect. In one recorded turn, the planner
 // returned needsTools:false for an image turn, the loop broke, and no image was
 // generated.
 func generationModeRequiresToolCall(responseMode string, plan HarnessToolPlan, priorResults []HarnessToolResult) string {
@@ -2758,7 +2754,7 @@ func generationModeRequiresToolCall(responseMode string, plan HarnessToolPlan, p
 // generationModeRequiresToolCall: when triage routed the turn to tools and its
 // toolTask names a registry tool, a plan that emits no tool call is
 // contradicting the routing, not legitimately declining it.
-// conv_536c4186a526032430fdda6d: triage wrote toolTask "extract_audio" for an
+// In one recorded conversation, triage wrote toolTask "extract_audio" for an
 // "Extract audio from this." ask, and the planner closed the loop with zero
 // calls — its brief claimed "the tool call extract_audio was already requested
 // by the triage and is being executed", misreading the routing REQUEST as an
@@ -2768,8 +2764,8 @@ func generationModeRequiresToolCall(responseMode string, plan HarnessToolPlan, p
 // modes keep their own guard and exhaustion path (the caller only reaches this
 // when that guard stayed silent); fail-safe triage and explicit-skill turns
 // carry no toolTask, so their empty task never matches. Like the generation
-// guard, a plan that already carries calls needs no correction, and once a
-// tool has run this turn the planner may legitimately close the loop.
+// guard, a plan that already carries calls needs no correction, and once a tool
+// has run this turn the planner may legitimately close the loop.
 func triageTaskRequiresToolCall(toolTask string, plan HarnessToolPlan, priorResults []HarnessToolResult, registry HarnessToolRegistry) string {
 	task := strings.ToLower(strings.TrimSpace(toolTask))
 	if task == "" || len(plan.ToolCalls) > 0 || len(priorResults) > 0 {
@@ -3025,11 +3021,11 @@ func harnessToolPlanSchema(registry HarnessToolRegistry) map[string]any {
 						// declared but this grammar never freed: only the call
 						// struct and the kwarg dialect carried them, so a
 						// format-schema planner could not express any of them.
-						// conv_842f67a84cf687ac2f828eff: the user asked for an
-						// 8s sound clip, the planner wrote "duration 8s" into the
-						// prompt prose because duration had no slot here, the
-						// configured "auto" sent nothing, and the endpoint chose
-						// 3s. Across the recorded history a format-schema
+						// In one recorded conversation, the user asked for an
+						// 8s sound clip, the planner wrote "duration 8s" into
+						// the prompt prose because duration had no slot here,
+						// the configured "auto" sent nothing, and the endpoint
+						// chose 3s. Across the recorded history a format-schema
 						// planner put a duration on 0 of 94 length-taking calls
 						// against 123 of 149 in native mode, and every
 						// duration-loss turn behind the planner note and
@@ -3037,16 +3033,17 @@ func harnessToolPlanSchema(registry HarnessToolRegistry) map[string]any {
 						// duration/resolution/fps are the generation dials
 						// (generate_video, generate_sound, extend_audio;
 						// resolution also generate_image and the video
-						// transforms); negativePrompt/style/lyrics/direction the
-						// prompt-adjacent steering; loop the seamless-loop
-						// request; imageRole/openingFrame/useVideoAs/source/
-						// faceFrom the source-role selectors; generateAudio and
-						// cloneVoice the pointer toggles (a strict-mode null is
-						// "unset", which is why both are pointers); model the
-						// per-call endpoint override the tool descriptions name
-						// (extend_audio's vocal models). Per-tool validated like
-						// every entry here — the grammar only frees them. env is
-						// the one call field deliberately left out: see
+						// transforms); negativePrompt/style/lyrics/direction
+						// the prompt-adjacent steering; loop the seamless-loop
+						// request;
+						// imageRole/openingFrame/useVideoAs/source/faceFrom the
+						// source-role selectors; generateAudio and cloneVoice
+						// the pointer toggles (a strict-mode null is "unset",
+						// which is why both are pointers); model the per-call
+						// endpoint override the tool descriptions name
+						// (extend_audio's vocal models). Per-tool validated
+						// like every entry here — the grammar only frees them.
+						// env is the one call field deliberately left out: see
 						// TestHarnessPlanSchemaDeclaresCallFields.
 						"model":          map[string]any{"type": "string"},
 						"negativePrompt": map[string]any{"type": "string"},
@@ -3116,11 +3113,11 @@ func (h *HarnessEngine) preparedResponseRequest(ctx context.Context, req ChatReq
 	// mistral-large on OpenRouter, whose input_modalities are text+image+file,
 	// or sending an attached image to a text-only Ollama model, which rejects
 	// it with 400 "this model does not support image input" rather than
-	// silently dropping the bytes — conv_43aae839dac1a88cba567c37 lost an
-	// entire motion-control turn's reply that way). Both checks are
-	// capability-based and permissive on a lookup miss (avoid breaking a
-	// working path on a lookup failure); see stripUnsupportedMedia for the
-	// provider-specific rules.
+	// silently dropping the bytes — one recorded conversation lost an entire
+	// motion-control turn's reply that way). Both checks are capability-based
+	// and permissive on a lookup miss (avoid breaking a working path on a
+	// lookup failure); see stripUnsupportedMedia for the provider-specific
+	// rules.
 	h.stripUnsupportedMedia(messages, responseModel, responseProvider, req.BaseURL)
 	// Convert image formats the response model cannot decode (model_image_
 	// compat.go) AFTER the strip, so images a text-only model never sees don't
@@ -3211,9 +3208,9 @@ func (h *HarnessEngine) preparedResponseRequest(ctx context.Context, req ChatReq
 //   - Ollama: images are stripped when /api/show reports no "vision"
 //     capability. Ollama does NOT silently drop image input for text-only
 //     models — it rejects the whole request with 400 "this model does not
-//     support image input" (see conv_43aae839dac1a88cba567c37: a
-//     motion-control turn with an attached PNG died at the final-response
-//     call on text-only gemma4, taking the tool-failure explanation with it).
+//     support image input" (a motion-control turn with an attached PNG died at
+//     the final-response call on text-only gemma4, taking the tool-failure
+//     explanation with it).
 //
 // Both lookups are permissive on failure — a lookup miss leaves media intact,
 // preferring a possible rejection over dropping media a model could have
@@ -3360,8 +3357,8 @@ func plannerEvidenceBudgetChars(numCtx int) int {
 // to ever-smaller sizes until the sum fits (or everything reaches the floor —
 // overflowing is still better than erasing evidence entirely). Ollama's
 // overflow behavior is front truncation, which silently drops the planner's
-// instructions (conv_4fe9e638: 10,857 prompt tokens against an 8,192 num_ctx),
-// so the only safe direction is to keep evidence inside the window.
+// instructions (10,857 prompt tokens against an 8,192 num_ctx), so the only
+// safe direction is to keep evidence inside the window.
 func buildToolResultMessages(results []HarnessToolResult, totalBudget int) []ChatMessage {
 	contents := make([][]byte, len(results))
 	total := 0
@@ -3407,8 +3404,7 @@ func buildToolResultMessages(results []HarnessToolResult, totalBudget int) []Cha
 // megabyte of base64 — e.g. fal echoing back the submitted data URI in a 422.
 // Left intact it both bloats the model's context and invites the final model
 // to over-read the raw field name as a user instruction
-// (conv_ff1caffa123d39a9fd98f2ac: "video_url: Field required" became "you
-// need to attach a video").
+// ("video_url: Field required" became "you need to attach a video").
 func toolResultMessageView(result HarnessToolResult) HarnessToolResult {
 	messageResult := result
 	if typed, ok := result.Result.(ToolImageResult); ok {
@@ -3506,10 +3502,10 @@ func formatHarnessPreparationThinking(preparation HarnessPreparedTurn) string {
 			// thinking note. round.ToolResults carries the verbatim error (kept
 			// for harness telemetry on run.Steps[].Tools), but a failed media
 			// tool's downstream error can embed a megabyte of base64 — e.g. fal
-			// echoing the submitted data URI back in a 422 (conv_3232dd3836e50aa6
-			// 402d8f51). The role:"tool" message path already sanitizes
-			// (harness.go ~line 1793); this closes the parallel leak through the
-			// thinking note, which re-marshals the raw results verbatim.
+			// echoing the submitted data URI back in a 422. The role:"tool"
+			// message path already sanitizes (harness.go ~line 1793); this
+			// closes the parallel leak through the thinking note, which
+			// re-marshals the raw results verbatim.
 			sanitized := make([]HarnessToolResult, len(round.ToolResults))
 			for i, r := range round.ToolResults {
 				sanitized[i] = r
@@ -3564,14 +3560,14 @@ func stripJSONFence(content string) string {
 // or as bare print(generate_image(...)) in prose. Only calls naming a tool in the
 // registry are recovered; unknown names (print, len, etc.) are ignored. Returns
 // nil when no recoverable calls are found, so the caller falls through to the
-// normal parse-failure path. See conv_f1afe11a.
+// normal parse-failure path.
 func toolCodeDialectToToolCalls(content string, registry HarnessToolRegistry) []HarnessToolCall {
 	calls := bracketedDialectToToolCalls(content, registry, '(', ')', matchParen)
 	// Brace shorthand: some models emit `generate_video{content: "...", duration: 3}`
-	// (optionally prefixed `call:`) instead of paren kwargs. conv_ae48b36d: a
-	// tools-capable Gemma on OpenRouter returned no native tool_calls and wrote
-	// the call as this shorthand in content. kwargPattern accepts both ':' and '='
-	// separators, so the same arg parser handles the body.
+	// (optionally prefixed `call:`) instead of paren kwargs. In one recorded
+	// turn, a tools-capable Gemma on OpenRouter returned no native tool_calls
+	// and wrote the call as this shorthand in content. kwargPattern accepts
+	// both ':' and '=' separators, so the same arg parser handles the body.
 	calls = append(calls, bracketedDialectToToolCalls(content, registry, '{', '}', matchBrace)...)
 	// Anthropic XML tool blocks: <invoke name="NAME"><parameter name="k">v</parameter>…
 	// conv_6016bce: the planner emitted the correct call in this markup instead of
@@ -3867,8 +3863,8 @@ func decodeAndValidateHarnessToolPlan(candidate string, registry HarnessToolRegi
 		// or bare print(generate_image(...)) — regardless of the strict
 		// json_schema and the correction messages. Rather than fail the turn,
 		// recover by extracting the calls from that dialect into the harness's
-		// toolCalls shape. See conv_f1afe11a: gemini-2.5-flash emitted tool_code
-		// for all three planning rounds and produced zero images.
+		// toolCalls shape. In one recorded turn, gemini-2.5-flash emitted
+		// tool_code for all three planning rounds and produced zero images.
 		if calls := toolCodeDialectToToolCalls(candidate, registry); len(calls) > 0 {
 			plan := HarnessToolPlan{
 				Brief:      "recovered from tool_code dialect",
@@ -3904,8 +3900,8 @@ func decodeAndValidateHarnessToolPlan(candidate string, registry HarnessToolRegi
 	// structured output) return schema-valid JSON with an empty toolCalls array
 	// while the real call sits in a text field as a dialect. Rather than exhaust
 	// on "emits no tool call", salvage it from the raw candidate the same way the
-	// parse-failure branch above does (conv_6016bce / conv_ae48b36d emitted the
-	// correct call in a non-JSON dialect).
+	// parse-failure branch above does (two recorded turns emitted the correct
+	// call in a non-JSON dialect).
 	if plan.NeedsTools && len(plan.ToolCalls) == 0 {
 		if recovered := toolCodeDialectToToolCalls(candidate, registry); len(recovered) > 0 {
 			plan.ToolCalls = recovered
@@ -4020,8 +4016,8 @@ func validateHarnessToolPlan(plan HarnessToolPlan, registry HarnessToolRegistry)
 // extend_audio sibling in the catalog, but generate_video handles video
 // extension (there is no extend_video tool). Rewriting the name lets the plan
 // validate and run instead of exhausting the planning loop on an unknown-tool
-// rejection (conv_01f6031b769a58fe66d13f6a: gemma-4 named extend_video three
-// times despite the planner guidance saying the tool does not exist).
+// rejection (gemma-4 named extend_video three times despite the planner
+// guidance saying the tool does not exist).
 var toolNameAliases = map[string]string{
 	"extend_video": "generate_video",
 }
@@ -4089,7 +4085,7 @@ func (h *HarnessEngine) runHarnessToolCalls(ctx context.Context, requestID, conv
 	gateway.tools.AttachedVideos = turn.AttachedVideos
 	// The triage pass's routing note, for generate_video's keyframe-intent
 	// recovery: when the planner drops imageRole from a two-image transition
-	// call, the executor binds the role triage named (conv_3bf4561b7c7dbb19316e2936).
+	// call, the executor binds the role triage named.
 	gateway.tools.TriageTask = turn.ToolTask
 	// The user's own request, for generate_video's dropped-brief floor.
 	gateway.tools.UserRequest = turn.UserRequest
@@ -4259,9 +4255,9 @@ type mediaFeed struct {
 // the SAME turn consumes a forwarded output (extract_audio feeding
 // convert_audio, generate_speech feeding lip_sync), the consumed output is a
 // stepping stone — it must not also ride the reply as an attachment
-// (conv_34a07011: an extract→convert chain attached both the intermediate
-// .m4a and the requested .wav). The log is nil-safe: every method tolerates a
-// nil receiver so turns planned without media forwarding are no-ops.
+// (an extract→convert chain attached both the intermediate .m4a and the
+// requested .wav). The log is nil-safe: every method tolerates a nil receiver
+// so turns planned without media forwarding are no-ops.
 type mediaFeedLog struct {
 	executions int         // one per executed tool call, in execution order
 	feeds      []mediaFeed // chronological across all rounds
@@ -4542,9 +4538,9 @@ func generationMediaType(responseMode string) string {
 // generation-mode turn (image/video/audio) exhausted the planning loop without
 // ever emitting a valid tool call, so no media was produced. A chat model
 // cannot usefully stand in for the missing artifact, and a weak one may
-// hallucinate executable-looking content (e.g. a dalle.text2im JSON stub, see
-// conv_930b7b065de90e53087acd24); instead of streaming the final model, the
-// harness emits this deterministic notice and skips the model call entirely.
+// hallucinate executable-looking content (e.g. a dalle.text2im JSON stub);
+// instead of streaming the final model, the harness emits this deterministic
+// notice and skips the model call entirely.
 func generationPlanningExhaustedNotice(responseMode string) string {
 	media := generationMediaType(responseMode)
 	if media == "" {

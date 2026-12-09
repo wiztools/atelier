@@ -11,10 +11,10 @@ import (
 
 // --- Triage: mis-typed field coercion ---
 //
-// conv_4fcc40eb3398a9bb21cb7d00 failed end-to-end because the triage model
-// emitted toolTask as an object, json.Unmarshal rejected it, and triage fell
-// back to vision+tools — silently disabling the narration-routing hint. These
-// tests assert a mis-typed scalar field is coerced to its JSON text rather than
+// One recorded conversation failed end-to-end because the triage model emitted
+// toolTask as an object, json.Unmarshal rejected it, and triage fell back to
+// vision+tools — silently disabling the narration-routing hint. These tests
+// assert a mis-typed scalar field is coerced to its JSON text rather than
 // sinking the whole decision.
 
 // TestDecodeTriageDecisionCoercesObjectToolTask is the exact regression: a
@@ -80,7 +80,7 @@ func TestDecodeTriageDecisionStillRequiresValidJSON(t *testing.T) {
 	}
 }
 
-// TestDecodeTriageSalvagesTruncated covers the conv_2d1be19a fix: when triage
+// TestDecodeTriageSalvagesTruncated covers the recorded fix: when triage
 // exhausted its output budget mid-JSON (the verbose toolTask is the usual
 // victim), the routing-critical fields that appeared before the truncation are
 // salvaged rather than discarding the whole decision and fail-safeing to text —
@@ -137,10 +137,10 @@ func TestCoerceJSONStringDirect(t *testing.T) {
 
 // --- fal: transient-5xx retry ---
 //
-// conv_4fcc40eb failed at lip_sync because fal's result fetch returned a 500
-// "downstream_service_error". These tests assert FalClient.do retries a
-// transient 5xx once before surfacing it, and surfaces it after the retry is
-// exhausted.
+// One recorded conversation failed at lip_sync because fal's result fetch
+// returned a 500 "downstream_service_error". These tests assert FalClient.do
+// retries a transient 5xx once before surfacing it, and surfaces it after the
+// retry is exhausted.
 
 // errResp builds a fal-shaped JSON error response with the given status/body.
 func errResp(status int, statusText, body string) *http.Response {

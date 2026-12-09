@@ -25,12 +25,12 @@ func (a *App) ListFalVideoModels() ([]FalModel, error) {
 // ListFalVideoDurations returns the duration values the given fal video model
 // accepts (e.g. ["auto","4",...,"15"] for Seedance, ["5","10"] for Kling), read
 // from the model's published input schema. Used by the Settings duration
-// pickers so each model only offers durations it won't 422 on — the failure in
-// conv_4feb919a came from offering Seedance-only "auto" to a model that wanted
-// an integer. Returns an empty slice (not an error) when the schema is
-// unavailable — offline, no key, or a model with no duration control — so the
-// UI falls back to a generic option set. The OpenAPI endpoint is public, but
-// the fetch path loads the key the same way generation calls do.
+// pickers so each model only offers durations it won't 422 on — one recorded
+// failure came from offering Seedance-only "auto" to a model that wanted an
+// integer. Returns an empty slice (not an error) when the schema is unavailable
+// — offline, no key, or a model with no duration control — so the UI falls back
+// to a generic option set. The OpenAPI endpoint is public, but the fetch path
+// loads the key the same way generation calls do.
 func (a *App) ListFalVideoDurations(model string) ([]string, error) {
 	config, err := loadAppConfig()
 	if err != nil {

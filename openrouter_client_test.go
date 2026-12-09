@@ -222,13 +222,13 @@ func TestOpenRouterClientMapsUnauthorized(t *testing.T) {
 	}
 }
 
-// TestOpenRouterClientUpstreamFinishReasonError reproduces conv_d404742b:
+// TestOpenRouterClientUpstreamFinishReasonError reproduces a recorded failure:
 // OpenRouter returns HTTP 200 with choices[0].finish_reason:"error" when the
 // upstream provider rejected the request after it was accepted (e.g. a model
-// that doesn't honor a strict json_schema). The provider's explanation rides
-// in the choice content. The adapter must surface this as a Go error carrying
-// that detail — not a successful-looking completion with Reason:"error" that
-// the harness would treat as an empty plan and silently move past.
+// that doesn't honor a strict json_schema). The provider's explanation rides in
+// the choice content. The adapter must surface this as a Go error carrying that
+// detail — not a successful-looking completion with Reason:"error" that the
+// harness would treat as an empty plan and silently move past.
 func TestOpenRouterClientUpstreamFinishReasonError(t *testing.T) {
 	client := newOpenRouterClient(&http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {

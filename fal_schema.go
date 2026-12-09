@@ -50,9 +50,9 @@ type SchemaProperty struct {
 	// Type is the raw OpenAPI scalar type ("string", "integer", "number",
 	// "boolean") for scalars; the resolver uses it to coerce the canonical
 	// (always-string) duration into the type fal's schema declares — an integer
-	// duration must be sent as a JSON number, not a string (see conv_4feb919a:
-	// happy-horse 422'd on "10" because it expects integer 10). Empty for the
-	// array/object kinds, which carry their structure in Items/Nested instead.
+	// duration must be sent as a JSON number, not a string (happy-horse 422'd
+	// on "10" because it expects integer 10). Empty for the array/object kinds,
+	// which carry their structure in Items/Nested instead.
 	Type string
 	Enum []string
 	// ConstOptions holds string {const, title, description} choices declared
@@ -96,9 +96,9 @@ type ModelInputSchema struct {
 	// properties, which left cross-field demands invisible — a body built
 	// from the mapped canonicals could still violate the endpoint's own
 	// contract and 422 only after the request left the app
-	// (conv_def985b24422d39a7410f722: luma/agent/ray/v3.2/reframe requires
-	// `prompt` beside video_url/aspect_ratio, and the prompt-less reframe
-	// body failed at fal three rounds in a row). Resolvers read it through
+	// (luma/agent/ray/v3.2/reframe requires `prompt` beside
+	// video_url/aspect_ratio, and the prompt-less reframe body failed at fal
+	// three rounds in a row). Resolvers read it through
 	// unfillableRequiredInputs to refuse before any money moves.
 	Required []string
 	// AllOf keeps the input schema's cross-field rules verbatim (JSON Schema
@@ -229,11 +229,11 @@ func parseModelInputSchema(raw []byte) (*ModelInputSchema, error) {
 	// one (e.g. Kling o3/pro reference-to-video also declares
 	// KlingV3ComboElementInput for a nested element shape). A plain map scan +
 	// first-match break is nondeterministic across map iteration order, which
-	// caused conv_9bbf4d6894859debe3430fdb to intermittently select the helper
-	// schema (no image_urls) and drop the attached image. Pick the *Input with
-	// the most properties — the top-level request input carries all the
-	// user-facing fields, while nested element/item sub-schemas are smaller —
-	// and tie-break by name for stability.
+	// caused one recorded turn to intermittently select the helper schema (no
+	// image_urls) and drop the attached image. Pick the *Input with the most
+	// properties — the top-level request input carries all the user-facing
+	// fields, while nested element/item sub-schemas are smaller — and tie-break
+	// by name for stability.
 	var inputRaw json.RawMessage
 	var inputName string
 	var inputPropCount int
@@ -324,9 +324,9 @@ func toSchemaProperty(name string, raw json.RawMessage, components map[string]js
 	// Unwrap anyOf/oneOf before parsing. fal declares optional fields as
 	// anyOf:[{<concrete type>}, {type:"null"}] (nullable unions); without this
 	// unwrap, the property has no top-level "type" and parses as an empty
-	// scalar, losing its array-ness/items/enum. See conv_9bbf4d6894859debe3430fdb
-	// (Kling o3/pro image_urls dropped the attached image this way). Recursion
-	// terminates because the chosen branch has a concrete type.
+	// scalar, losing its array-ness/items/enum. One recorded turn dropped the
+	// attached image this way (Kling o3/pro image_urls). Recursion terminates
+	// because the chosen branch has a concrete type.
 	if p.Type == "" {
 		// A union mixing a preset enum with a {width,height} object — fal's
 		// standard ImageSize shape — parses as OBJECT-CAPABLE with the enum

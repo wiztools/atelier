@@ -76,17 +76,17 @@ type HarnessToolExecutionContext struct {
 	// TriageTask is the triage pass's toolTask prose — the harness model's own
 	// routing note for this turn ("generate_video with imageRole:'keyframes'
 	// using @x as the opening frame …"). generate_video reads it to recover a
-	// keyframe intent the planner dropped from its call (conv_3bf4561b7c7dbb19316e2936):
-	// toolTask is non-binding guidance a weak planner can override, but it is
-	// still the harness's routing decision, and a two-image call that expresses
-	// no role of its own cannot carry the ambiguity resolution. Empty on the
-	// direct/UI tool path, where the caller's own params are the whole contract.
+	// keyframe intent the planner dropped from its call (toolTask is
+	// non-binding guidance a weak planner can override, but it is still the
+	// harness's routing decision, and a two-image call that expresses no role
+	// of its own cannot carry the ambiguity resolution. Empty on the direct/UI
+	// tool path, where the caller's own params are the whole contract.
 	TriageTask string
 	// UserRequest is the text of the turn's latest user message. generate_video
 	// reads it to restore a brief the planner's prompt dropped
-	// (restoredUserBrief, conv_efa4b078cd9a24df88d76203): the paid model sees
-	// only the call, so a generic sentence in place of a beat-by-beat brief
-	// bills a clip the user never described. Empty on the direct/UI tool path.
+	// (restoredUserBrief): the paid model sees only the call, so a generic
+	// sentence in place of a beat-by-beat brief bills a clip the user never
+	// described. Empty on the direct/UI tool path.
 	UserRequest string
 	// Storage and ConversationID let generate_video re-read the conversation's
 	// most recent artifact of a kind when the planner's explicit source names
@@ -226,8 +226,8 @@ type ToolVideoResult struct {
 	// measured from its own bytes (generate_video only; zero/empty when the
 	// MP4 can't be read, AspectRatio also when the size matches no preset).
 	// They let the final model describe the shape that shipped rather than
-	// the one asked for — conv_357cd8af5943e138ab8a9178's reply called a
-	// 1920x1080 clip "9:16" because nothing in the evidence said otherwise.
+	// the one asked for — one recorded reply called a 1920x1080 clip "9:16"
+	// because nothing in the evidence said otherwise.
 	Width       int    `json:"width,omitempty"`
 	Height      int    `json:"height,omitempty"`
 	AspectRatio string `json:"aspectRatio,omitempty"`
@@ -283,8 +283,8 @@ type ToolAudioResult struct {
 	// file (zero when unmeasurable) — the audio sibling of ToolVideoResult's
 	// measured shape. It lets the planner and the reply describe the clip that
 	// shipped rather than the length that was asked for
-	// (conv_842f67a84cf687ac2f828eff: nothing in the evidence said the "8s"
-	// clip was 3s, and the reply confirmed an 8-second file).
+	// (nothing in the evidence said the "8s" clip was 3s, and the reply
+	// confirmed an 8-second file).
 	DurationSeconds float64 `json:"durationSeconds,omitempty"`
 	// Diagnostics carries machine-facing resolution decisions recorded on a
 	// successful call (a duration recovered from triage's note). Like the image
@@ -339,13 +339,13 @@ type ToolTranscriptFile struct {
 // transcriptEvidencePreviewLines caps how many timestamped lines ride in tool
 // evidence. A word-level transcript of a long clip runs to hundreds of
 // token-dense lines — enough to overflow a small model's context and tempt it
-// to re-type the whole list (conv_fa2ad51e0f8d0b2e4c67eb95: 9,445 generated
-// tokens, 8 minutes, for a transcript the tool already held). The cap bounds
-// that echo cost, and it is deliberately tight: the preview only needs to show
-// the model the format and the opening of the audio (conv_4fe9e638: a 40-line
-// preview still drew a 3,059-token echo; 15 lines show the shape at a third of
-// the cost). The full version is persisted as a .vtt artifact; evidence
-// carries the preview plus a notice pointing at it.
+// to re-type the whole list (9,445 generated tokens, 8 minutes, for a
+// transcript the tool already held). The cap bounds that echo cost, and it is
+// deliberately tight: the preview only needs to show the model the format and
+// the opening of the audio (a 40-line preview still drew a 3,059-token echo; 15
+// lines show the shape at a third of the cost). The full version is persisted
+// as a .vtt artifact; evidence carries the preview plus a notice pointing at
+// it.
 const transcriptEvidencePreviewLines = 15
 
 // plainTranscriptArtifactChars is the size beyond which a PLAIN transcript is
@@ -1206,7 +1206,7 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			// Both corrections lead with OMIT: the remedy for a single starting
 			// frame is dropping the param, and a message that only names
 			// "keyframes" reads as an instruction to set it — which needs two
-			// images. conv_85f269b404afda6d3bf7f845: the planner passed
+			// images. In one recorded conversation, the planner passed
 			// imageRole:"reference" (useVideoAs's value) for a one-image
 			// animate ask, read "imageRole must be \"keyframes\"" literally,
 			// concluded the request was impossible with one image, and closed
@@ -1225,11 +1225,11 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			// artifactId and at belong to other tools (convert_subtitles/burn_subtitles,
 			// screenshot_video) and generate_video ignores them — but the planner
 			// invented both when a triage note named the frame ids
-			// (conv_c10e9937ac0dba41911a64f5: it split the turn into one call per
-			// image, binding each id, and the second call's paid duplicate
-			// diagnosis collided with the first call's forward-fed clip). The
-			// correction re-anchors the shape: the attachments already ride the
-			// call, and a transition is ONE call carrying both frames.
+			// (it split the turn into one call per image, binding each id, and
+			// the second call's paid duplicate diagnosis collided with the
+			// first call's forward-fed clip). The correction re-anchors the
+			// shape: the attachments already ride the call, and a transition is
+			// ONE call carrying both frames.
 			if id := strings.TrimSpace(call.ArtifactID); id != "" {
 				return []string{fmt.Sprintf("%s.artifactId is not a generate_video parameter — the turn's attached images already resolve onto the call automatically; do not bind them per call. For a start→end transition pass imageRole:\"keyframes\" and make it ONE call carrying both frames (the first attached image opens the clip, the last closes it)", prefix)}
 			}
@@ -1254,10 +1254,9 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			// scenes guiding a new clip — rather than sources to extend or
 			// copy motion from, so the reference-capable image model gets the
 			// turn and every attached video is sent alongside the images
-			// (conv_f4048032debc0e335da6a085: a character sheet plus style
-			// reference clips routed to motion control, whose motion analyzer
-			// rejected the freeze-frame-heavy references). The planner may
-			// still override the model per call.
+			// (a character sheet plus style reference clips routed to motion
+			// control, whose motion analyzer rejected the freeze-frame-heavy
+			// references). The planner may still override the model per call.
 			attachedImages := tools.AttachedImages
 			attachedVideos := nonEmptyVideos(tools.AttachedVideos)
 			videoRole := strings.ToLower(strings.TrimSpace(call.UseVideoAs))
@@ -1265,20 +1264,18 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			keyframes := strings.EqualFold(strings.TrimSpace(call.ImageRole), "keyframes")
 			// Keyframe-intent recovery: triage routed the turn as a two-frame
 			// transition but the planner dropped imageRole from its call — the
-			// same planner-drop family as the lost durations
-			// (conv_9639d9f6dbc3c6be9c09bc05, conv_a38c8da150fcc0a1a899c115).
-			// Left alone, a bare two-image call degrades to the reference
-			// diagnosis: both frames ride as loose style/character guidance and
-			// the clip's ending is not anchored to the end frame
-			// (conv_3bf4561b7c7dbb19316e2936: the paid clip ignored the frame
-			// the user named as the ending, while the reply claimed it settled
-			// into it). Triage's toolTask is the harness's own routing note, so
-			// when it names keyframes and the call expresses no opinion of its
-			// own — no imageRole, no useVideoAs:"reference", no source override
-			// — the diagnosis binds it. Exactly two images and no attached
-			// video: keyframes needs exactly two, and a video alongside means
-			// motion control, not a transition. The planner's explicit choices
-			// always win over the prose.
+			// same planner-drop family as the lost durations. Left alone, a
+			// bare two-image call degrades to the reference diagnosis: both
+			// frames ride as loose style/character guidance and the clip's
+			// ending is not anchored to the end frame (the paid clip ignored
+			// the frame the user named as the ending, while the reply claimed
+			// it settled into it). Triage's toolTask is the harness's own
+			// routing note, so when it names keyframes and the call expresses
+			// no opinion of its own — no imageRole, no useVideoAs:"reference",
+			// no source override — the diagnosis binds it. Exactly two images
+			// and no attached video: keyframes needs exactly two, and a video
+			// alongside means motion control, not a transition. The planner's
+			// explicit choices always win over the prose.
 			recoveredKeyframes := false
 			if !keyframes && len(attachedImages) == 2 && len(attachedVideos) == 0 &&
 				videoRole != "reference" && source == "" && triageNamesKeyframes(tools.TriageTask) {
@@ -1402,9 +1399,9 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			// video inherits the source frame's orientation rather than getting
 			// the configured default stamped on it — a 9:16 portrait image used
 			// to come back 16:9 because the config default ("16:9") was sent
-			// unconditionally (see conv_26cc3f515d6d645b316763cb). Video-extend
-			// (attachedVideos) and text-to-video fall through to the configured
-			// default, as detection only applies to a source image.
+			// unconditionally. Video-extend (attachedVideos) and text-to-video
+			// fall through to the configured default, as detection only applies
+			// to a source image.
 			ratio := strings.TrimSpace(call.AspectRatio)
 			explicit := ratio != ""
 			if ratio == "" && len(attachedImages) > 0 && len(attachedVideos) == 0 {
@@ -1420,11 +1417,11 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			// via a notice so the planner's intent isn't misread as total length.
 			// Between the two sits triage's stated length: a planner that drops
 			// the user's "6s" would otherwise bill the configured default
-			// (conv_efa4b078cd9a24df88d76203: triage wrote duration:"6", the call
-			// carried none, and the clip rendered at the configured 10s).
-			// The call's own value is re-spelled to a bare decimal first
-			// (normalizeDurationSeconds): a planner echoing the user's "8s" must
-			// not lose the length to resolvers that read numbers only.
+			// (triage wrote duration:"6", the call carried none, and the clip
+			// rendered at the configured 10s). The call's own value is
+			// re-spelled to a bare decimal first (normalizeDurationSeconds): a
+			// planner echoing the user's "8s" must not lose the length to
+			// resolvers that read numbers only.
 			duration := normalizeDurationSeconds(call.Duration)
 			recoveredDuration := ""
 			if duration == "" {
@@ -1482,15 +1479,15 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			// image-to-video slot configured right beside it is often the
 			// frame-capable sibling — minimax/h3-max/reference-to-video
 			// declares image_url + end_image_url where h3/reference-to-video
-			// declares neither (conv_c10e9937ac0dba41911a64f5: the recovered
-			// transition landed on the frame-less keyframes pin, degraded to
-			// loose references, and the clip again ignored the end frame). The
-			// retarget runs once, under a notice naming the swap and the
-			// Settings remedy. A planner-specified model is respected, a batch
-			// sibling that already delivered a clip stands the retry down (its
-			// video feeds the slots; a second paid transition is not what the
-			// split produced), and a fallback equal to the refused model has
-			// nowhere to go.
+			// declares neither (the recovered transition landed on the
+			// frame-less keyframes pin, degraded to loose references, and the
+			// clip again ignored the end frame). The retarget runs once, under
+			// a notice naming the swap and the Settings remedy. A
+			// planner-specified model is respected, a batch sibling that
+			// already delivered a clip stands the retry down (its video feeds
+			// the slots; a second paid transition is not what the split
+			// produced), and a fallback equal to the refused model has nowhere
+			// to go.
 			keyframesFallbackNotice := ""
 			if err != nil && keyframes && len(attachedVideos) == 0 &&
 				strings.TrimSpace(call.Model) == "" && errors.Is(err, errFalKeyframesUnsupported) {
@@ -1556,8 +1553,8 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			// (2026-11-24: MiniMax H3 Fast refused a width beside a start
 			// frame, PixVerse V6 accepted one its schema forbids), so a size
 			// that was sent is not yet a shape that was delivered. The measured
-			// size already lets the reply describe the real clip
-			// (conv_357cd8af5943e138ab8a9178); this says the two disagree.
+			// size already lets the reply describe the real clip; this says the
+			// two disagree.
 			if videoGenerationProvider(tools.Config) == "runware" && explicit && output.Width > 0 && output.Height > 0 {
 				if aw, ah, ok := parseAspectRatio(call.AspectRatio); ok && !aspectRatioNear(aw, ah, output.Width, output.Height) {
 					output.Notices = append(output.Notices, fmt.Sprintf(
@@ -1581,8 +1578,7 @@ func videoGenerationToolDefinition(config AppConfig, audioCapable bool) HarnessT
 			// line), so a successful call used everything sent. Before those
 			// refusals, a dropped side needed notice-matching here so the
 			// summary couldn't claim "transferred the attached video's motion"
-			// beside a "the attached video was ignored" caveat
-			// (conv_16bf42ce64997fad02f769a9).
+			// beside a "the attached video was ignored" caveat.
 			videoUsed := len(requestVideos) > 0
 			imagesUsed := len(attachedImages) > 0
 			summary := fmt.Sprintf("generated a video with %s", model)
@@ -2216,14 +2212,14 @@ func schemaOptionDetail(desc, label string) string {
 }
 
 // speechVoiceCatalogHint is the catalog paragraph generate_speech's
-// description carries (conv_01bb7149552e0cd7f3c07fc1: the planner had no way
-// to see heygen:voice@1.0's voices, copied the description's own example
-// name — a MiniMax voice — and burned every planner round on 400s). A small
-// catalog is embedded so the first plan can name a valid voice; everything
-// else points at list_voices. Call it only past speechGenerationConfigured:
-// the shared fetches load the provider key the way generation calls do (the
-// videoModelSupportsAudio contract). The Ollama route reads nothing here —
-// its catalog lives on the local server, and list_voices reports it.
+// description carries (the planner had no way to see heygen:voice@1.0's voices,
+// copied the description's own example name — a MiniMax voice — and burned
+// every planner round on 400s). A small catalog is embedded so the first plan
+// can name a valid voice; everything else points at list_voices. Call it only
+// past speechGenerationConfigured: the shared fetches load the provider key the
+// way generation calls do (the videoModelSupportsAudio contract). The Ollama
+// route reads nothing here — its catalog lives on the local server, and
+// list_voices reports it.
 func speechVoiceCatalogHint(ctx context.Context, config AppConfig, app *App) string {
 	provider := resolveSpeechProvider(config)
 	model := resolveDefaultSpeechModel(config)
@@ -2270,7 +2266,7 @@ func soundEffectsGenerationDescription(provider string) string {
 	}
 	// The length sentence is generate_video's: a format-schema planner reads
 	// only this description and the Example, so the parameter is named here
-	// (conv_842f67a84cf687ac2f828eff: "duration 8s" rode the prompt as prose).
+	// ("duration 8s" rode the prompt as prose).
 	return "Use this when the user asks to create music, ambience, or a sound effect from a description. The configured " + backend + " generates the clip and it is attached to the assistant reply. When the request names a genre or mood, pass it as style and keep content as the pure lyrics or sound description. A length the user states — \"an 8-second clip\", \"a 30-second track\" — rides the duration parameter (e.g. duration:\"8\"); prompt prose cannot set the audio's length, and an omitted duration falls to the configured default. To make an existing clip longer (\"extend this\", \"add 30 seconds to this clip\", \"continue this song\") use extend_audio instead."
 }
 
@@ -2294,9 +2290,8 @@ func stageGeneratedAudio(ctx context.Context, config AppConfig, model, prompt st
 	output.measureAudioLength(ctx, config, tempPath, generated.Data)
 	// The summary names the length that shipped. One that named only the
 	// model left the planner and the reply to assume the requested length
-	// (conv_842f67a84cf687ac2f828eff: "generated audio with fal-ai/
-	// elevenlabs/sound-effects/v2" beside a 3s clip, and the reply confirmed
-	// the 8-second file).
+	// ("generated audio with fal-ai/elevenlabs/sound-effects/v2" beside a 3s
+	// clip, and the reply confirmed the 8-second file).
 	summary := fmt.Sprintf("generated audio with %s", model)
 	if output.DurationSeconds > 0 {
 		summary = fmt.Sprintf("generated %s of audio with %s", formatAudioLength(output.DurationSeconds), model)
@@ -2327,8 +2322,8 @@ const (
 // duration control, clamped to its bounds, ignored as unparseable — owns the
 // story: the length that shipped is that notice's consequence. The video
 // sibling is the delivered-shape notice on ToolVideoResult
-// (conv_842f67a84cf687ac2f828eff: a 3s clip answered an 8s ask and nothing in
-// the result said the two differed).
+// (a 3s clip answered an 8s ask and nothing in the result said the two
+// differed).
 func soundLengthNotice(result ToolAudioResult, requestedDuration string) string {
 	if result.DurationSeconds <= 0 {
 		return ""
@@ -2411,10 +2406,10 @@ func speechGenerationToolDefinition(videoAudioCapable bool, provider string) Har
 			// planner expresses no cloning opinion: "speak this in THAT voice"
 			// is the request, and the clip may be a history-backfilled artifact
 			// rather than anything the user attached this turn
-			// (conv_1a989138830e7eaa29f6c429: the voice-design preview clip
-			// backfilled by the audio fallback flipped a speak-with-designed-
-			// voice ask onto the voice-clone endpoint, which rejected the 6.8s
-			// preview for being under its 10s reference floor).
+			// (the voice-design preview clip backfilled by the audio fallback
+			// flipped a speak-with-designed-voice ask onto the voice-clone
+			// endpoint, which rejected the 6.8s preview for being under its 10s
+			// reference floor).
 			reference := strings.TrimSpace(tools.VoiceReference)
 			forcedWithoutReference := false
 			namedVoiceOverReference := false
@@ -2991,8 +2986,8 @@ func voiceChangeToolDefinition(ctx context.Context, config AppConfig, app *App) 
 			}
 			// A machine/TTS voice ID (32-char hex HeyGen/Fish Audio ID,
 			// designed ttv-voice-* ID, or snake_case MiniMax ID) can never be
-			// an ElevenLabs premade name (conv_37c5d32918863ddc832b170e): steer
-			// the planner to generate_speech before spending a 422 at fal.
+			// an ElevenLabs premade name (steer the planner to generate_speech
+			// before spending a 422 at fal.
 			if looksLikeTTSVoiceID(voice) {
 				return []string{fmt.Sprintf(
 					"%s.voice %q is a TTS voice ID, not a change_voice catalog name — change_voice only takes a premade ElevenLabs voice NAME (one of %s). To speak or re-generate text with a voice ID, call generate_speech instead (with the text in content and voice:%q).",
@@ -3046,12 +3041,11 @@ func soundEffectsGenerationToolDefinition(provider string) HarnessToolDefinition
 			// on the call wins; otherwise the configured default applies. "auto"
 			// (or empty) sends no duration and the model decides the clip length
 			// from the prompt — the pre-setting behavior. Between the two sits
-			// triage's stated length (the generate_video rule,
-			// conv_efa4b078cd9a24df88d76203): conv_842f67a84cf687ac2f828eff's
-			// planner dropped the user's "8s" into the prompt prose, the
-			// configured "auto" sent nothing, and the endpoint rendered 3s. The
-			// call's own value is re-spelled to a bare decimal first
-			// (normalizeDurationSeconds, conv_6d0c4284f7c739eaf960fd8c).
+			// triage's stated length (the generate_video rule): in one recorded
+			// conversation the planner dropped the user's "8s" into the prompt
+			// prose, the configured "auto" sent nothing, and the endpoint
+			// rendered 3s. The call's own value is re-spelled to a bare decimal
+			// first (normalizeDurationSeconds).
 			duration := normalizeDurationSeconds(call.Duration)
 			recoveredDuration := ""
 			if duration == "" {
@@ -3298,8 +3292,8 @@ func extendAudioToolDefinition(provider string) HarnessToolDefinition {
 			// sonauto deciding from the audio.
 			// Between the call and the config sits triage's stated length — the
 			// seconds to ADD — the generate_video rule
-			// (conv_efa4b078cd9a24df88d76203): "add 30 seconds" must not fall to
-			// the default because the planner dropped it.
+			// ("add 30 seconds" must not fall to the default because the
+			// planner dropped it.
 			recoveredDuration := ""
 			if req.Duration == "" {
 				if recoveredDuration = triageDurationSeconds(tools.TriageTask); recoveredDuration != "" {
@@ -3513,9 +3507,8 @@ func transcribeAudioToolDefinition(config AppConfig) HarnessToolDefinition {
 // full text stays in evidence instead — no artifact to point at.
 func transcribeAudioOutput(req TranscribeAudioRequest, backend string, transcript GeneratedTranscript) (ToolTranscribeResult, string, error) {
 	// A decoder loop over non-speech audio repeats one line hundreds of times
-	// (conv_863887f9cfcfc746ee9b7a4c: a VTT whose last 32 minutes were the
-	// same cue) — collapse it before the result renders, and let the notice
-	// tell the reply what was dropped.
+	// (a VTT whose last 32 minutes were the same cue) — collapse it before the
+	// result renders, and let the notice tell the reply what was dropped.
 	transcript = collapseTranscriptLoops(transcript)
 	output := ToolTranscribeResult{
 		Model:                 req.Model,
@@ -3860,11 +3853,11 @@ func imageGenerationToolDefinition(config AppConfig) HarnessToolDefinition {
 			// image, the output inherits that frame's orientation rather than
 			// getting the configured default stamped on — a portrait source used
 			// to come back landscape because the config default ("16:9") was sent
-			// to edit models that honor image_size (see
-			// conv_65bc186e6035c885660b369c). With zero or multiple attached
-			// images there is no authoritative frame (text-to-image has none;
-			// multi-image edit is a composite of references), so the configured
-			// default applies. This mirrors generate_video's rule below.
+			// to edit models that honor image_size. With zero or multiple
+			// attached images there is no authoritative frame (text-to-image
+			// has none; multi-image edit is a composite of references), so the
+			// configured default applies. This mirrors generate_video's rule
+			// below.
 			ratio := strings.TrimSpace(call.AspectRatio)
 			if ratio == "" && len(attachedImages) == 1 {
 				ratio = aspectRatioFromImage(attachedImages[0])
@@ -4491,18 +4484,18 @@ var durationParamPattern = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)\s*(?:s(?:ec(
 // unchanged — "auto", "", and text no resolver can read, which keeps meeting
 // the resolver's own unreadable-value notice. A planner takes the length from
 // the user's wording and the user writes the unit: "8s" rode a generate_sound
-// call verbatim in conv_6d0c4284f7c739eaf960fd8c, and every resolver parses
-// the value with strconv.ParseFloat — the Runware, fal, and Replicate sound
+// call verbatim in one recorded conversation, and every resolver parses the
+// value with strconv.ParseFloat — the Runware, fal, and Replicate sound
 // resolvers, the extend pair, videoDurationClamped — so the stated length
 // dropped as unreadable on each, and soundLengthNotice, which parses the same
-// way, stood silent beside it. (That conv shipped the wrong length only
-// because its model had no duration control at all; on the default mirelo the
-// same call would have fallen to the model's 10s default for an 8s ask.) The
-// bare decimal is the one form every downstream reader accepts: triage's
-// recovery already returns it (triageDurationSeconds) and the video enum leg
-// reads it leniently (videoDurationClamped). The configured default is
-// deliberately not routed through here — the Settings picker writes a video
-// model's own enum spelling, which the resolver matches exactly.
+// way, stood silent beside it. (That conv shipped the wrong length only because
+// its model had no duration control at all; on the default mirelo the same call
+// would have fallen to the model's 10s default for an 8s ask.) The bare decimal
+// is the one form every downstream reader accepts: triage's recovery already
+// returns it (triageDurationSeconds) and the video enum leg reads it leniently
+// (videoDurationClamped). The configured default is deliberately not routed
+// through here — the Settings picker writes a video model's own enum spelling,
+// which the resolver matches exactly.
 func normalizeDurationSeconds(duration string) string {
 	duration = strings.TrimSpace(duration)
 	match := durationParamPattern.FindStringSubmatch(duration)
