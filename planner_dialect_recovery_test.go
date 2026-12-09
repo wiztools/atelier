@@ -60,7 +60,7 @@ func TestRecoverClaudeXMLDialect(t *testing.T) {
 <invoke name="generate_video">
 <parameter name="prompt">The girl continues running towards the city, maintaining her momentum and speed as she moves forward across the landscape</parameter>
 <parameter name="duration">3</parameter>
-<parameter name="attached_media">vid_e2009446</parameter>
+<parameter name="attached_media">vid_3c4d5e6f</parameter>
 </invoke>
 </function_calls>`
 

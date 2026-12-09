@@ -11,9 +11,9 @@ import (
 // dropping the stated length as well.
 const convEfaUserBrief = `Create 6s pixar style 3d video:
 
-Start frame: @ast_10da0a61
+Start frame: @ast_1a2b3c4d
 
-End frame: @img_f06f522b
+End frame: @img_2b3c4d5e
 
 Animate from the supplied bright start frame to the supplied shadowed end frame in one continuous shot. Lock the camera at plaza level. Keep the shell-and-pearl centerpiece, columns, and floor pattern fixed in the frame.
 
@@ -23,7 +23,7 @@ Animate from the supplied bright start frame to the supplied shadowed end frame 
 
 const convEfaPlannerPrompt = "A cinematic animation transitioning from the first image to the second. The character's expression shifts subtly, the lighting evolves to match the end frame, and there is a smooth, fluid motion connecting the two states. High detail, professional lighting, seamless transition."
 
-const convEfaTriageTask = `generate_video with imageRole:"keyframes", openingFrame:"first" (since @ast_10da0a61 is the start frame and @img_f06f522b is the end frame), duration:"6", and the detailed prompt describing the animation, lighting, and character movements.`
+const convEfaTriageTask = `generate_video with imageRole:"keyframes", openingFrame:"first" (since @ast_1a2b3c4d is the start frame and @img_2b3c4d5e is the end frame), duration:"6", and the detailed prompt describing the animation, lighting, and character movements.`
 
 func runVideoRecovery(t *testing.T, call HarnessToolCall, exec HarnessToolExecutionContext) (VideoGenerateRequest, ToolVideoResult) {
 	t.Helper()

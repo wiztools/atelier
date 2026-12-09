@@ -13,12 +13,12 @@ import (
 )
 
 // Artifact ids in the real md_<24 hex> shape. draft1 and notes share the
-// composer's short mention width ("@md_3fa09c1b2"), so that short form is
+// composer's short mention width ("@md_1a2b3c4d5"), so that short form is
 // ambiguous in the fixture while draft2's is not.
 const (
-	compareDraft1 = "md_3fa09c1b2d4e5f60718293a4"
-	compareDraft2 = "md_77ab01cd9e8f7a6b5c4d3e2f"
-	compareNotes  = "md_3fa09c1b2ffff0000aaaabbb"
+	compareDraft1 = "md_1a2b3c4d5d4e5f60718293a4"
+	compareDraft2 = "md_2b3c4d5e6e8f7a6b5c4d3e2f"
+	compareNotes  = "md_1a2b3c4d5ffff0000aaaabbb"
 	compareCopy   = "md_c0c0c0c0c0c0c0c0c0c0c0c0"
 )
 
@@ -98,7 +98,7 @@ func compareConversationFixture(t *testing.T, storage ConfigStorage, userTurn ..
 		searchConversationFixture("conv_cmp", "Drafts", "2026-10-01T11:00:00Z"),
 		searchTurnFixture("turn_000001", "assistant", "2026-10-01T10:00:00Z",
 			compareDraft1Doc.content(),
-			HistoryContent{Type: "image", ArtifactID: "img_3fa09c1b2aaa", Path: "artifacts/img_3fa09c1b2aaa.png", MimeType: "image/png"}),
+			HistoryContent{Type: "image", ArtifactID: "img_1a2b3c4d5aaa", Path: "artifacts/img_1a2b3c4d5aaa.png", MimeType: "image/png"}),
 		searchTurnFixture("turn_000002", "assistant", "2026-10-01T10:30:00Z",
 			compareDraft2Doc.content(), compareNotesDoc.content(), compareCopyDoc.content()),
 		searchTurnFixture("turn_000003", "user", "2026-10-01T11:00:00Z", userTurn...),
@@ -183,7 +183,7 @@ func TestCompareDocumentsToolNamedSides(t *testing.T) {
 
 	// The short @-mention form resolves as a unique prefix, and naming both
 	// sides reverses the default order.
-	output, _, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "compare_documents", ArtifactID: "@md_77ab01cd9", CompareArtifactID: compareDraft1})
+	output, _, err := definition.Execute(t.Context(), tools, HarnessToolCall{Name: "compare_documents", ArtifactID: "@md_2b3c4d5e6", CompareArtifactID: compareDraft1})
 	if err != nil {
 		t.Fatalf("named compare returned error: %v", err)
 	}
@@ -226,8 +226,8 @@ func TestCompareDocumentsToolErrors(t *testing.T) {
 		{"three unnamed", []HistoryContent{compareDraft1Doc.content(), compareDraft2Doc.content(), compareNotesDoc.content()}, HarnessToolCall{}, "this turn references 3 documents"},
 		{"three, one named", []HistoryContent{compareDraft1Doc.content(), compareDraft2Doc.content(), compareNotesDoc.content()}, HarnessToolCall{ArtifactID: compareNotes}, "name the two to compare"},
 		{"same document twice", []HistoryContent{compareDraft1Doc.content(), compareDraft2Doc.content()}, HarnessToolCall{ArtifactID: compareDraft1, CompareArtifactID: "@" + compareDraft1}, "same document"},
-		{"ambiguous prefix", []HistoryContent{compareDraft1Doc.content(), compareDraft2Doc.content()}, HarnessToolCall{ArtifactID: "@md_3fa09c1b2"}, "2 documents whose id starts with"},
-		{"not a document", []HistoryContent{compareDraft1Doc.content(), compareDraft2Doc.content()}, HarnessToolCall{ArtifactID: "img_3fa09c1b2aaa"}, "is an image, not a document"},
+		{"ambiguous prefix", []HistoryContent{compareDraft1Doc.content(), compareDraft2Doc.content()}, HarnessToolCall{ArtifactID: "@md_1a2b3c4d5"}, "2 documents whose id starts with"},
+		{"not a document", []HistoryContent{compareDraft1Doc.content(), compareDraft2Doc.content()}, HarnessToolCall{ArtifactID: "img_1a2b3c4d5aaa"}, "is an image, not a document"},
 		{"unknown id", []HistoryContent{compareDraft1Doc.content(), compareDraft2Doc.content()}, HarnessToolCall{CompareArtifactID: "md_nope"}, "no document with id \"md_nope\""},
 	}
 	for _, tc := range cases {
@@ -378,7 +378,7 @@ func TestResolveDocumentCompare(t *testing.T) {
 		"no conversation": {BeforeArtifactID: compareDraft1, AfterArtifactID: compareDraft2},
 		"no after":        {ConversationID: "conv_cmp", BeforeArtifactID: compareDraft1},
 		"unknown":         {ConversationID: "conv_cmp", BeforeArtifactID: compareDraft1, AfterArtifactID: "md_nope"},
-		"image":           {ConversationID: "conv_cmp", BeforeArtifactID: "img_3fa09c1b2aaa", AfterArtifactID: compareDraft2},
+		"image":           {ConversationID: "conv_cmp", BeforeArtifactID: "img_1a2b3c4d5aaa", AfterArtifactID: compareDraft2},
 	} {
 		if _, err := app.ResolveDocumentCompare(req); err == nil {
 			t.Fatalf("%s: want an error", name)
@@ -395,8 +395,8 @@ func TestCompareDocumentsActivityAndKwargs(t *testing.T) {
 
 	// The kwarg dialects fill both ids under either spelling.
 	call := HarnessToolCall{Name: "compare_documents"}
-	applyKwargs(&call, "artifact_id='@md_3fa09c1b2', compareArtifactId='md_77ab01cd9'")
-	if call.ArtifactID != "@md_3fa09c1b2" || call.CompareArtifactID != "md_77ab01cd9" {
+	applyKwargs(&call, "artifact_id='@md_1a2b3c4d5', compareArtifactId='md_2b3c4d5e6'")
+	if call.ArtifactID != "@md_1a2b3c4d5" || call.CompareArtifactID != "md_2b3c4d5e6" {
 		t.Fatalf("kwargs call = %+v", call)
 	}
 }

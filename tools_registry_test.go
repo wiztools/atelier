@@ -299,7 +299,7 @@ func TestGenerateVideoRejectsForeignParams(t *testing.T) {
 	def := videoGenerationToolDefinition(AppConfig{}, false)
 
 	errs := def.Validate("toolCalls[0]", HarnessToolCall{
-		Name: "generate_video", Content: "morph", ImageRole: "keyframes", ArtifactID: "img_f06f522b"})
+		Name: "generate_video", Content: "morph", ImageRole: "keyframes", ArtifactID: "img_2b3c4d5e"})
 	if len(errs) != 1 || !strings.Contains(errs[0], "artifactId is not a generate_video parameter") {
 		t.Fatalf("artifactId should be rejected with the binding correction, got %v", errs)
 	}

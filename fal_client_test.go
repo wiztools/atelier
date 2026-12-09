@@ -816,7 +816,7 @@ func TestResolveMediaURLSmallStaysInline(t *testing.T) {
 
 // TestResolveMediaURLLargeUploadsToCDN verifies a payload above the threshold
 // triggers the two-step CDN upload (token + file POST) and returns the hosted
-// access_url. This is the path that fixes the lip-sync 422 from conv_d461.
+// access_url. This is the path that fixes a recorded lip-sync 422.
 func TestResolveMediaURLLargeUploadsToCDN(t *testing.T) {
 	// Build a payload over the 1 MB threshold (4-byte WebM magic × 300k ≈ 1.2 MB).
 	largeData := bytes.Repeat([]byte{0x1a, 0x45, 0xdf, 0xa3}, 300000)

@@ -6612,8 +6612,8 @@ func TestAudioClipNoteCarriesMeasuredLengths(t *testing.T) {
 // TestMessagesWithAttachmentNotesAnnotatesLatestUserOnly verifies the annotation
 // is prepended to the latest user message only (not historical turns, not
 // assistant turns), and that the media bytes are stripped. This is the fix for
-// conv_603a4d0: without the note, triage couldn't see the lip sync attachments
-// and decided no tools were needed.
+// a recorded failure: without the note, triage couldn't see the lip sync
+// attachments and decided no tools were needed.
 func TestMessagesWithAttachmentNotesAnnotatesLatestUserOnly(t *testing.T) {
 	messages := []ChatMessage{
 		{Role: "user", Content: "older turn", Images: []string{"data:image/png;base64,AAA"}}, // historical — no note

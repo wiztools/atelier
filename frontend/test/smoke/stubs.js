@@ -113,7 +113,7 @@
     video: compositionDraft,
     audio: {
       schemaVersion: 1, name: 'Swim - BGM', output: {width: 0, height: 0, fps: 0, fit: 'pad'}, video: [],
-      audioLanes: [{id: 'lane_1', name: 'Audio 1', gainDb: 0, muted: false, segments: [{id: 'seg_1', ref: audioRef('aud_f89a79bc', 8.5), inSeconds: 0, outSeconds: 8.5, startSeconds: 0, gainDb: 0, fadeInSeconds: 0, fadeOutSeconds: 0, ducks: []}]}],
+      audioLanes: [{id: 'lane_1', name: 'Audio 1', gainDb: 0, muted: false, segments: [{id: 'seg_1', ref: audioRef('aud_5e6f7a8b', 8.5), inSeconds: 0, outSeconds: 8.5, startSeconds: 0, gainDb: 0, fadeInSeconds: 0, fadeOutSeconds: 0, ducks: []}]}],
     },
   };
   let renderCount = 0;
@@ -193,7 +193,7 @@
     },
     SearchConversations: () => ({results: [{conversation: conversations[1], titleMatched: true, matches: []}], truncated: false}),
     SeedComposition: (req) => ({conversationId: req.conversationId, conversationTitle: 'Storyboard ideas', doc: seeds[window.__atelier.seed], missingRefs: [], warnings: []}),
-    SaveCompositionEdit: (req) => ({conversationId: req.conversationId, artifactId: 'cmp_5682abb1c3d4', url: '/atelier-artifact/conv_alpha/cmp_5682abb1c3d4.json', doc: req.doc, summary: 'Swim - BGM · audio-only mix'}),
+    SaveCompositionEdit: (req) => ({conversationId: req.conversationId, artifactId: 'cmp_6f708192a3b4', url: '/atelier-artifact/conv_alpha/cmp_6f708192a3b4.json', doc: req.doc, summary: 'Swim - BGM · audio-only mix'}),
     // The comic editor's bindings. A saved revision is echoed back as Go
     // echoes it (the server's normalization wins), and kept whole for the step
     // that asserts on what the editor sent. Each save is its own revision —

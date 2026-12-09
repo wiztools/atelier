@@ -459,7 +459,7 @@ func compareDocumentsToolDefinition() HarnessToolDefinition {
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"artifactId":        stringParam(`Optional — the BEFORE document (the older draft, shown on the left): a document artifact id from this conversation, full ("md_3fa09c1b2d4e5f60718293a4") or the short @-mention form the user typed ("@md_3fa09c1b2"). Omit to use the first document this turn attaches or @-mentions.`),
+				"artifactId":        stringParam(`Optional — the BEFORE document (the older draft, shown on the left): a document artifact id from this conversation, full ("md_1a2b3c4d5d4e5f60718293a4") or the short @-mention form the user typed ("@md_1a2b3c4d5"). Omit to use the first document this turn attaches or @-mentions.`),
 				"compareArtifactId": stringParam(`Optional — the AFTER document (the newer draft, shown on the right), in the same forms. Omit to use the second document this turn attaches or @-mentions.`),
 			},
 			"required": []string{},

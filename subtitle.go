@@ -379,7 +379,7 @@ func normalizeSubtitleArtifactID(id string) string {
 // (normalized, so the @-mention form works) matches an artifact id exactly,
 // else as the UNIQUE prefix of one subtitle artifact id: the planner only ever
 // sees the composer's truncated mention form, so a small model mimicking it
-// passes "@trc_1a2b3c4d" for trc_1a2b3c4d5e6f708192a3b4c
+// passes "@trc_1a2b3c4d" for trc_1a2b3c4d5e6f708192a3b4c5
 // (the exact-match-only walk failed a burn whose default path would have found
 // the very same file). Candidates are counted by DISTINCT id — an @-mentioned
 // artifact re-rides the citing user turn under its original id, so the same

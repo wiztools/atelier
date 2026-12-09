@@ -299,7 +299,7 @@ type HarnessToolCall struct {
 	// artifact to read (e.g. "trc_ab12cd34") — omit to use the newest
 	// .vtt/.srt artifact, or the subtitle file an earlier call in this same
 	// turn produced; for compare_documents the BEFORE document. The planner
-	// may pass the composer's @-mention form ("@md_3fa09c1b2"); each tool
+	// may pass the composer's @-mention form ("@md_1a2b3c4d5"); each tool
 	// resolves it as an exact id or a unique prefix. Planner-only — declared
 	// in harnessToolPlanSchema and validated per-tool.
 	ArtifactID string `json:"artifactId,omitempty"`
@@ -3570,8 +3570,8 @@ func toolCodeDialectToToolCalls(content string, registry HarnessToolRegistry) []
 	// both ':' and '=' separators, so the same arg parser handles the body.
 	calls = append(calls, bracketedDialectToToolCalls(content, registry, '{', '}', matchBrace)...)
 	// Anthropic XML tool blocks: <invoke name="NAME"><parameter name="k">v</parameter>…
-	// conv_6016bce: the planner emitted the correct call in this markup instead of
-	// the plan JSON.
+	// In one recorded turn the planner emitted the correct call in this markup
+	// instead of the plan JSON.
 	calls = append(calls, xmlToolBlockToToolCalls(content, registry)...)
 	if len(calls) == 0 {
 		return nil
