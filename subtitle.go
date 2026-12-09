@@ -363,7 +363,7 @@ func subtitleFormatForExtension(extension string) string {
 
 // normalizeSubtitleArtifactID reads a planner-supplied artifact id in the
 // forms the model actually sees: the full id, or the composer's @-mention
-// display form ("@trc_9588b815" — a leading @ and the id truncated to the
+// display form ("@trc_1a2b3c4d" — a leading @ and the id truncated to the
 // chip's short width). The @ is dropped here; the truncation is resolved by
 // newestSubtitleArtifact's prefix match. An id that is nothing but the @ (or
 // whitespace) normalizes to empty, i.e. the default source.
@@ -379,7 +379,7 @@ func normalizeSubtitleArtifactID(id string) string {
 // (normalized, so the @-mention form works) matches an artifact id exactly,
 // else as the UNIQUE prefix of one subtitle artifact id: the planner only ever
 // sees the composer's truncated mention form, so a small model mimicking it
-// passes "@trc_9588b815" for trc_9588b815d51acc11b26e98d1
+// passes "@trc_1a2b3c4d" for trc_1a2b3c4d5e6f708192a3b4c
 // (conv_84ff8fa9dea9621f290e31e8 — the exact-match-only walk failed a burn
 // whose default path would have found the very same file). Candidates are
 // counted by DISTINCT id — an @-mentioned artifact re-rides the citing user
