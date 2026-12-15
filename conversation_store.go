@@ -15,12 +15,14 @@ import (
 
 const (
 	// maxConversationList is the hard cap on how many conversations the sidebar
-	// list returns. We intentionally never page beyond the most recent 100.
+	// list returns from EACH population — standalone chats and project-scoped
+	// ones — so neither can crowd the other out of its listing. We
+	// intentionally never page beyond the most recent 100 of each.
 	maxConversationList = 100
-	// listCandidateOverfetch is how many conversation.json files we shortlist by
-	// file mtime (a cheap, no-parse proxy for recency) before parsing. The 50
-	// slots of slack above maxConversationList absorb minor mtime/UpdatedAt skew
-	// so the exact UpdatedAt re-sort below is not starved.
+	// listCandidateOverfetch is how many survivors of each population the parse
+	// collects before it stops reading candidates. The 50 slots of slack above
+	// maxConversationList absorb minor mtime/UpdatedAt skew so the exact
+	// UpdatedAt re-sort below is not starved.
 	listCandidateOverfetch = 150
 )
 
@@ -30,10 +32,18 @@ type conversationCandidate struct {
 }
 
 // listConversations returns the most-recently-updated conversations, capped at
-// maxConversationList. It avoids parsing every conversation.json on disk: it
-// walks the tree collecting only (path, mtime) per conversation, shortlists the
-// newest listCandidateOverfetch by mtime, parses just those, then orders the
-// survivors by the exact UpdatedAt field and applies the cap.
+// maxConversationList from each population. It walks the tree collecting only
+// (path, mtime) per conversation, then parses candidates newest-first by file
+// mtime (a cheap, no-parse proxy for recency) until each population holds
+// listCandidateOverfetch survivors or the candidates run out — so it reads
+// every conversation.json only where one population is rare — orders the
+// survivors by the exact UpdatedAt field, and applies the cap per population.
+//
+// The cap is per population because the sidebar renders the two separately:
+// its standalone Chats section filters project-scoped conversations out, since
+// they are listed under their library's project rows instead. Under one shared
+// cap a run of project chats evicted the standalone chats from their only
+// listing — the sidebar showed two chats where hundreds stood on disk.
 func listConversations(storage ConfigStorage) ([]ConversationSummary, error) {
 	root := filepath.Join(storage.History, "conversations")
 	candidates := []conversationCandidate{}
@@ -65,19 +75,21 @@ func listConversations(storage ConfigStorage) ([]ConversationSummary, error) {
 		return nil, err
 	}
 
-	// Shortlist the newest candidates by mtime, then parse only those.
+	// Newest candidates first by mtime, then parse in that order. A fixed
+	// shortlist cannot work here: a conversation's population is only known
+	// once it is parsed, so the parse runs until both populations are full.
 	sort.Slice(candidates, func(i, j int) bool {
 		if candidates[i].mtime.Equal(candidates[j].mtime) {
 			return candidates[i].path < candidates[j].path
 		}
 		return candidates[i].mtime.After(candidates[j].mtime)
 	})
-	if len(candidates) > listCandidateOverfetch {
-		candidates = candidates[:listCandidateOverfetch]
-	}
 
-	summaries := make([]ConversationSummary, 0, len(candidates))
+	var standalone, project []ConversationSummary
 	for _, candidate := range candidates {
+		if len(standalone) >= listCandidateOverfetch && len(project) >= listCandidateOverfetch {
+			break
+		}
 		var conversation HistoryConversation
 		if err := readJSONFile(candidate.path, &conversation); err != nil {
 			return nil, err
@@ -87,21 +99,36 @@ func listConversations(storage ConfigStorage) ([]ConversationSummary, error) {
 		if conversation.DeletedAt != "" {
 			continue
 		}
-		summaries = append(summaries, conversationSummaryFrom(conversation))
+		if conversation.ProjectID == "" {
+			standalone = append(standalone, conversationSummaryFrom(conversation))
+		} else {
+			project = append(project, conversationSummaryFrom(conversation))
+		}
 	}
 
-	// Exact ordering by UpdatedAt (RFC3339 strings sort chronologically), then
-	// apply the hard cap.
+	// Exact ordering by UpdatedAt (RFC3339 strings sort chronologically) and
+	// the cap per population, then the two in one newest-first list.
+	summaries := make([]ConversationSummary, 0, len(standalone)+len(project))
+	for _, population := range [][]ConversationSummary{standalone, project} {
+		sortConversationsNewestFirst(population)
+		if len(population) > maxConversationList {
+			population = population[:maxConversationList]
+		}
+		summaries = append(summaries, population...)
+	}
+	sortConversationsNewestFirst(summaries)
+	return summaries, nil
+}
+
+// sortConversationsNewestFirst orders summaries by their exact UpdatedAt field
+// (RFC3339 strings sort chronologically), breaking ties on ID.
+func sortConversationsNewestFirst(summaries []ConversationSummary) {
 	sort.Slice(summaries, func(i, j int) bool {
 		if summaries[i].UpdatedAt == summaries[j].UpdatedAt {
 			return summaries[i].ID < summaries[j].ID
 		}
 		return summaries[i].UpdatedAt > summaries[j].UpdatedAt
 	})
-	if len(summaries) > maxConversationList {
-		summaries = summaries[:maxConversationList]
-	}
-	return summaries, nil
 }
 
 func getConversation(storage ConfigStorage, conversationID string) (ConversationDetail, error) {

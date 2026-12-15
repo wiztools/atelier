@@ -14,6 +14,13 @@ import (
 // UpdatedAt field and the on-disk mtime independently.
 func seedListConversation(t *testing.T, historyDir, id, updatedAt string, mtime time.Time) {
 	t.Helper()
+	seedListConversationInProject(t, historyDir, id, updatedAt, mtime, "")
+}
+
+// seedListConversationInProject is seedListConversation for a project-scoped
+// conversation; an empty projectID seeds a standalone one.
+func seedListConversationInProject(t *testing.T, historyDir, id, updatedAt string, mtime time.Time, projectID string) {
+	t.Helper()
 	dir := filepath.Join(historyDir, "conversations", id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatalf("mkdir %s: %v", dir, err)
@@ -25,6 +32,7 @@ func seedListConversation(t *testing.T, historyDir, id, updatedAt string, mtime 
 		Title:         "conv " + id,
 		CreatedAt:     updatedAt,
 		UpdatedAt:     updatedAt,
+		ProjectID:     projectID,
 	}
 	path := filepath.Join(dir, "conversation.json")
 	if err := writeJSONFile(path, conv); err != nil {
@@ -161,6 +169,93 @@ func TestListConversationsOrdersByUpdatedAtNotMtime(t *testing.T) {
 	want := []string{"x", "y", "z"}
 	if !reflect.DeepEqual(gotIDs, want) {
 		t.Fatalf("final order must follow UpdatedAt not mtime: want %v, got %v", want, gotIDs)
+	}
+}
+
+// A run of project chats newer than every standalone chat must not evict the
+// standalone ones: the sidebar lists the two populations separately, so each
+// gets its own cap.
+func TestListConversationsProjectChatsDoNotCrowdOutStandalone(t *testing.T) {
+	historyDir := filepath.Join(t.TempDir(), "history")
+	base := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < maxConversationList+5; i++ {
+		ts := base.Add(time.Duration(-i) * time.Minute)
+		seedListConversationInProject(t, historyDir, fmt.Sprintf("proj-%03d", i), ts.Format(time.RFC3339), ts, "prj_book")
+	}
+	for i := 0; i < 3; i++ {
+		// Older than every project chat, and past the old shortlist's reach.
+		ts := base.Add(-time.Duration(maxConversationList+50+i) * time.Minute)
+		seedListConversation(t, historyDir, fmt.Sprintf("solo-%03d", i), ts.Format(time.RFC3339), ts)
+	}
+
+	got, err := listConversations(ConfigStorage{History: historyDir})
+	if err != nil {
+		t.Fatalf("listConversations: %v", err)
+	}
+	if len(got) != maxConversationList+3 {
+		t.Fatalf("want %d (100 project + 3 standalone), got %d", maxConversationList+3, len(got))
+	}
+	var standalone []string
+	for _, s := range got {
+		if s.ProjectID == "" {
+			standalone = append(standalone, s.ID)
+		}
+	}
+	want := []string{"solo-000", "solo-001", "solo-002"}
+	if !reflect.DeepEqual(standalone, want) {
+		t.Fatalf("standalone chats: want %v, got %v", want, standalone)
+	}
+	if got[0].ID != "proj-000" || got[maxConversationList-1].ID != "proj-099" {
+		t.Fatalf("project chats: want proj-000..proj-099 newest-first, got first=%s last=%s", got[0].ID, got[maxConversationList-1].ID)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].UpdatedAt > got[i-1].UpdatedAt {
+			t.Fatalf("list is not newest-first at %d: %s before %s", i, got[i-1].ID, got[i].ID)
+		}
+	}
+}
+
+// Each population is capped on its own: the two interleaved by recency, both
+// past the overfetch, yield the newest 100 of each in one newest-first list.
+func TestListConversationsCapsEachPopulationAt100(t *testing.T) {
+	historyDir := filepath.Join(t.TempDir(), "history")
+	base := time.Date(2026, 7, 17, 12, 0, 0, 0, time.UTC)
+	for i := 0; i < listCandidateOverfetch+10; i++ {
+		solo := base.Add(-time.Duration(2*i) * time.Minute)
+		proj := solo.Add(-time.Minute)
+		seedListConversation(t, historyDir, fmt.Sprintf("solo-%03d", i), solo.Format(time.RFC3339), solo)
+		seedListConversationInProject(t, historyDir, fmt.Sprintf("proj-%03d", i), proj.Format(time.RFC3339), proj, "prj_book")
+	}
+
+	got, err := listConversations(ConfigStorage{History: historyDir})
+	if err != nil {
+		t.Fatalf("listConversations: %v", err)
+	}
+	if len(got) != 2*maxConversationList {
+		t.Fatalf("want %d (100 of each population), got %d", 2*maxConversationList, len(got))
+	}
+	withinCap := map[string]bool{}
+	for i := 0; i < maxConversationList; i++ {
+		withinCap[fmt.Sprintf("solo-%03d", i)] = true
+		withinCap[fmt.Sprintf("proj-%03d", i)] = true
+	}
+	counts := map[string]int{}
+	for _, s := range got {
+		if !withinCap[s.ID] {
+			t.Fatalf("conversation past the cap listed: %s", s.ID)
+		}
+		counts[s.ProjectID]++
+	}
+	if counts[""] != maxConversationList || counts["prj_book"] != maxConversationList {
+		t.Fatalf("want 100 per population, got %v", counts)
+	}
+	if got[0].ID != "solo-000" || got[1].ID != "proj-000" {
+		t.Fatalf("newest first: want solo-000 then proj-000, got %s then %s", got[0].ID, got[1].ID)
+	}
+	for i := 1; i < len(got); i++ {
+		if got[i].UpdatedAt > got[i-1].UpdatedAt {
+			t.Fatalf("list is not newest-first at %d: %s before %s", i, got[i-1].ID, got[i].ID)
+		}
 	}
 }
 
