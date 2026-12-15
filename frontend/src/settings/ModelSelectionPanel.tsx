@@ -29,6 +29,7 @@ import {
   defaultFalSoundEffectsVideoModel,
   defaultFalVoiceDesignModel,
   defaultFalVoiceChangerModel,
+  defaultFalDialogueModel,
   defaultFalAudioExtendModel,
   defaultFalTranscribeModel,
   defaultReplicateTranscribeModel,
@@ -50,6 +51,7 @@ import {
   defaultRunwareLipsyncImageModel,
   defaultRunwareLipsyncVideoModel,
   defaultRunwareSpeechModel,
+  defaultRunwareDialogueModel,
   defaultRunwareTranscribeModel,
   defaultRunwareSoundEffectsModel,
   defaultRunwareSoundEffectsVideoModel,
@@ -64,6 +66,7 @@ import {
   defaultReplicateSoundEffectsModel,
   defaultReplicateSoundEffectsVideoModel,
   defaultReplicateSpeechModel,
+  defaultReplicateDialogueModel,
   defaultReplicateAudioExtendModel,
   videoResolutionOptions,
   videoResolutionLabels,
@@ -228,6 +231,7 @@ type ModelSelectionValue = {
   runwareVideoCharacterModel: string;
   runwareInpaintModel: string;
   runwareSpeechModel: string;
+  runwareDialogueModel: string;
   runwareTranscribeModel: string;
   runwareSoundEffectsModel: string;
   runwareSoundEffectsVideoModel: string;
@@ -260,6 +264,7 @@ type ModelSelectionValue = {
   falSoundEffectsVideoModel: string;
   falVoiceDesignModel: string;
   falVoiceChangerModel: string;
+  falDialogueModel: string;
   falAudioExtendModel: string;
   transcriptionProvider: 'fal' | 'local-whisper' | 'replicate' | 'runware';
   falTranscribeModel: string;
@@ -271,6 +276,7 @@ type ModelSelectionValue = {
   speechProvider: SpeechProviderID;
   ollamaSpeechModel: string;
   replicateSpeechModel: string;
+  replicateDialogueModel: string;
   audioProvider: 'fal' | 'replicate' | 'runware';
   replicateSoundEffectsModel: string;
   replicateSoundEffectsVideoModel: string;
@@ -339,6 +345,7 @@ function overrideKeysFromRecord(overrides: main.ConversationModelOverrides | nul
   if (overrides.soundEffectsVideoModel) keys.add('soundEffectsVideoModel');
   if (overrides.voiceDesignModel) keys.add('voiceDesignModel');
   if (overrides.voiceChangerModel) keys.add('voiceChangerModel');
+  if (overrides.dialogueModel) keys.add('dialogueModel');
   if (overrides.audioExtendModel) keys.add('audioExtendModel');
   if (overrides.transcribeModel) keys.add('transcribeModel');
   if (overrides.transcriptionProvider) keys.add('transcriptionProvider');
@@ -412,6 +419,8 @@ function conversationOverridesPayload(draft: ModelSelectionValue, keys: Readonly
   if (keys.has('soundEffectsVideoModel')) payload.soundEffectsVideoModel = draft.audioProvider === 'replicate' ? draft.replicateSoundEffectsVideoModel : draft.audioProvider === 'runware' ? draft.runwareSoundEffectsVideoModel : draft.falSoundEffectsVideoModel;
   if (keys.has('voiceDesignModel')) payload.voiceDesignModel = draft.falVoiceDesignModel;
   if (keys.has('voiceChangerModel')) payload.voiceChangerModel = draft.falVoiceChangerModel;
+  // The dialogue model lands on the slot the effective speech provider reads.
+  if (keys.has('dialogueModel')) payload.dialogueModel = draft.speechProvider === 'replicate' ? draft.replicateDialogueModel : draft.speechProvider === 'runware' ? draft.runwareDialogueModel : draft.falDialogueModel;
   if (keys.has('audioExtendModel')) payload.audioExtendModel = draft.audioProvider === 'replicate' ? draft.replicateAudioExtendModel : draft.falAudioExtendModel;
   // The transcription model lands on the slot the effective provider reads,
   // mirroring the video pair's provider-conditional overlay.
@@ -477,6 +486,7 @@ function ModelSelectionPanel({
     runwareVideoRestyleModels: main.RunwareModel[];
     runwareVideoCharacterModels: main.RunwareModel[];
     runwareSpeechModels: main.RunwareModel[];
+    runwareDialogueModels: main.RunwareModel[];
     runwareTranscribeModels: main.RunwareModel[];
     runwareSoundEffectModels: main.RunwareModel[];
     runwareSoundEffectsVideoModels: main.RunwareModel[];
@@ -497,6 +507,7 @@ function ModelSelectionPanel({
     replicateSoundEffectsVideoModels: main.ReplicateModel[];
     replicateAudioExtendModels: main.ReplicateModel[];
     replicateSpeechModels: main.ReplicateModel[];
+    replicateDialogueModels: main.ReplicateModel[];
     falVideoModels: main.FalModel[];
     falVideoImageModels: main.FalModel[];
     falVideoKeyframeModels: main.FalModel[];
@@ -512,6 +523,7 @@ function ModelSelectionPanel({
     falAudioExtendModels: main.FalModel[];
     falVoiceDesignModels: main.FalModel[];
     falVoiceChangerModels: main.FalModel[];
+    falDialogueModels: main.FalModel[];
     falTranscribeModels: main.FalModel[];
     falUpscaleModels: main.FalModel[];
     falLipsyncImageModels: main.FalModel[];
@@ -566,6 +578,7 @@ function ModelSelectionPanel({
   const runwareVideoRestyleOptions = falModelOptionList(catalogs.runwareVideoRestyleModels);
   const runwareVideoCharacterOptions = falModelOptionList(catalogs.runwareVideoCharacterModels);
   const runwareSpeechOptions = falModelOptionList(catalogs.runwareSpeechModels);
+  const runwareDialogueOptions = falModelOptionList(catalogs.runwareDialogueModels);
   const runwareTranscribeOptions = falModelOptionList(catalogs.runwareTranscribeModels);
   const runwareSoundEffectOptions = falModelOptionList(catalogs.runwareSoundEffectModels);
   const runwareSoundEffectsVideoOptions = falModelOptionList(catalogs.runwareSoundEffectsVideoModels);
@@ -584,6 +597,7 @@ function ModelSelectionPanel({
   const replicateLipsyncVideoOptions = falModelOptionList(catalogs.replicateLipsyncVideoModels);
   const replicateSoundEffectOptions = falModelOptionList(catalogs.replicateSoundEffectsModels);
   const replicateSpeechOptions = falModelOptionList(catalogs.replicateSpeechModels);
+  const replicateDialogueOptions = falModelOptionList(catalogs.replicateDialogueModels);
   const replicateSoundEffectsVideoOptions = falModelOptionList(catalogs.replicateSoundEffectsVideoModels);
   const replicateAudioExtendOptions = falModelOptionList(catalogs.replicateAudioExtendModels);
   const falUpscaleOptions = falModelOptionList(catalogs.falUpscaleModels);
@@ -609,6 +623,7 @@ function ModelSelectionPanel({
   const falAudioExtendOptions = falModelOptionList(catalogs.falAudioExtendModels);
   const falVoiceDesignOptions = falModelOptionList(catalogs.falVoiceDesignModels);
   const falVoiceChangerOptions = falModelOptionList(catalogs.falVoiceChangerModels);
+  const falDialogueOptions = falModelOptionList(catalogs.falDialogueModels);
   const falTranscribeOptions = falModelOptionList(catalogs.falTranscribeModels);
   const falLipsyncImageOptions = falModelOptionList(catalogs.falLipsyncImageModels);
   const falLipsyncVideoOptions = falModelOptionList(catalogs.falLipsyncVideoModels);
@@ -1943,6 +1958,58 @@ function ModelSelectionPanel({
                   options={falAudioOptions}
                   allowCustom
                 />
+              </div>
+            )}
+            {value.speechProvider === 'ollama' ? (
+              <span className="hint">Multi-voice dialogue (the generate_dialogue tool) needs a cloud speech provider — fal.ai, Replicate, or Runware; the local Ollama route speaks one voice per call.</span>
+            ) : (
+              <div className="field">
+                <div className="field-label-row">
+                  {fieldLabel(
+                    value.speechProvider === 'runware' ? 'runware-dialogue-model' : value.speechProvider === 'replicate' ? 'replicate-dialogue-model' : 'fal-dialogue-model',
+                    `Dialogue Model (${value.speechProvider === 'runware' ? 'Runware' : value.speechProvider === 'replicate' ? 'Replicate' : 'fal.ai'})`,
+                    'dialogueModel',
+                  )}
+                  <InfoHint
+                    label="Dialogue model"
+                    text={value.speechProvider === 'runware'
+                      ? "Runware's models that speak a multi-voice script (the generate_dialogue tool): a line-per-turn script, “Voice: what they say”, rendered as one recording. Gemini TTS speaks exactly two speakers cast from its voice names; Fish Audio S3 Pro up to eight, cast by Fish Audio library voice id; Dia2 clones its speakers from attached reference clips. Offered only while the Speech Provider above is Runware."
+                      : value.speechProvider === 'replicate'
+                        ? "Replicate's models that speak a multi-voice script (the generate_dialogue tool): a line-per-turn script, “Voice: what they say”, rendered as one recording. Google's Gemini TTS speaks two speakers, one voice each; Microsoft's VibeVoice up to four. Replicate reports no per-run price, so these calls show as “?” in usage. Offered only while the Speech Provider above is Replicate."
+                        : "Speaks a multi-voice CONVERSATION as one recording (the generate_dialogue tool): a line-per-turn script, “Voice: what they say”, with each line in its voice. ElevenLabs' text-to-dialogue (the default) takes up to 10 voices and 2,000 characters per call; the list also carries Google's Gemini TTS in two-speaker mode and Mureka's podcast endpoint. The voices are each endpoint's own catalog, listed for the planner from its published schema. Offered only while the Speech Provider above is fal.ai — a dialogue-only endpoint cannot serve as the Speech Model."}
+                  />
+                </div>
+                {value.speechProvider === 'runware' ? (
+                  <ModelCombobox
+                    id="runware-dialogue-model"
+                    ariaLabel="Runware dialogue model"
+                    placeholder={defaultRunwareDialogueModel}
+                    value={value.runwareDialogueModel}
+                    onChange={(next) => onChange({runwareDialogueModel: next})}
+                    options={runwareDialogueOptions}
+                    allowCustom
+                  />
+                ) : value.speechProvider === 'replicate' ? (
+                  <ModelCombobox
+                    id="replicate-dialogue-model"
+                    ariaLabel="Replicate dialogue model"
+                    placeholder={defaultReplicateDialogueModel}
+                    value={value.replicateDialogueModel}
+                    onChange={(next) => onChange({replicateDialogueModel: next})}
+                    options={replicateDialogueOptions}
+                    allowCustom
+                  />
+                ) : (
+                  <ModelCombobox
+                    id="fal-dialogue-model"
+                    ariaLabel="fal.ai dialogue model"
+                    placeholder={defaultFalDialogueModel}
+                    value={value.falDialogueModel}
+                    onChange={(next) => onChange({falDialogueModel: next})}
+                    options={falDialogueOptions}
+                    allowCustom
+                  />
+                )}
               </div>
             )}
             <div className="field">

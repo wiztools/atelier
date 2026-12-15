@@ -1694,6 +1694,17 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 				}
 			}
 			schema := schemaCache.Get(ctx, req.Model)
+			// A dialogue-only endpoint cannot speak one voice: it requires a
+			// turn list and declares no text input, so the generic body below
+			// would 422 with none of what it needs. The picker no longer offers
+			// these as speech models, but a config that stored one earlier
+			// still resolves here — refuse before the request leaves, naming
+			// both fixes. fal's Gemini TTS is dialogue-shaped AND a fine
+			// single-voice model (prompt + voice), so the refusal is
+			// falDialogueOnly's call, not the flavor's.
+			if falDialogueOnly(schema, falOverrides, req.Model) {
+				return GeneratedAudio{}, fmt.Errorf("the configured fal.ai speech model %q is a multi-speaker dialogue endpoint, so it cannot speak a single voice. Pick a single-voice speech model in Settings → Models, or use generate_dialogue for a conversation", req.Model)
+			}
 			body, notices := resolveAudioBody(schema, req, falOverrides)
 			job := &mediaJob{}
 			client.jobSink = job
@@ -1769,6 +1780,141 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 				hints.RequestID = job.ID
 				generated.CostMicros = app.estimateFalGenerationCost(ctx, config, req.Model, hints)
 			}
+			return generated, err
+		}
+		gateway.tools.GenerateDialogue = func(ctx context.Context, req DialogueGenerateRequest) (GeneratedAudio, error) {
+			// Cloud-only on every provider (fal, Replicate, Runware): airplane
+			// mode refuses the call.
+			if err := airplaneMediaError(config, "dialogue generation"); err != nil {
+				return GeneratedAudio{}, err
+			}
+			provider := resolveSpeechProvider(config)
+			if provider == "ollama" {
+				return GeneratedAudio{}, errors.New("the local Ollama speech route serves no dialogue; switch the Speech Provider to fal.ai, Replicate, or Runware in Settings → Models")
+			}
+			if provider == "replicate" {
+				apiKey, err := loadReplicateAPIKey()
+				if err != nil {
+					return GeneratedAudio{}, err
+				}
+				if strings.TrimSpace(apiKey) == "" {
+					return GeneratedAudio{}, errReplicateKeyNotConfigured
+				}
+				client := newReplicateClient(app.client, apiKey)
+				schema := replicateSchemaCache.Get(ctx, req.Model)
+				// Nothing uploads a reference clip here: Replicate's Dia cannot
+				// take one (the resolver's notice says why), and every other
+				// flavor casts from its catalog.
+				body, notices, err := resolveReplicateDialogueInput(schema, req)
+				if err != nil {
+					return GeneratedAudio{Notices: notices}, err
+				}
+				job := &mediaJob{}
+				client.jobSink = job
+				// CostMicros stays unset (Replicate reports no cost; the engine
+				// layer stamps CostUnknown for the "?" render).
+				generated, recovered, err := runMediaGeneration(ctx, mediaGenerationTimeout(config), job,
+					func(jctx context.Context) (GeneratedAudio, error) {
+						return client.GenerateAudio(jctx, req.Model, body)
+					},
+					client.CancelMediaJob,
+					client.RecoverAudioJob,
+				)
+				if err == nil && recovered {
+					notices = append(notices, mediaGenerationRecoveredNotice)
+				}
+				generated.Notices = notices
+				return generated, err
+			}
+			if provider == "runware" {
+				apiKey, err := loadRunwareAPIKey()
+				if err != nil {
+					return GeneratedAudio{}, err
+				}
+				if strings.TrimSpace(apiKey) == "" {
+					return GeneratedAudio{}, errRunwareKeyNotConfigured
+				}
+				client := newRunwareClient(app.client, apiKey)
+				schema := runwareSchemaCache.Get(ctx, req.Model)
+				// Dia2's reference clips ride inputs.audios INLINE, as the data
+				// URIs the attachments already are — the OPPOSITE of the
+				// transcription rule. A mediaStorage upload is private to the
+				// account (its mediaURL answered 404 to an anonymous read), and
+				// Dia2's worker fetches a reference over public HTTP: a stored
+				// UUID, and its URL too, was refused "must be publicly
+				// accessible" about 38 seconds in, while the same clip as a data
+				// URI was accepted (verified live 2026-12-15). The resolver
+				// guards what is too large to send inline. The catalog-cast
+				// flavors never use the clips.
+				task, notices, err := resolveRunwareDialogueTask(schema, req)
+				if err != nil {
+					return GeneratedAudio{Notices: notices}, err
+				}
+				job := &mediaJob{}
+				client.jobSink = job
+				// The reported cost rides the result row.
+				generated, recovered, err := runMediaGeneration(ctx, mediaGenerationTimeout(config), job,
+					func(jctx context.Context) (GeneratedAudio, error) {
+						return client.GenerateAudio(jctx, task)
+					},
+					client.CancelMediaJob,
+					client.RecoverAudioJob,
+				)
+				if err == nil && recovered {
+					notices = append(notices, mediaGenerationRecoveredNotice)
+				}
+				generated.Notices = notices
+				return generated, err
+			}
+			apiKey, err := loadFalAPIKey()
+			if err != nil {
+				return GeneratedAudio{}, err
+			}
+			if strings.TrimSpace(apiKey) == "" {
+				return GeneratedAudio{}, errFalKeyNotConfigured
+			}
+			client := newFalClient(app.client, apiKey)
+			// A retired endpoint refuses before even its schema is read: fal
+			// still serves that, so nothing downstream would say it is gone
+			// until the queue answers 410 — about 85 seconds later.
+			if falRetiredDialogueEndpoints[req.Model] {
+				return GeneratedAudio{}, falRetiredDialogueError(req.Model)
+			}
+			schema := schemaCache.Get(ctx, req.Model)
+			body, notices, err := resolveFalDialogueBody(schema, req)
+			if err != nil {
+				return GeneratedAudio{Notices: notices}, err
+			}
+			job := &mediaJob{}
+			client.jobSink = job
+			generated, recovered, err := runMediaGeneration(ctx, mediaGenerationTimeout(config), job,
+				func(jctx context.Context) (GeneratedAudio, error) {
+					return client.GenerateAudio(jctx, req.Model, body)
+				},
+				client.CancelMediaJob,
+				client.RecoverAudioJob,
+			)
+			if err == nil {
+				if recovered {
+					notices = append(notices, mediaGenerationRecoveredNotice)
+				}
+				// Character-billed dialogue endpoints (ElevenLabs) price the
+				// spoken text as sent; a per-second quote reads the rendered
+				// clip's own length instead — the unit mapping decides.
+				hints := falBillingHints{
+					Requests:   1,
+					Characters: dialogueCharacterCount(req.Turns),
+				}
+				if seconds, ok := audioBillingSeconds("", generated.Data); ok {
+					hints.Seconds = seconds
+				}
+				hints.RequestID = job.ID
+				generated.CostMicros = app.estimateFalGenerationCost(ctx, config, req.Model, hints)
+			}
+			if err != nil && falEndpointRetired(err) {
+				err = fmt.Errorf("%w — fal has retired this dialogue endpoint (its catalog can still list it as active, so only the call reveals it). Pick another Dialogue Model in Settings → Models (the default is %s)", err, defaultFalDialogueModel)
+			}
+			generated.Notices = notices
 			return generated, err
 		}
 		gateway.tools.GenerateAudioExtend = func(ctx context.Context, req AudioExtendRequest) (GeneratedAudio, error) {

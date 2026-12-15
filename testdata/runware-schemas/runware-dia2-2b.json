@@ -1,0 +1,1124 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Runware API - Dia2 2B",
+    "summary": "Streaming dialogue TTS with voice cloning, non-verbal cues, and multi-speaker support",
+    "description": "Dia2 2B is a 2 billion parameter streaming text-to-speech model from Nari Labs designed for real-time conversational AI. It begins generating audio immediately from partial text input, supports multi-speaker dialogue via speaker tags, voice cloning from a few seconds of reference audio, and non-verbal cues like laughter, sighs, and coughs. Released under Apache 2.0 for commercial use.",
+    "version": "1.0.0",
+    "x-model-id": "dia2-2b",
+    "x-air-id": "runware:dia2@2b",
+    "x-status": "live",
+    "x-capabilities": [
+      "text-to-audio",
+      "audio-to-audio",
+      "checkpoint"
+    ],
+    "x-modes": [
+      {
+        "id": "text",
+        "inputs": []
+      },
+      {
+        "id": "audios",
+        "inputs": [
+          "audios"
+        ]
+      }
+    ],
+    "x-released-at": "2025-11-19T00:00:00Z",
+    "x-cover-image": "https://assets.runware.ai/covers/dia2-2b.jpg",
+    "x-examples": "https://runware.ai/docs/models/dia2-2b/examples.json",
+    "x-pricing": {
+      "currency": "USD",
+      "docs": "https://runware.ai/docs/models-api/pricing",
+      "measured": [
+        {
+          "configuration": "speech.text Welcome aboard. Today we will explore clear, natural conversational speech. · 10s audio",
+          "price": 0.00675,
+          "latencyMs": 4142
+        },
+        {
+          "configuration": "speech.text Welcome aboard. Today we will explore how clear, natural speech can make a conversation feel warm, useful, and easy to follow. The system should speak at a steady pace, pause naturally between ideas, and keep every sentence understandable. Imagine that this message is part of a helpful daily briefing for someone preparing for work. It includes a friendly greeting, a short explanation, and a calm conclusion. Along the way, the voice can vary its rhythm slightly without becoming dramatic. Thank you for listening, and we hope the rest of your day is productive, relaxed, and full of good moments ahead. · 10s audio",
+          "price": 0.0312,
+          "latencyMs": 17325
+        },
+        {
+          "configuration": "speech.text Welcome aboard. Today we will explore how clear, natural speech can make a conversation feel warm, useful, and easy to follow. The system should speak at a steady pace, pause naturally between ideas, and keep every sentence understandable. Imagine that this message is part of a helpful daily briefing for someone preparing for work. It includes a friendly greeting, a short explanation, and a calm conclusion. Along the way, the voice can vary its rhythm slightly without becoming dramatic. Thank you for listening, and we hope the rest of your day is productive, relaxed, and full of good moments ahead. Welcome aboard. Today we will explore how clear, natural speech can make a conversation feel warm, useful, and easy to follow. The system should speak at a steady pace, pause naturally between ideas, and keep every sentence understandable. Imagine that this message is part of a helpful daily briefing for someone preparing for work. It includes a friendly greeting, a short explanation, and a calm conclusion. Along the way, the voice can vary its rhythm slightly without becoming dramatic. Thank you for listening, and we hope the rest of your day is productive, relaxed, and full of good moments ahead. Welcome aboard. Today we will explore how clear, natural speech can make a conversation feel warm, useful, and easy to follow. The system should speak at a steady pace, pause naturally between ideas, and keep every sentence understandable. Imagine that this message is part of a helpful daily briefing for someone preparing for work. It includes a friendly greeting, a short explanation, and a calm conclusion. Along the way, the voice can vary its rhythm slightly without becoming dramatic. Thank you for listening, and we hope the rest of your day is productive, relaxed, and full of good moments ahead. Welcome aboard. Today we will explore how clear, natural speech can make a conversation feel warm, useful, and easy to follow. The system should speak at a steady pace, pause naturally between ideas, and keep every sentence understandable. Imagine that this message is part of a helpful daily briefing for someone preparing for work. It includes a friendly greeting, a short explanation, and a calm conclusion. Along the way, the voice can vary its rhythm slightly without becoming dramatic. Thank you for listening, and we hope the rest of your day is productive, relaxed, and full of good moments ahead. · 10s audio",
+          "price": 0.1005,
+          "latencyMs": 49084
+        }
+      ],
+      "examples": [
+        {
+          "id": "alpine-apiary-podcast-stinger",
+          "configuration": "text-to-audio",
+          "price": 0.0111,
+          "latencyMs": 13606
+        },
+        {
+          "id": "rare-film-archive-podcast-opening",
+          "configuration": "text-to-audio",
+          "price": 0.0335,
+          "latencyMs": 23936
+        },
+        {
+          "id": "electric-ferry-vocal-brand-stinger",
+          "configuration": "multi-speaker-dialogue",
+          "price": 0.0536,
+          "latencyMs": 35153
+        },
+        {
+          "id": "mushroom-farm-biosecurity-module-narration",
+          "configuration": "voice-cloning",
+          "price": 0.116,
+          "latencyMs": 63490
+        }
+      ]
+    }
+  },
+  "externalDocs": {
+    "description": "Dia2 2B on Runware",
+    "url": "https://runware.ai/docs/models/dia2-2b"
+  },
+  "servers": [
+    {
+      "url": "https://api.runware.ai/v1",
+      "description": "Runware REST API"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "apiKeyAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Runware API Key (e.g., Bearer <your-key>)"
+      }
+    },
+    "schemas": {
+      "AuthenticationTask": {
+        "title": "Authentication",
+        "description": "Authenticates a connection using an API key. Can be sent as the first element of the request array as an alternative to using the Authorization header.",
+        "type": "object",
+        "x-response-schema": "https://schemas.runware.ai/responses/utilities/authentication.json",
+        "properties": {
+          "taskType": {
+            "title": "Task Type",
+            "description": "Identifier for the type of task being performed.",
+            "type": "string",
+            "const": "authentication"
+          },
+          "apiKey": {
+            "title": "API Key",
+            "description": "Your Runware API key.",
+            "type": "string"
+          },
+          "connectionSessionUUID": {
+            "title": "Connection Session UUID",
+            "description": "Optional session UUID to resume a previous connection and receive any buffered results.",
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "taskType",
+          "apiKey"
+        ],
+        "additionalProperties": false
+      },
+      "RequestBody": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "x-constraints": [
+            {
+              "operation": "fileSize",
+              "parameters": [
+                "inputs.audios"
+              ],
+              "maximum": 67108864,
+              "scope": "each"
+            },
+            {
+              "operation": "duration",
+              "parameters": [
+                "inputs.audios"
+              ],
+              "minimum": 1,
+              "maximum": 120,
+              "scope": "each"
+            }
+          ],
+          "properties": {
+            "model": {
+              "title": "Model",
+              "description": "Send `auto` instead of an AIR identifier to have the model router choose the model for this task. The rest of the request is unchanged, every value you send is kept, and only the parameters you leave out are filled in. See [Model Router](https://runware.ai/docs/models-api/model-router).\n\n[Read full documentation](https://runware.ai/docs/models/dia2-2b#model)",
+              "type": "string",
+              "const": "runware:dia2@2b"
+            },
+            "inputs": {
+              "title": "Inputs",
+              "description": "Input assets for the task.",
+              "type": "object",
+              "properties": {
+                "audios": {
+                  "title": "Audios",
+                  "description": "Voice reference audio samples for speaker cloning (UUID, URL, or Base64). The first audio provides the voice for lines tagged [S1] in speech.text, and the second for [S2]. Internally transcribed with Whisper for alignment.",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "title": "Audio",
+                    "description": "Audio input (UUID or URL).",
+                    "type": "string",
+                    "anyOf": [
+                      {
+                        "format": "uuid"
+                      },
+                      {
+                        "format": "uri"
+                      }
+                    ]
+                  },
+                  "maxItems": 2
+                }
+              },
+              "additionalProperties": false
+            },
+            "negativePrompt": {
+              "title": "Negative Prompt",
+              "description": "Prompt to guide what to exclude from generation. Ignored when guidance is disabled (CFGScale ≤ 1).",
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 3000
+            },
+            "seed": {
+              "title": "Seed",
+              "description": "Random seed for reproducible generation. When not provided, a random seed is generated.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2147483647
+            },
+            "CFGScale": {
+              "title": "CFG Scale",
+              "description": "Guidance scale representing how closely the output will resemble the prompt. Higher values produce results more aligned with the prompt.",
+              "type": "number",
+              "multipleOf": 0.01,
+              "minimum": 1,
+              "default": 3,
+              "maximum": 30
+            },
+            "speech": {
+              "title": "Speech",
+              "description": "Settings for speech generation.",
+              "type": "object",
+              "properties": {
+                "text": {
+                  "title": "Speech Text",
+                  "description": "Text to convert to speech.",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 3000
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "additionalProperties": false
+            },
+            "settings": {
+              "title": "Settings",
+              "description": "Global inference settings.",
+              "type": "object",
+              "properties": {
+                "temperature": {
+                  "type": "number",
+                  "title": "Temperature",
+                  "description": "Sampling temperature for text token generation. Lower = more coherent, higher = more variety. 0 = greedy decoding.",
+                  "default": 0.6,
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "audioTemperature": {
+                  "type": "number",
+                  "title": "Audio Temperature",
+                  "description": "Sampling temperature for audio token generation. Lower = cleaner audio, higher = more expressive. 0 = greedy decoding.",
+                  "default": 0.8,
+                  "minimum": 0,
+                  "maximum": 5
+                },
+                "includePrefix": {
+                  "type": "boolean",
+                  "title": "Include Prefix",
+                  "description": "Whether to include prefix audio in the final output or trim it."
+                },
+                "topK": {
+                  "type": "integer",
+                  "title": "Top K",
+                  "description": "Top-K sampling for both text and audio tokens. Limits selection to K most likely tokens per step.",
+                  "default": 50,
+                  "minimum": 1,
+                  "maximum": 500
+                }
+              },
+              "additionalProperties": false
+            },
+            "taskType": {
+              "title": "Task Type",
+              "description": "Identifier for the type of task being performed.",
+              "type": "string",
+              "const": "audioInference"
+            },
+            "taskUUID": {
+              "title": "Task UUID",
+              "description": "UUID v4 identifier for tracking tasks and matching async responses. Must be unique per task. When omitted, the API generates one and returns it in the response.",
+              "type": "string",
+              "format": "uuid"
+            },
+            "webhookURL": {
+              "title": "Webhook URL",
+              "description": "Webhook URL that receives JSON responses via HTTP POST when generation tasks complete. For batch requests with multiple results, each completed item triggers a separate webhook call as it becomes available.",
+              "type": "string",
+              "format": "uri"
+            },
+            "includeCost": {
+              "title": "Include Cost",
+              "description": "Include task cost in the response.",
+              "type": "boolean"
+            },
+            "numberResults": {
+              "title": "Number of Results",
+              "description": "Number of results to generate. Each result uses a different seed, producing variations of the same parameters.",
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "maximum": 4
+            },
+            "uploadEndpoint": {
+              "title": "Upload Endpoint",
+              "description": "Specifies a URL where the generated content will be automatically uploaded using the HTTP PUT method. The raw binary data of the media file is sent directly as the request body. For secure uploads to cloud storage, use presigned URLs that include temporary authentication credentials.\n\n**Common use cases:**\n\n- **Cloud storage**: Upload directly to S3 buckets, Google Cloud Storage, or Azure Blob Storage using presigned URLs.\n- **CDN integration**: Upload to content delivery networks for immediate distribution.\n\n```text\n// S3 presigned URL for secure upload\nhttps://your-bucket.s3.amazonaws.com/generated/content.mp4?X-Amz-Signature=abc123&X-Amz-Expires=3600\n\n// Google Cloud Storage presigned URL\nhttps://storage.googleapis.com/your-bucket/content.jpg?X-Goog-Signature=xyz789\n\n// Custom storage endpoint\nhttps://storage.example.com/uploads/generated-image.jpg\n```\n\nThe content data will be sent as the request body to the specified URL when generation is complete.\n\n[Read full documentation](https://runware.ai/docs/models/dia2-2b#uploadEndpoint)",
+              "type": "string",
+              "format": "uri"
+            },
+            "ttl": {
+              "title": "TTL",
+              "description": "Time-to-live (TTL) in seconds for generated content. Only applies when `outputType` is `URL`.",
+              "type": "integer",
+              "minimum": 60
+            },
+            "outputType": {
+              "title": "Output Type",
+              "description": "Audio output type.",
+              "type": "string",
+              "enum": [
+                "URL",
+                "base64Data",
+                "dataURI"
+              ],
+              "default": "URL"
+            },
+            "outputFormat": {
+              "title": "Output Format",
+              "description": "Specifies the file format of the generated output. The available values depend on the task type and the specific model's capabilities.\n\n- `MP3`: Compressed audio, smaller file size.\n- `WAV`: Uncompressed, high-quality audio.\n- `FLAC`: Lossless compression.\n- `OGG`: Open-source compressed audio format (Vorbis codec).\n\n[Read full documentation](https://runware.ai/docs/models/dia2-2b#outputFormat)",
+              "type": "string",
+              "enum": [
+                "MP3",
+                "WAV",
+                "FLAC",
+                "OGG"
+              ],
+              "default": "MP3"
+            },
+            "deliveryMethod": {
+              "title": "Delivery Method",
+              "description": "Determines how the API delivers task results.",
+              "type": "string",
+              "oneOf": [
+                {
+                  "const": "sync",
+                  "description": "Returns results directly in the API response. Over HTTP, a task still running after 120 seconds continues as an async task and comes back with status 'processing'. Poll for its results using getResponse."
+                },
+                {
+                  "const": "async",
+                  "description": "Returns an immediate acknowledgment with the task UUID. Poll for results using getResponse."
+                }
+              ],
+              "default": "sync"
+            },
+            "audioSettings": {
+              "title": "Audio Settings",
+              "description": "Audio encoding settings for controlling the bitrate, number of channels, and sample rate of the generated audio. Only applicable for lossy output formats (`MP3` and `OGG`). When using lossless formats (`WAV` or `FLAC`), this parameter must not be provided.\n\nThe available sample rates and valid bitrate ranges depend on the output format. For `OGG`, bitrate limits also vary by the number of channels.\n\n**MP3 bitrate limits**:\n\nBitrate limits for MP3 are the same regardless of mono or stereo.\n\n| Sample Rate | Min Bitrate | Max Bitrate |\n| --- | --- | --- |\n| 8,000 Hz | 8 kbps | 64 kbps |\n| 11,025 Hz | 8 kbps | 64 kbps |\n| 12,000 Hz | 8 kbps | 64 kbps |\n| 16,000 Hz | 8 kbps | 160 kbps |\n| 22,050 Hz | 8 kbps | 160 kbps |\n| 24,000 Hz | 8 kbps | 160 kbps |\n| 32,000 Hz | 32 kbps | 320 kbps |\n| 44,100 Hz | 32 kbps | 320 kbps |\n| 48,000 Hz | 32 kbps | 320 kbps |\n\n**OGG bitrate limits — Mono (1 channel)**:\n\n| Sample Rate | Min Bitrate | Max Bitrate |\n| --- | --- | --- |\n| 8,000 Hz | 8 kbps | 40 kbps |\n| 12,000 Hz | 16 kbps | 48 kbps |\n| 16,000 Hz | 16 kbps | 96 kbps |\n| 24,000 Hz | 16 kbps | 80 kbps |\n| 48,000 Hz | 32 kbps | 224 kbps |\n\n**OGG bitrate limits — Stereo (2 channels)**:\n\n| Sample Rate | Min Bitrate | Max Bitrate |\n| --- | --- | --- |\n| 8,000 Hz | 16 kbps | 80 kbps |\n| 12,000 Hz | 16 kbps | 96 kbps |\n| 16,000 Hz | 24 kbps | 192 kbps |\n| 24,000 Hz | 32 kbps | 160 kbps |\n| 48,000 Hz | 48 kbps | 256 kbps |\n\n> [!NOTE]\n> **Lossless formats**: When `outputFormat` is set to `WAV` or `FLAC`, the `audioSettings` parameter is not available since these formats produce uncompressed or lossless audio with no configurable encoding settings.\n\n[Read full documentation](https://runware.ai/docs/models/dia2-2b#audioSettings)",
+              "type": "object",
+              "properties": {
+                "bitrate": {
+                  "title": "Bitrate",
+                  "description": "Audio bitrate in kbps.",
+                  "type": "integer",
+                  "minimum": 8
+                },
+                "channels": {
+                  "title": "Channels",
+                  "description": "Number of audio channels. 1 for mono, 2 for stereo.",
+                  "type": "integer",
+                  "enum": [
+                    1,
+                    2
+                  ],
+                  "default": 2
+                },
+                "sampleRate": {
+                  "title": "Sample Rate",
+                  "description": "Audio sample rate in Hz.",
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "speech",
+            "taskType",
+            "model"
+          ],
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "outputFormat": {
+                    "enum": [
+                      "WAV",
+                      "FLAC"
+                    ]
+                  }
+                },
+                "required": [
+                  "outputFormat"
+                ]
+              },
+              "then": {
+                "not": {
+                  "required": [
+                    "audioSettings"
+                  ]
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "outputFormat": {
+                    "const": "MP3"
+                  }
+                },
+                "required": [
+                  "outputFormat"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "audioSettings": {
+                    "properties": {
+                      "sampleRate": {
+                        "enum": [
+                          8000,
+                          11025,
+                          12000,
+                          16000,
+                          22050,
+                          24000,
+                          32000,
+                          44100,
+                          48000
+                        ]
+                      }
+                    }
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "enum": [
+                                8000,
+                                11025,
+                                12000
+                              ]
+                            }
+                          },
+                          "required": [
+                            "sampleRate"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 8,
+                              "maximum": 64
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "enum": [
+                                16000,
+                                22050,
+                                24000
+                              ]
+                            }
+                          },
+                          "required": [
+                            "sampleRate"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 8,
+                              "maximum": 160
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "enum": [
+                                32000,
+                                44100,
+                                48000
+                              ]
+                            }
+                          },
+                          "required": [
+                            "sampleRate"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 32,
+                              "maximum": 320
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "outputFormat": {
+                    "const": "OGG"
+                  }
+                },
+                "required": [
+                  "outputFormat"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "audioSettings": {
+                    "properties": {
+                      "sampleRate": {
+                        "enum": [
+                          8000,
+                          12000,
+                          16000,
+                          24000,
+                          48000
+                        ]
+                      }
+                    }
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 8000
+                            },
+                            "channels": {
+                              "const": 1
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 8,
+                              "maximum": 40
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 8000
+                            },
+                            "channels": {
+                              "const": 2
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 16,
+                              "maximum": 80
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 12000
+                            },
+                            "channels": {
+                              "const": 1
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 16,
+                              "maximum": 48
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 12000
+                            },
+                            "channels": {
+                              "const": 2
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 16,
+                              "maximum": 96
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 16000
+                            },
+                            "channels": {
+                              "const": 1
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 16,
+                              "maximum": 96
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 16000
+                            },
+                            "channels": {
+                              "const": 2
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 24,
+                              "maximum": 192
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 24000
+                            },
+                            "channels": {
+                              "const": 1
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 16,
+                              "maximum": 80
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 24000
+                            },
+                            "channels": {
+                              "const": 2
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 32,
+                              "maximum": 160
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 48000
+                            },
+                            "channels": {
+                              "const": 1
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 32,
+                              "maximum": 224
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "sampleRate": {
+                              "const": 48000
+                            },
+                            "channels": {
+                              "const": 2
+                            }
+                          },
+                          "required": [
+                            "sampleRate",
+                            "channels"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "audioSettings"
+                      ]
+                    },
+                    "then": {
+                      "properties": {
+                        "audioSettings": {
+                          "properties": {
+                            "bitrate": {
+                              "minimum": 48,
+                              "maximum": 256
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "settings": {
+                    "required": [
+                      "includePrefix"
+                    ]
+                  }
+                },
+                "required": [
+                  "settings"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "inputs": {
+                    "required": [
+                      "audios"
+                    ]
+                  }
+                },
+                "required": [
+                  "inputs"
+                ]
+              }
+            }
+          ],
+          "additionalProperties": false
+        },
+        "description": "You must always POST an array of task objects."
+      },
+      "ResponseBody": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "Unknown response structure"
+            }
+          }
+        }
+      },
+      "ErrorResponse": {
+        "title": "Error Response",
+        "description": "Standard error response returned by the Runware API.",
+        "type": "object",
+        "properties": {
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": true,
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "description": "A short identifier for the error (e.g., invalidApiKey, timeoutProvider)."
+                },
+                "message": {
+                  "type": "string",
+                  "description": "A human-readable explanation of what went wrong."
+                },
+                "parameter": {
+                  "type": "string",
+                  "description": "The request parameter related to the error, if applicable."
+                },
+                "taskType": {
+                  "type": "string",
+                  "description": "The task type of the request that failed."
+                },
+                "taskUUID": {
+                  "type": "string",
+                  "description": "The unique identifier of the failed request."
+                },
+                "documentation": {
+                  "type": "string",
+                  "description": "A link to relevant documentation."
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "errors"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "paths": {
+    "/": {
+      "post": {
+        "summary": "Run Dia2 2B",
+        "description": "Dia2 2B is a 2 billion parameter streaming text-to-speech model from Nari Labs designed for real-time conversational AI. It begins generating audio immediately from partial text input, supports multi-speaker dialogue via speaker tags, voice cloning from a few seconds of reference audio, and non-verbal cues like laughter, sighs, and coughs. Released under Apache 2.0 for commercial use.",
+        "operationId": "run_dia2_2b",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request — Missing or invalid parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized — No valid API key provided.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required — Insufficient account balance.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — The API key lacks permissions for this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests — Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server Error — Something went wrong on Runware's end.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable — Temporarily unavailable (maintenance or capacity).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "security": [
+    {
+      "apiKeyAuth": []
+    }
+  ]
+}

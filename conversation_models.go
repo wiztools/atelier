@@ -82,6 +82,10 @@ type ConversationModelOverrides struct {
 	// whichever audio provider is pinned — an override on a non-fal
 	// AudioProvider is dead config there until the provider is switched back.
 	VoiceChangerModel string `json:"voiceChangerModel,omitempty"`
+	// DialogueModel overrides generate_dialogue's model. It lands on the slot
+	// the effective speech provider reads (the AudioModel contract directly
+	// above): dialogue follows SpeechProvider, so the override routes with it.
+	DialogueModel     string `json:"dialogueModel,omitempty"`
 	TranscribeModel   string `json:"transcribeModel,omitempty"`
 	LipsyncImageModel string `json:"lipsyncImageModel,omitempty"`
 	LipsyncVideoModel string `json:"lipsyncVideoModel,omitempty"`
@@ -146,7 +150,7 @@ func normalizeConversationModelOverrides(o ConversationModelOverrides) Conversat
 		&o.ImageEditModel, &o.UpscaleModel,
 		&o.InpaintProvider, &o.InpaintModel,
 		&o.VideoExtendModel, &o.VideoMotionModel, &o.VideoKeyframeModel, &o.VideoUpscaleModel, &o.VideoReframeModel, &o.VideoRestyleModel, &o.CharacterProvider, &o.VideoCharacterModel,
-		&o.SpeechProvider, &o.AudioModel, &o.SoundEffectsModel, &o.SoundEffectsVideoModel, &o.AudioCloneModel, &o.AudioExtendModel, &o.VoiceDesignModel, &o.VoiceChangerModel, &o.TranscribeModel,
+		&o.SpeechProvider, &o.AudioModel, &o.SoundEffectsModel, &o.SoundEffectsVideoModel, &o.AudioCloneModel, &o.AudioExtendModel, &o.VoiceDesignModel, &o.VoiceChangerModel, &o.DialogueModel, &o.TranscribeModel,
 		&o.LipsyncImageModel, &o.LipsyncVideoModel, &o.LipsyncProvider, &o.AudioProvider,
 		&o.TranscriptionProvider, &o.WhisperModel, &o.WhisperBinary, &o.WhisperVADModel,
 		&o.ImageAspectRatio, &o.ImageSizePreset, &o.VideoDuration, &o.VideoAspectRatio, &o.VideoResolution, &o.SoundDuration, &o.AudioExtendDuration,
@@ -544,6 +548,24 @@ func overlayModelOverrides(config AppConfig, req ChatRequest, o ConversationMode
 			config.Providers.Runware.SpeechModel = o.AudioModel
 		default:
 			config.Providers.Fal.AudioModel = o.AudioModel
+		}
+	}
+	if o.DialogueModel != "" {
+		// The dialogue-model override follows the effective speech provider the
+		// same way: generate_dialogue routes by Models.SpeechProvider, so the
+		// override lands on that provider's dialogue slot. Applied after the
+		// SpeechProvider overlay above for the same reason AudioModel is.
+		switch resolveSpeechProvider(config) {
+		case "replicate":
+			config.Providers.Replicate.DialogueModel = o.DialogueModel
+		case "runware":
+			config.Providers.Runware.DialogueModel = o.DialogueModel
+		case "ollama":
+			// No dialogue slot exists on the local route; the override is dead
+			// config until the provider is switched back, like a voice-changer
+			// override under a non-fal audio provider.
+		default:
+			config.Providers.Fal.DialogueModel = o.DialogueModel
 		}
 	}
 	if o.AudioProvider != "" {

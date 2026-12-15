@@ -254,6 +254,36 @@ func (a *App) ListRunwareSpeechModels() ([]RunwareModel, error) {
 	return filtered, nil
 }
 
+// ListRunwareDialogueModels returns the dialogue models for the
+// generate_dialogue picker shown when runware is the SpeechProvider. The
+// models index never says "dialogue" — Runware's Gemini TTS, Fish Audio, and
+// Dia2 all carry the plain text-to-audio tag, and their names mention nothing
+// of the kind — so every candidate is checked for a dialogue shape
+// (runwareDialogueFlavor): a voices[] array, or Dia2's [S1]/[S2] reference
+// input. Bare falls back to the verified default.
+func (a *App) ListRunwareDialogueModels() ([]RunwareModel, error) {
+	models, err := a.listRunwareCapabilityModels("text-to-audio")
+	if err != nil {
+		return nil, err
+	}
+	cache, err := a.runwareSchemaCacheFor()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	filtered := make([]RunwareModel, 0, len(models))
+	for _, model := range models {
+		if runwareDialogueFlavor(cache.Get(ctx, model.ID)) != "" {
+			filtered = append(filtered, model)
+		}
+	}
+	if len(filtered) == 0 {
+		filtered = append(filtered, RunwareModel{ID: defaultRunwareDialogueModel})
+	}
+	return filtered, nil
+}
+
 // ListRunwareSoundEffectModels returns the text-to-audio models MINUS the
 // speech ones for the generate_sound picker (music and sound effects). The
 // schema check is the inverse of the speech picker's: a candidate serves

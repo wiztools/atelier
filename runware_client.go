@@ -107,6 +107,13 @@ const (
 	defaultRunwareSpeechModel            = "minimax:speech@2.8"
 	defaultRunwareSoundEffectsModel      = "mirelo:1@1"
 	defaultRunwareSoundEffectsVideoModel = "mirelo:1@1"
+	// defaultRunwareDialogueModel is the multi-speaker dialogue default —
+	// Gemini 3.8 Flash TTS in its two-speaker mode: speech.text carries one
+	// tagged line per turn and speech.voices binds exactly two {speaker,
+	// voice} pairs, so unlike Replicate's packaging of the same model every
+	// speaker is cast from the schema's own 30-voice enum. Schema read
+	// 2026-12-15; mapped by resolveRunwareDialogueTask.
+	defaultRunwareDialogueModel = "google:gemini@3.8-flash-tts"
 	// defaultRunwareTranscribeModel is the transcription default — Runware
 	// serves speech-to-text through its Gemini text-inference models (audio
 	// inputs on a text task), not a dedicated STT engine: plain text comes

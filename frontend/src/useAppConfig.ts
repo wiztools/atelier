@@ -29,6 +29,7 @@ import {
   defaultFalSoundEffectsVideoModel,
   defaultFalVoiceDesignModel,
   defaultFalVoiceChangerModel,
+  defaultFalDialogueModel,
   defaultFalAudioExtendModel,
   defaultFalTranscribeModel,
   defaultReplicateTranscribeModel,
@@ -41,7 +42,7 @@ import {
   defaultRunwareImageModel,
   defaultRunwareImageEditModel,
   defaultRunwareUpscaleModel,
-  defaultRunwareVideoModel, defaultRunwareVideoImageModel, defaultRunwareVideoExtendModel, defaultRunwareVideoUpscaleModel, defaultRunwareVideoRestyleModel, defaultRunwareVideoCharacterModel, defaultRunwareInpaintModel, defaultRunwareLipsyncImageModel, defaultRunwareLipsyncVideoModel, defaultRunwareSpeechModel, defaultRunwareTranscribeModel, defaultRunwareSoundEffectsModel, defaultRunwareSoundEffectsVideoModel,
+  defaultRunwareVideoModel, defaultRunwareVideoImageModel, defaultRunwareVideoExtendModel, defaultRunwareVideoUpscaleModel, defaultRunwareVideoRestyleModel, defaultRunwareVideoCharacterModel, defaultRunwareInpaintModel, defaultRunwareLipsyncImageModel, defaultRunwareLipsyncVideoModel, defaultRunwareSpeechModel, defaultRunwareDialogueModel, defaultRunwareTranscribeModel, defaultRunwareSoundEffectsModel, defaultRunwareSoundEffectsVideoModel,
   defaultReplicateImageEditModel,
   defaultReplicateVideoModel,
   defaultReplicateVideoImageModel,
@@ -54,6 +55,7 @@ import {
   defaultReplicateSoundEffectsModel,
   defaultReplicateSoundEffectsVideoModel,
   defaultReplicateSpeechModel,
+  defaultReplicateDialogueModel,
   defaultReplicateAudioExtendModel,
   defaultVideoDuration,
   defaultVideoAspectRatio,
@@ -143,6 +145,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
   // The Replicate speech slot — its own field for the same reason as the
   // Ollama one: a provider switch must never lose the other sides' models.
   const [replicateSpeechModel, setReplicateSpeechModel] = useState(defaultReplicateSpeechModel);
+  const [replicateDialogueModel, setReplicateDialogueModel] = useState(defaultReplicateDialogueModel);
   // The NON-voice audio backend — generate_sound and add_sound_effects route
   // by it; speech routes by SpeechProvider, and extend/voice-design/cloning
   // stay fal-only. Defaults mirror the Go merge (fal); the per-provider
@@ -171,6 +174,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
   const [falSoundEffectsVideoModel, setFalSoundEffectsVideoModel] = useState(defaultFalSoundEffectsVideoModel);
   const [falVoiceDesignModel, setFalVoiceDesignModel] = useState(defaultFalVoiceDesignModel);
   const [falVoiceChangerModel, setFalVoiceChangerModel] = useState(defaultFalVoiceChangerModel);
+  const [falDialogueModel, setFalDialogueModel] = useState(defaultFalDialogueModel);
   const [falAudioExtendModel, setFalAudioExtendModel] = useState(defaultFalAudioExtendModel);
   const [falTranscribeModel, setFalTranscribeModel] = useState(defaultFalTranscribeModel);
   // Transcription provider selection ("fal" cloud, "replicate" cloud, or the
@@ -209,6 +213,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
   const [runwareLipsyncImageModel, setRunwareLipsyncImageModel] = useState(defaultRunwareLipsyncImageModel);
   const [runwareLipsyncVideoModel, setRunwareLipsyncVideoModel] = useState(defaultRunwareLipsyncVideoModel);
   const [runwareSpeechModel, setRunwareSpeechModel] = useState(defaultRunwareSpeechModel);
+  const [runwareDialogueModel, setRunwareDialogueModel] = useState(defaultRunwareDialogueModel);
   const [runwareTranscribeModel, setRunwareTranscribeModel] = useState(defaultRunwareTranscribeModel);
   const [runwareSoundEffectsModel, setRunwareSoundEffectsModel] = useState(defaultRunwareSoundEffectsModel);
   const [runwareSoundEffectsVideoModel, setRunwareSoundEffectsVideoModel] = useState(defaultRunwareSoundEffectsVideoModel);
@@ -270,17 +275,17 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
         replicateInpaintModel, soundDuration, audioExtendDuration, mediaTimeoutMinutes,
         runwareVideoModel, runwareVideoImageModel, runwareVideoExtendModel, runwareVideoUpscaleModel,
         runwareVideoRestyleModel, runwareVideoCharacterModel, runwareInpaintModel, runwareLipsyncImageModel, runwareLipsyncVideoModel,
-        runwareSpeechModel, runwareTranscribeModel, runwareSoundEffectsModel, runwareSoundEffectsVideoModel,
+        runwareSpeechModel, runwareDialogueModel, runwareTranscribeModel, runwareSoundEffectsModel, runwareSoundEffectsVideoModel,
         openaiCompatibleBaseURL, openaiCompatibleModel, replicateModel, runwareModel, runwareImageEditModel, runwareUpscaleModel, replicateImageEditModel,
         replicateUpscaleModel, replicateVideoUpscaleModel, replicateVideoRestyleModel,
         replicateVideoReframeModel, replicateVideoExtendModel, replicateVideoModel, replicateVideoImageModel,
         falModel, falImageEditModel, falVideoModel, falVideoImageModel, falVideoKeyframeModel,
         falVideoExtendModel, falVideoMotionModel, falVideoCharacterModel, falVideoUpscaleModel, falVideoReframeModel,
         falVideoRestyleModel, falAudioModel, falAudioCloneModel, falSoundEffectsModel,
-        falSoundEffectsVideoModel, falVoiceDesignModel, falVoiceChangerModel, falAudioExtendModel, falTranscribeModel,
+        falSoundEffectsVideoModel, falVoiceDesignModel, falVoiceChangerModel, falDialogueModel, falAudioExtendModel, falTranscribeModel,
         replicateTranscribeModel, transcriptionProvider, whisperModel, whisperBinary, whisperVADModel,
         whisperChunkMinutes, ffmpegBinary, ffprobeBinary, sipsBinary, magickBinary, epubcheckBinary, lipsyncProvider, characterProvider,
-        speechProvider, ollamaSpeechModel, replicateSpeechModel, replicateLipsyncImageModel,
+        speechProvider, ollamaSpeechModel, replicateSpeechModel, replicateDialogueModel, replicateLipsyncImageModel,
         replicateLipsyncVideoModel, audioProvider, replicateSoundEffectsModel,
         replicateSoundEffectsVideoModel, replicateAudioExtendModel, falLipsyncImageModel,
         falLipsyncVideoModel, falUpscaleModel, videoDuration, videoAspectRatio, videoResolution,
@@ -290,7 +295,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
       });
     }, 400);
     return () => window.clearTimeout(timeout);
-  }, [airplaneMode, baseURL, configLoaded, falHasKey, falModel, falImageEditModel, falVideoModel, falVideoImageModel, falVideoKeyframeModel, falVideoExtendModel, falVideoMotionModel, falVideoCharacterModel, falVideoUpscaleModel, falVideoReframeModel, falVideoRestyleModel, falAudioModel, falAudioCloneModel, falSoundEffectsModel, falSoundEffectsVideoModel, falVoiceDesignModel, falVoiceChangerModel, falAudioExtendModel, falTranscribeModel, falUpscaleModel, falInpaintModel, replicateInpaintModel, inpaintProvider, falLipsyncImageModel, falLipsyncVideoModel, replicateHasKey, runwareHasKey, replicateModel, runwareModel, runwareImageEditModel, runwareUpscaleModel, runwareVideoModel, runwareVideoImageModel, runwareVideoExtendModel, runwareVideoUpscaleModel, runwareVideoRestyleModel, runwareVideoCharacterModel, runwareInpaintModel, runwareLipsyncImageModel, runwareLipsyncVideoModel, runwareSpeechModel, runwareTranscribeModel, runwareSoundEffectsModel, runwareSoundEffectsVideoModel, replicateImageEditModel, replicateUpscaleModel, replicateVideoUpscaleModel, replicateVideoRestyleModel, replicateVideoReframeModel, replicateVideoExtendModel, replicateVideoModel, replicateVideoImageModel, replicateTranscribeModel, replicateLipsyncImageModel, replicateLipsyncVideoModel, lipsyncProvider, characterProvider, speechProvider, ollamaSpeechModel, replicateSpeechModel, audioProvider, replicateSoundEffectsModel, replicateSoundEffectsVideoModel, replicateAudioExtendModel, videoProvider, ffmpegBinary, ffprobeBinary, harnessModels, harnessProvider, imageAspectRatio, imageModel, imageProvider, imageSizePreset, imageSteps, magickBinary, epubcheckBinary, ollamaNumCtx, openaiCompatibleBaseURL, openaiCompatibleModel, openRouterHasKey, primaryModels, primaryProvider, sipsBinary, soundDuration, audioExtendDuration, storageConfig, system, toolConfig, transcriptionProvider, updatesConfig, videoAspectRatio, videoDuration, videoResolution, whisperBinary, whisperModel, whisperVADModel, whisperChunkMinutes]);
+  }, [airplaneMode, baseURL, configLoaded, falHasKey, falModel, falImageEditModel, falVideoModel, falVideoImageModel, falVideoKeyframeModel, falVideoExtendModel, falVideoMotionModel, falVideoCharacterModel, falVideoUpscaleModel, falVideoReframeModel, falVideoRestyleModel, falAudioModel, falAudioCloneModel, falSoundEffectsModel, falSoundEffectsVideoModel, falVoiceDesignModel, falVoiceChangerModel, falDialogueModel, falAudioExtendModel, falTranscribeModel, falUpscaleModel, falInpaintModel, replicateInpaintModel, inpaintProvider, falLipsyncImageModel, falLipsyncVideoModel, replicateHasKey, runwareHasKey, replicateModel, runwareModel, runwareImageEditModel, runwareUpscaleModel, runwareVideoModel, runwareVideoImageModel, runwareVideoExtendModel, runwareVideoUpscaleModel, runwareVideoRestyleModel, runwareVideoCharacterModel, runwareInpaintModel, runwareLipsyncImageModel, runwareLipsyncVideoModel, runwareSpeechModel, runwareDialogueModel, runwareTranscribeModel, runwareSoundEffectsModel, runwareSoundEffectsVideoModel, replicateImageEditModel, replicateUpscaleModel, replicateVideoUpscaleModel, replicateVideoRestyleModel, replicateVideoReframeModel, replicateVideoExtendModel, replicateVideoModel, replicateVideoImageModel, replicateTranscribeModel, replicateLipsyncImageModel, replicateLipsyncVideoModel, lipsyncProvider, characterProvider, speechProvider, ollamaSpeechModel, replicateSpeechModel, replicateDialogueModel, audioProvider, replicateSoundEffectsModel, replicateSoundEffectsVideoModel, replicateAudioExtendModel, videoProvider, ffmpegBinary, ffprobeBinary, harnessModels, harnessProvider, imageAspectRatio, imageModel, imageProvider, imageSizePreset, imageSteps, magickBinary, epubcheckBinary, ollamaNumCtx, openaiCompatibleBaseURL, openaiCompatibleModel, openRouterHasKey, primaryModels, primaryProvider, sipsBinary, soundDuration, audioExtendDuration, storageConfig, system, toolConfig, transcriptionProvider, updatesConfig, videoAspectRatio, videoDuration, videoResolution, whisperBinary, whisperModel, whisperVADModel, whisperChunkMinutes]);
 
   const globalModelSelection = useMemo<ModelSelectionValue>(() => ({
     primaryProvider,
@@ -305,7 +310,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     speechProvider,
     audioProvider,
     ollamaSpeechModel,
-    replicateSpeechModel,
+    replicateSpeechModel, replicateDialogueModel,
     replicateSoundEffectsModel,
     replicateSoundEffectsVideoModel,
     replicateAudioExtendModel,
@@ -324,7 +329,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     runwareInpaintModel,
     runwareLipsyncImageModel,
     runwareLipsyncVideoModel,
-    runwareSpeechModel,
+    runwareSpeechModel, runwareDialogueModel,
     runwareTranscribeModel,
     runwareSoundEffectsModel,
     runwareSoundEffectsVideoModel,
@@ -354,7 +359,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     falSoundEffectsModel,
     falSoundEffectsVideoModel,
     falVoiceDesignModel,
-    falVoiceChangerModel,
+    falVoiceChangerModel, falDialogueModel,
     falAudioExtendModel,
     transcriptionProvider,
     falTranscribeModel,
@@ -371,7 +376,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     videoResolution,
     soundDuration,
     audioExtendDuration,
-  }), [primaryProvider, primaryModels, harnessProvider, harnessModels, imageProvider, videoProvider, inpaintProvider, falModel, openaiCompatibleModel, replicateModel, runwareModel, runwareImageEditModel, runwareUpscaleModel, runwareVideoModel, runwareVideoImageModel, runwareVideoExtendModel, runwareVideoUpscaleModel, runwareVideoRestyleModel, runwareVideoCharacterModel, runwareInpaintModel, runwareLipsyncImageModel, runwareLipsyncVideoModel, runwareSpeechModel, runwareTranscribeModel, runwareSoundEffectsModel, runwareSoundEffectsVideoModel, replicateImageEditModel, replicateUpscaleModel, falImageEditModel, falUpscaleModel, falInpaintModel, replicateInpaintModel, replicateVideoUpscaleModel, replicateVideoRestyleModel, replicateVideoReframeModel, replicateVideoExtendModel, falVideoModel, falVideoImageModel, replicateVideoModel, replicateVideoImageModel, falVideoKeyframeModel, falVideoExtendModel, falVideoMotionModel, falVideoCharacterModel, falVideoUpscaleModel, falVideoReframeModel, falVideoRestyleModel, falAudioModel, falAudioCloneModel, falSoundEffectsModel, falSoundEffectsVideoModel, falVoiceDesignModel, falVoiceChangerModel, falAudioExtendModel, transcriptionProvider, audioProvider, replicateSoundEffectsModel, replicateSoundEffectsVideoModel, replicateAudioExtendModel, falTranscribeModel, replicateTranscribeModel, falLipsyncImageModel, falLipsyncVideoModel, replicateLipsyncImageModel, replicateLipsyncVideoModel, lipsyncProvider, characterProvider, speechProvider, ollamaSpeechModel, replicateSpeechModel, imageAspectRatio, imageSizePreset, imageSteps, videoDuration, videoAspectRatio, videoResolution, soundDuration, audioExtendDuration]);
+  }), [primaryProvider, primaryModels, harnessProvider, harnessModels, imageProvider, videoProvider, inpaintProvider, falModel, openaiCompatibleModel, replicateModel, runwareModel, runwareImageEditModel, runwareUpscaleModel, runwareVideoModel, runwareVideoImageModel, runwareVideoExtendModel, runwareVideoUpscaleModel, runwareVideoRestyleModel, runwareVideoCharacterModel, runwareInpaintModel, runwareLipsyncImageModel, runwareLipsyncVideoModel, runwareSpeechModel, runwareDialogueModel, runwareTranscribeModel, runwareSoundEffectsModel, runwareSoundEffectsVideoModel, replicateImageEditModel, replicateUpscaleModel, falImageEditModel, falUpscaleModel, falInpaintModel, replicateInpaintModel, replicateVideoUpscaleModel, replicateVideoRestyleModel, replicateVideoReframeModel, replicateVideoExtendModel, falVideoModel, falVideoImageModel, replicateVideoModel, replicateVideoImageModel, falVideoKeyframeModel, falVideoExtendModel, falVideoMotionModel, falVideoCharacterModel, falVideoUpscaleModel, falVideoReframeModel, falVideoRestyleModel, falAudioModel, falAudioCloneModel, falSoundEffectsModel, falSoundEffectsVideoModel, falVoiceDesignModel, falVoiceChangerModel, falDialogueModel, falAudioExtendModel, transcriptionProvider, audioProvider, replicateSoundEffectsModel, replicateSoundEffectsVideoModel, replicateAudioExtendModel, falTranscribeModel, replicateTranscribeModel, falLipsyncImageModel, falLipsyncVideoModel, replicateLipsyncImageModel, replicateLipsyncVideoModel, lipsyncProvider, characterProvider, speechProvider, ollamaSpeechModel, replicateSpeechModel, replicateDialogueModel, imageAspectRatio, imageSizePreset, imageSteps, videoDuration, videoAspectRatio, videoResolution, soundDuration, audioExtendDuration]);
 
   const patchSettingsModelSelection = (patch: Partial<ModelSelectionValue>) => {
     if (patch.primaryProvider !== undefined) setPrimaryProvider(patch.primaryProvider);
@@ -403,6 +408,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     if (patch.runwareLipsyncImageModel !== undefined) setRunwareLipsyncImageModel(patch.runwareLipsyncImageModel);
     if (patch.runwareLipsyncVideoModel !== undefined) setRunwareLipsyncVideoModel(patch.runwareLipsyncVideoModel);
     if (patch.runwareSpeechModel !== undefined) setRunwareSpeechModel(patch.runwareSpeechModel);
+    if (patch.runwareDialogueModel !== undefined) setRunwareDialogueModel(patch.runwareDialogueModel);
     if (patch.runwareTranscribeModel !== undefined) setRunwareTranscribeModel(patch.runwareTranscribeModel);
     if (patch.runwareSoundEffectsModel !== undefined) setRunwareSoundEffectsModel(patch.runwareSoundEffectsModel);
     if (patch.runwareSoundEffectsVideoModel !== undefined) setRunwareSoundEffectsVideoModel(patch.runwareSoundEffectsVideoModel);
@@ -429,6 +435,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     if (patch.speechProvider !== undefined) setSpeechProvider(patch.speechProvider);
     if (patch.ollamaSpeechModel !== undefined) setOllamaSpeechModel(patch.ollamaSpeechModel);
     if (patch.replicateSpeechModel !== undefined) setReplicateSpeechModel(patch.replicateSpeechModel);
+    if (patch.replicateDialogueModel !== undefined) setReplicateDialogueModel(patch.replicateDialogueModel);
     if (patch.audioProvider !== undefined) setAudioProvider(patch.audioProvider);
     if (patch.replicateSoundEffectsModel !== undefined) setReplicateSoundEffectsModel(patch.replicateSoundEffectsModel);
     if (patch.replicateSoundEffectsVideoModel !== undefined) setReplicateSoundEffectsVideoModel(patch.replicateSoundEffectsVideoModel);
@@ -438,6 +445,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     if (patch.falSoundEffectsVideoModel !== undefined) setFalSoundEffectsVideoModel(patch.falSoundEffectsVideoModel);
     if (patch.falVoiceDesignModel !== undefined) setFalVoiceDesignModel(patch.falVoiceDesignModel);
     if (patch.falVoiceChangerModel !== undefined) setFalVoiceChangerModel(patch.falVoiceChangerModel);
+    if (patch.falDialogueModel !== undefined) setFalDialogueModel(patch.falDialogueModel);
     if (patch.falAudioExtendModel !== undefined) setFalAudioExtendModel(patch.falAudioExtendModel);
     if (patch.transcriptionProvider !== undefined) setTranscriptionProvider(patch.transcriptionProvider);
     if (patch.falTranscribeModel !== undefined) setFalTranscribeModel(patch.falTranscribeModel);
@@ -531,6 +539,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     setRunwareLipsyncImageModel(next.runwareLipsyncImageModel);
     setRunwareLipsyncVideoModel(next.runwareLipsyncVideoModel);
     setRunwareSpeechModel(next.runwareSpeechModel);
+    setRunwareDialogueModel(next.runwareDialogueModel);
     setRunwareTranscribeModel(next.runwareTranscribeModel);
     setRunwareSoundEffectsModel(next.runwareSoundEffectsModel);
     setRunwareSoundEffectsVideoModel(next.runwareSoundEffectsVideoModel);
@@ -559,6 +568,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     setFalSoundEffectsVideoModel(next.falSoundEffectsVideoModel);
     setFalVoiceDesignModel(next.falVoiceDesignModel);
     setFalVoiceChangerModel(next.falVoiceChangerModel);
+    setFalDialogueModel(next.falDialogueModel);
     setFalAudioExtendModel(next.falAudioExtendModel);
     setFalTranscribeModel(next.falTranscribeModel);
     setReplicateTranscribeModel(next.replicateTranscribeModel);
@@ -577,6 +587,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     setSpeechProvider(next.speechProvider);
     setOllamaSpeechModel(next.ollamaSpeechModel);
     setReplicateSpeechModel(next.replicateSpeechModel);
+    setReplicateDialogueModel(next.replicateDialogueModel);
     setReplicateLipsyncImageModel(next.replicateLipsyncImageModel);
     setReplicateLipsyncVideoModel(next.replicateLipsyncVideoModel);
     setAudioProvider(next.audioProvider);
@@ -647,7 +658,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     falVideoRestyleModel,
     falVideoUpscaleModel,
     falVoiceDesignModel,
-    falVoiceChangerModel,
+    falVoiceChangerModel, falDialogueModel,
     ffmpegBinary,
     ffprobeBinary,
     globalModelSelection,
@@ -686,7 +697,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     runwareInpaintModel,
     runwareLipsyncImageModel,
     runwareLipsyncVideoModel,
-    runwareSpeechModel,
+    runwareSpeechModel, runwareDialogueModel,
     runwareTranscribeModel,
     runwareSoundEffectsModel,
     runwareSoundEffectsVideoModel,
@@ -698,7 +709,7 @@ function useAppConfig({openRouterHasKey, falHasKey, replicateHasKey, runwareHasK
     runwareUpscaleModel,
     replicateSoundEffectsModel,
     replicateSoundEffectsVideoModel,
-    replicateSpeechModel,
+    replicateSpeechModel, replicateDialogueModel,
     replicateTranscribeModel,
     replicateUpscaleModel,
     replicateVideoExtendModel,

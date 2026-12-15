@@ -140,7 +140,7 @@ export function useAppModel() {
     falImageEditModel, falInpaintModel, falLipsyncImageModel, falLipsyncVideoModel, falModel,
     falSoundEffectsModel, falSoundEffectsVideoModel, falTranscribeModel, falUpscaleModel,
     falVideoExtendModel, falVideoImageModel, falVideoKeyframeModel, falVideoModel, falVideoMotionModel, falVideoCharacterModel,
-    falVideoReframeModel, falVideoRestyleModel, falVideoUpscaleModel, falVoiceDesignModel, falVoiceChangerModel, ffmpegBinary,
+    falVideoReframeModel, falVideoRestyleModel, falVideoUpscaleModel, falVoiceDesignModel, falVoiceChangerModel, falDialogueModel, ffmpegBinary,
     ffprobeBinary, globalModelSelection, harnessModel, harnessModels, harnessProvider, imageAspectRatio,
     imageModel, imageProvider, imageSizePreset, imageSteps, inpaintProvider, lipsyncProvider, characterProvider, magickBinary, epubcheckBinary,
     mediaTimeoutMinutes, model, ollamaNumCtx, ollamaSpeechModel, openaiCompatibleBaseURL,
@@ -148,9 +148,9 @@ export function useAppModel() {
     replicateAudioExtendModel, replicateImageEditModel, replicateInpaintModel, replicateLipsyncImageModel,
     replicateLipsyncVideoModel, replicateModel, runwareModel, runwareImageEditModel, runwareUpscaleModel, runwareVideoModel, runwareVideoImageModel,
     runwareVideoExtendModel, runwareVideoUpscaleModel, runwareVideoRestyleModel, runwareVideoCharacterModel, runwareInpaintModel,
-    runwareTranscribeModel, runwareSpeechModel, runwareSoundEffectsModel, runwareSoundEffectsVideoModel, runwareLipsyncImageModel,
+    runwareTranscribeModel, runwareSpeechModel, runwareDialogueModel, runwareSoundEffectsModel, runwareSoundEffectsVideoModel, runwareLipsyncImageModel,
     runwareLipsyncVideoModel, replicateSoundEffectsModel, replicateSoundEffectsVideoModel,
-    replicateSpeechModel, replicateTranscribeModel, replicateUpscaleModel, replicateVideoExtendModel,
+    replicateDialogueModel, replicateSpeechModel, replicateTranscribeModel, replicateUpscaleModel, replicateVideoExtendModel,
     replicateVideoImageModel, replicateVideoModel, replicateVideoReframeModel, replicateVideoRestyleModel,
     replicateVideoUpscaleModel, setAirplaneMode, setBaseURL, setConfigLoaded, setFfmpegBinary,
     setFfprobeBinary, setHarnessModels, setHarnessProvider, setImageProvider, setLipsyncProvider,
@@ -188,6 +188,7 @@ export function useAppModel() {
     falVideoUpscaleModels,
     falVoiceDesignModels,
     falVoiceChangerModels,
+    falDialogueModels,
     openRouterModels,
     openaiCompatibleModelOptions,
     openaiCompatibleModels,
@@ -205,6 +206,7 @@ export function useAppModel() {
     runwareVideoRestyleModels,
     runwareVideoCharacterModels,
     runwareSpeechModels,
+    runwareDialogueModels,
     runwareTranscribeModels,
     runwareSoundEffectModels,
     runwareSoundEffectsVideoModels,
@@ -218,6 +220,7 @@ export function useAppModel() {
     replicateSoundEffectsModels,
     replicateSoundEffectsVideoModels,
     replicateSpeechModels,
+    replicateDialogueModels,
     replicateTranscribeModels,
     replicateUpscaleModels,
     replicateVideoExtendModels,
@@ -860,6 +863,7 @@ export function useAppModel() {
       runwareVideoRestyleModel: overrides.videoRestyleModel && videoProvider === 'runware' ? overrides.videoRestyleModel : global.runwareVideoRestyleModel,
       runwareInpaintModel: overrides.inpaintModel && inpaintProvider === 'runware' ? overrides.inpaintModel : global.runwareInpaintModel,
       runwareSpeechModel: overrides.audioModel && speechProvider === 'runware' ? overrides.audioModel : global.runwareSpeechModel,
+      runwareDialogueModel: overrides.dialogueModel && speechProvider === 'runware' ? overrides.dialogueModel : global.runwareDialogueModel,
       runwareTranscribeModel: overrides.transcribeModel && effectiveTranscriptionProvider === 'runware' ? overrides.transcribeModel : global.runwareTranscribeModel,
       runwareSoundEffectsModel: overrides.soundEffectsModel && audioProvider === 'runware' ? overrides.soundEffectsModel : global.runwareSoundEffectsModel,
       runwareSoundEffectsVideoModel: overrides.soundEffectsVideoModel && audioProvider === 'runware' ? overrides.soundEffectsVideoModel : global.runwareSoundEffectsVideoModel,
@@ -891,6 +895,7 @@ export function useAppModel() {
       falAudioModel: overrides.audioModel && speechProvider === 'fal' ? overrides.audioModel : global.falAudioModel,
       ollamaSpeechModel: overrides.audioModel && speechProvider === 'ollama' ? overrides.audioModel : global.ollamaSpeechModel,
       replicateSpeechModel: overrides.audioModel && speechProvider === 'replicate' ? overrides.audioModel : global.replicateSpeechModel,
+      replicateDialogueModel: overrides.dialogueModel && speechProvider === 'replicate' ? overrides.dialogueModel : global.replicateDialogueModel,
       falAudioCloneModel: overrides.audioCloneModel || global.falAudioCloneModel,
       falSoundEffectsModel: overrides.soundEffectsModel && audioProvider !== 'replicate' ? overrides.soundEffectsModel : global.falSoundEffectsModel,
       falSoundEffectsVideoModel: overrides.soundEffectsVideoModel && audioProvider !== 'replicate' ? overrides.soundEffectsVideoModel : global.falSoundEffectsVideoModel,
@@ -899,6 +904,8 @@ export function useAppModel() {
       falVoiceDesignModel: overrides.voiceDesignModel || global.falVoiceDesignModel,
       // fal-only like voice design, so the audio provider never reroutes it.
       falVoiceChangerModel: overrides.voiceChangerModel || global.falVoiceChangerModel,
+      // generate_dialogue follows the speech provider, so its override lands on that provider's slot.
+      falDialogueModel: overrides.dialogueModel && speechProvider === 'fal' ? overrides.dialogueModel : global.falDialogueModel,
       falAudioExtendModel: overrides.audioExtendModel && audioProvider !== 'replicate' ? overrides.audioExtendModel : global.falAudioExtendModel,
       replicateAudioExtendModel: overrides.audioExtendModel && audioProvider === 'replicate' ? overrides.audioExtendModel : global.replicateAudioExtendModel,
       transcriptionProvider: effectiveTranscriptionProvider,
@@ -1078,6 +1085,7 @@ export function useAppModel() {
         // previous provider's slot, so a provider change drops it.
         next.add('speechProvider');
         next.delete('audioModel');
+        next.delete('dialogueModel');
       }
       if (patch.falAudioModel !== undefined || patch.ollamaSpeechModel !== undefined || patch.replicateSpeechModel !== undefined) next.add('audioModel');
       if (patch.falAudioCloneModel !== undefined) next.add('audioCloneModel');
@@ -1093,6 +1101,7 @@ export function useAppModel() {
       if (patch.falAudioExtendModel !== undefined || patch.replicateAudioExtendModel !== undefined) next.add('audioExtendModel');
       if (patch.falVoiceDesignModel !== undefined) next.add('voiceDesignModel');
       if (patch.falVoiceChangerModel !== undefined) next.add('voiceChangerModel');
+      if (patch.falDialogueModel !== undefined || patch.replicateDialogueModel !== undefined || patch.runwareDialogueModel !== undefined) next.add('dialogueModel');
       if (patch.falAudioExtendModel !== undefined) next.add('audioExtendModel');
       if (patch.falTranscribeModel !== undefined || patch.replicateTranscribeModel !== undefined) next.add('transcribeModel');
       if (patch.transcriptionProvider !== undefined) next.add('transcriptionProvider');
@@ -1204,6 +1213,11 @@ export function useAppModel() {
           next.ollamaSpeechModel = global.ollamaSpeechModel;
           next.replicateSpeechModel = global.replicateSpeechModel;
           next.runwareSpeechModel = global.runwareSpeechModel;
+          break;
+        case 'dialogueModel':
+          next.falDialogueModel = global.falDialogueModel;
+          next.replicateDialogueModel = global.replicateDialogueModel;
+          next.runwareDialogueModel = global.runwareDialogueModel;
           break;
         case 'speechProvider': next.speechProvider = global.speechProvider; break;
         case 'audioProvider': next.audioProvider = global.audioProvider; break;
@@ -1449,6 +1463,7 @@ export function useAppModel() {
     runwareVideoRestyleModels,
     runwareVideoCharacterModels,
     runwareSpeechModels,
+    runwareDialogueModels,
     runwareTranscribeModels,
     runwareSoundEffectModels,
     runwareSoundEffectsVideoModels,
@@ -1469,6 +1484,7 @@ export function useAppModel() {
     replicateSoundEffectsVideoModels,
     replicateAudioExtendModels,
     replicateSpeechModels,
+    replicateDialogueModels,
     falVideoModels,
     falVideoImageModels,
     falVideoKeyframeModels,
@@ -1484,6 +1500,7 @@ export function useAppModel() {
     falAudioExtendModels,
     falVoiceDesignModels,
     falVoiceChangerModels,
+    falDialogueModels,
     falTranscribeModels,
     falUpscaleModels,
     falLipsyncImageModels,

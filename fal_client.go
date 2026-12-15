@@ -146,6 +146,16 @@ const (
 	// Pinned in testdata/fal-schemas/elevenlabs-voice-changer.json
 	// (captured 2026-11-24) and mapped by resolveVoiceChangeBody.
 	defaultFalVoiceChangerModel = "fal-ai/elevenlabs/voice-changer"
+	// defaultFalDialogueModel is the multi-speaker dialogue endpoint the
+	// generate_dialogue tool uses when none is configured — ElevenLabs
+	// text-to-dialogue takes an ordered list of {voice, text} turns and renders
+	// the whole conversation in one generation (turn-taking, reactions, and
+	// pauses included), billed per 1,000 characters of spoken text. It is the
+	// turn-list shape: mureka/api/generate/podcast declares the same one under
+	// `conversations`, so resolveFalDialogueBody finds both by schema.
+	// Pinned in testdata/fal-schemas/elevenlabs-text-to-dialogue-eleven-v3.json
+	// (captured 2026-12-15).
+	defaultFalDialogueModel = "fal-ai/elevenlabs/text-to-dialogue/eleven-v3"
 	// defaultFalAudioExtendModel is the audio-extend endpoint used by the
 	// extend_audio tool when none is configured — stable-audio-25/inpaint
 	// appends or prepends generated audio while preserving the unmasked original

@@ -5,10 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zalando/go-keyring"
 )
@@ -124,6 +126,102 @@ func TestReplicateGenerateVideoHappyPath(t *testing.T) {
 	}
 	if generated.SourceURL != "https://replicate.delivery/v/clip.mp4" {
 		t.Fatalf("SourceURL = %q", generated.SourceURL)
+	}
+}
+
+// TestReplicateCommunityModelRunsByVersion covers a community model. The
+// model-scoped route serves OFFICIAL models and answers 404 for any other,
+// while the model's page and schema read perfectly well — microsoft/vibevoice
+// (is_official false) did exactly that live on 2026-12-15, so a model the
+// dialogue picker lists could never run. The client resolves latest_version
+// and runs by version instead; the route is remembered, so the next call
+// skips the attempt that would only 404; and a throttled create waits out the
+// window once (an account under $5 of credit may create one prediction per ten
+// seconds, and the 404'd attempt had spent it). An unknown model keeps the 404
+// that names it.
+func TestReplicateCommunityModelRunsByVersion(t *testing.T) {
+	wait := replicateRateLimitRetryWait
+	replicateRateLimitRetryWait = 10 * time.Millisecond
+	t.Cleanup(func() { replicateRateLimitRetryWait = wait })
+	replicateRoutes.Lock()
+	replicateRoutes.entries = map[string]replicateRoute{}
+	replicateRoutes.Unlock()
+
+	refuse := func(status int, body string) *http.Response {
+		return &http.Response{
+			StatusCode: status,
+			Status:     fmt.Sprintf("%d", status),
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}
+	}
+	const modelRoute = "/v1/models/microsoft/vibevoice/predictions"
+	var versionBodies []map[string]any
+	modelRoutePosts, versionPosts := 0, 0
+	client := newReplicateTestClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		switch {
+		case req.Method == http.MethodPost && req.URL.Path == modelRoute:
+			modelRoutePosts++
+			if modelRoutePosts > 1 {
+				t.Fatalf("the model-scoped route was tried %d times: the community route was learned on the first 404", modelRoutePosts)
+			}
+			return refuse(http.StatusNotFound, `{"title":"Not found","detail":"The requested resource could not be found.","status":404}`), nil
+		case req.Method == http.MethodGet && req.URL.Path == "/v1/models/microsoft/vibevoice":
+			return jsonResp(`{"owner":"microsoft","name":"vibevoice","is_official":false,"latest_version":{"id":"ver-1"}}`), nil
+		case req.Method == http.MethodPost && req.URL.Path == "/v1/predictions":
+			var body map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				t.Fatalf("decode version create body: %v", err)
+			}
+			versionBodies = append(versionBodies, body)
+			versionPosts++
+			if versionPosts == 1 {
+				// The 404'd model-scoped create spent the low-credit burst.
+				return refuse(http.StatusTooManyRequests, `{"title":"Too many requests","detail":"Request was throttled. Your rate limit resets in ~10s.","status":429}`), nil
+			}
+			return jsonResp(`{"id":"pred-` + fmt.Sprint(versionPosts) + `","status":"starting"}`), nil
+		case req.Method == http.MethodGet && strings.HasPrefix(req.URL.Path, "/v1/predictions/pred-"):
+			return jsonResp(`{"id":"` + strings.TrimPrefix(req.URL.Path, "/v1/predictions/") + `","status":"succeeded","output":"https://replicate.delivery/v/out.wav"}`), nil
+		case req.Method == http.MethodGet && req.URL.Path == "/v/out.wav":
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Body:       io.NopCloser(strings.NewReader(string(mustDecodeTinyPNG()))),
+				Header:     http.Header{"Content-Type": []string{"image/png"}},
+			}, nil
+		}
+		t.Fatalf("unexpected request: %s %s", req.Method, req.URL.Path)
+		return nil, nil
+	}))
+	for run := 1; run <= 2; run++ {
+		resp, err := client.GenerateImage(context.Background(), "microsoft/vibevoice", map[string]any{"prompt": "x"})
+		if err != nil {
+			t.Fatalf("run %d on a community model: %v", run, err)
+		}
+		if len(resp.Images) != 1 {
+			t.Fatalf("run %d: images = %v, want the one downloaded output", run, resp.Images)
+		}
+	}
+	if len(versionBodies) != 3 {
+		t.Fatalf("version creates = %d, want the throttled one, its retry, and the second run's", len(versionBodies))
+	}
+	for _, body := range versionBodies {
+		if body["version"] != "ver-1" {
+			t.Fatalf("the version route rode %v, want latest_version ver-1", body)
+		}
+		if input, ok := body["input"].(map[string]any); !ok || input["prompt"] != "x" {
+			t.Fatalf("the version route lost the input: %v", body)
+		}
+	}
+
+	// An unknown model is unknown on both routes: the 404 that names the
+	// model route is the one to surface, with no version lookup to blame.
+	unknown := newReplicateTestClient(roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		return refuse(http.StatusNotFound, `{"title":"Not found","detail":"The requested resource could not be found.","status":404}`), nil
+	}))
+	_, err := unknown.GenerateImage(context.Background(), "owner/gone", map[string]any{"prompt": "x"})
+	if err == nil || !strings.Contains(err.Error(), "/v1/models/owner/gone/predictions") {
+		t.Fatalf("err = %v, want the model route's 404", err)
 	}
 }
 

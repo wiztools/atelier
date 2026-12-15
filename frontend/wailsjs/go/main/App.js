@@ -234,6 +234,10 @@ export function ListFalAudioExtendModels() {
   return window['go']['main']['App']['ListFalAudioExtendModels']();
 }
 
+export function ListFalDialogueModels() {
+  return window['go']['main']['App']['ListFalDialogueModels']();
+}
+
 export function ListFalImageEditModels() {
   return window['go']['main']['App']['ListFalImageEditModels']();
 }
@@ -354,6 +358,10 @@ export function ListReplicateAudioExtendModels() {
   return window['go']['main']['App']['ListReplicateAudioExtendModels']();
 }
 
+export function ListReplicateDialogueModels() {
+  return window['go']['main']['App']['ListReplicateDialogueModels']();
+}
+
 export function ListReplicateImageEditModels() {
   return window['go']['main']['App']['ListReplicateImageEditModels']();
 }
@@ -416,6 +424,10 @@ export function ListReplicateVideoRestyleModels() {
 
 export function ListReplicateVideoUpscaleModels() {
   return window['go']['main']['App']['ListReplicateVideoUpscaleModels']();
+}
+
+export function ListRunwareDialogueModels() {
+  return window['go']['main']['App']['ListRunwareDialogueModels']();
 }
 
 export function ListRunwareImageEditModels() {

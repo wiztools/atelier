@@ -560,6 +560,7 @@ export namespace main {
 	    speechModel?: string;
 	    soundEffectsModel?: string;
 	    soundEffectsVideoModel?: string;
+	    dialogueModel?: string;
 	    transcribeModel?: string;
 	
 	    static createFrom(source: any = {}) {
@@ -584,6 +585,7 @@ export namespace main {
 	        this.speechModel = source["speechModel"];
 	        this.soundEffectsModel = source["soundEffectsModel"];
 	        this.soundEffectsVideoModel = source["soundEffectsVideoModel"];
+	        this.dialogueModel = source["dialogueModel"];
 	        this.transcribeModel = source["transcribeModel"];
 	    }
 	}
@@ -606,6 +608,7 @@ export namespace main {
 	    soundEffectsVideoModel?: string;
 	    audioExtendModel?: string;
 	    speechModel?: string;
+	    dialogueModel?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ConfigReplicate(source);
@@ -631,6 +634,7 @@ export namespace main {
 	        this.soundEffectsVideoModel = source["soundEffectsVideoModel"];
 	        this.audioExtendModel = source["audioExtendModel"];
 	        this.speechModel = source["speechModel"];
+	        this.dialogueModel = source["dialogueModel"];
 	    }
 	}
 	export class ConfigFal {
@@ -648,6 +652,7 @@ export namespace main {
 	    audioExtendModel?: string;
 	    voiceDesignModel?: string;
 	    voiceChangerModel?: string;
+	    dialogueModel?: string;
 	    transcribeModel?: string;
 	    upscaleModel?: string;
 	    inpaintModel?: string;
@@ -679,6 +684,7 @@ export namespace main {
 	        this.audioExtendModel = source["audioExtendModel"];
 	        this.voiceDesignModel = source["voiceDesignModel"];
 	        this.voiceChangerModel = source["voiceChangerModel"];
+	        this.dialogueModel = source["dialogueModel"];
 	        this.transcribeModel = source["transcribeModel"];
 	        this.upscaleModel = source["upscaleModel"];
 	        this.inpaintModel = source["inpaintModel"];
@@ -957,6 +963,7 @@ export namespace main {
 	    audioExtendModel?: string;
 	    voiceDesignModel?: string;
 	    voiceChangerModel?: string;
+	    dialogueModel?: string;
 	    transcribeModel?: string;
 	    lipsyncImageModel?: string;
 	    lipsyncVideoModel?: string;
@@ -1010,6 +1017,7 @@ export namespace main {
 	        this.audioExtendModel = source["audioExtendModel"];
 	        this.voiceDesignModel = source["voiceDesignModel"];
 	        this.voiceChangerModel = source["voiceChangerModel"];
+	        this.dialogueModel = source["dialogueModel"];
 	        this.transcribeModel = source["transcribeModel"];
 	        this.lipsyncImageModel = source["lipsyncImageModel"];
 	        this.lipsyncVideoModel = source["lipsyncVideoModel"];

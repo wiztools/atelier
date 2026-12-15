@@ -16,6 +16,7 @@ import {
   ListFalAudioExtendModels,
   ListFalVoiceDesignModels,
   ListFalVoiceChangerModels,
+  ListFalDialogueModels,
   ListFalTranscribeModels,
   ListFalUpscaleModels,
   ListFalLipsyncImageModels,
@@ -30,6 +31,7 @@ import {
   ListRunwareSoundEffectModels,
   ListRunwareSoundEffectsVideoModels,
   ListRunwareSpeechModels,
+  ListRunwareDialogueModels,
   ListRunwareTranscribeModels,
   ListRunwareVideoExtendModels,
   ListRunwareVideoImageModels,
@@ -52,6 +54,7 @@ import {
   ListReplicateSoundEffectsVideoModels,
   ListReplicateAudioExtendModels,
   ListReplicateSpeechModels,
+  ListReplicateDialogueModels,
   ListPrimaryModels,
 } from '../../wailsjs/go/main/App';
 import {main} from '../../wailsjs/go/models';
@@ -86,12 +89,14 @@ function useModelCatalogs() {
   const [falAudioExtendModels, setFalAudioExtendModels] = useState<main.FalModel[]>([]);
   const [falVoiceDesignModels, setFalVoiceDesignModels] = useState<main.FalModel[]>([]);
   const [falVoiceChangerModels, setFalVoiceChangerModels] = useState<main.FalModel[]>([]);
+  const [falDialogueModels, setFalDialogueModels] = useState<main.FalModel[]>([]);
   const [falTranscribeModels, setFalTranscribeModels] = useState<main.FalModel[]>([]);
   const [falLipsyncImageModels, setFalLipsyncImageModels] = useState<main.FalModel[]>([]);
   const [falLipsyncVideoModels, setFalLipsyncVideoModels] = useState<main.FalModel[]>([]);
   const [falUpscaleModels, setFalUpscaleModels] = useState<main.FalModel[]>([]);
 
   const [replicateSpeechModels, setReplicateSpeechModels] = useState<main.ReplicateModel[]>([]);
+  const [replicateDialogueModels, setReplicateDialogueModels] = useState<main.ReplicateModel[]>([]);
   const [replicateModels, setReplicateModels] = useState<main.ReplicateModel[]>([]);
   const [runwareModels, setRunwareModels] = useState<main.RunwareModel[]>([]);
   const [runwareImageEditModels, setRunwareImageEditModels] = useState<main.RunwareModel[]>([]);
@@ -103,6 +108,7 @@ function useModelCatalogs() {
   const [runwareVideoRestyleModels, setRunwareVideoRestyleModels] = useState<main.RunwareModel[]>([]);
   const [runwareVideoCharacterModels, setRunwareVideoCharacterModels] = useState<main.RunwareModel[]>([]);
   const [runwareSpeechModels, setRunwareSpeechModels] = useState<main.RunwareModel[]>([]);
+  const [runwareDialogueModels, setRunwareDialogueModels] = useState<main.RunwareModel[]>([]);
   const [runwareTranscribeModels, setRunwareTranscribeModels] = useState<main.RunwareModel[]>([]);
   const [runwareSoundEffectModels, setRunwareSoundEffectModels] = useState<main.RunwareModel[]>([]);
   const [runwareSoundEffectsVideoModels, setRunwareSoundEffectsVideoModels] = useState<main.RunwareModel[]>([]);
@@ -144,6 +150,7 @@ function useModelCatalogs() {
     setFalAudioExtendModels([]);
     setFalVoiceDesignModels([]);
     setFalVoiceChangerModels([]);
+    setFalDialogueModels([]);
     setFalTranscribeModels([]);
     setFalLipsyncImageModels([]);
     setFalLipsyncVideoModels([]);
@@ -152,6 +159,7 @@ function useModelCatalogs() {
 
   function clearReplicateCatalogs() {
     setReplicateSpeechModels([]);
+    setReplicateDialogueModels([]);
     setReplicateModels([]);
     setReplicateImageEditModels([]);
     setReplicateUpscaleModels([]);
@@ -283,6 +291,11 @@ function useModelCatalogs() {
       setFalVoiceChangerModels([]);
     }
     try {
+      setFalDialogueModels(await falCatalogWithRetry(ListFalDialogueModels));
+    } catch {
+      setFalDialogueModels([]);
+    }
+    try {
       setFalTranscribeModels(await falCatalogWithRetry(ListFalTranscribeModels));
     } catch {
       setFalTranscribeModels([]);
@@ -361,6 +374,11 @@ function useModelCatalogs() {
       setRunwareSpeechModels(asArray(await ListRunwareSpeechModels()));
     } catch {
       setRunwareSpeechModels([]);
+    }
+    try {
+      setRunwareDialogueModels(asArray(await ListRunwareDialogueModels()));
+    } catch {
+      setRunwareDialogueModels([]);
     }
     try {
       setRunwareTranscribeModels(asArray(await ListRunwareTranscribeModels()));
@@ -463,6 +481,11 @@ function useModelCatalogs() {
       setReplicateSpeechModels([]);
     }
     try {
+      setReplicateDialogueModels(asArray(await ListReplicateDialogueModels()));
+    } catch {
+      setReplicateDialogueModels([]);
+    }
+    try {
       setReplicateSoundEffectsVideoModels(asArray(await ListReplicateSoundEffectsVideoModels()));
     } catch {
       setReplicateSoundEffectsVideoModels([]);
@@ -498,6 +521,7 @@ function useModelCatalogs() {
     falVideoUpscaleModels,
     falVoiceDesignModels,
     falVoiceChangerModels,
+    falDialogueModels,
     openaiCompatibleModelOptions,
     openaiCompatibleModels,
     openRouterModels,
@@ -515,6 +539,7 @@ function useModelCatalogs() {
     runwareVideoRestyleModels,
     runwareVideoCharacterModels,
     runwareSpeechModels,
+    runwareDialogueModels,
     runwareTranscribeModels,
     runwareSoundEffectModels,
     runwareSoundEffectsVideoModels,
@@ -528,6 +553,7 @@ function useModelCatalogs() {
     replicateSoundEffectsModels,
     replicateSoundEffectsVideoModels,
     replicateSpeechModels,
+    replicateDialogueModels,
     replicateTranscribeModels,
     replicateUpscaleModels,
     replicateVideoExtendModels,

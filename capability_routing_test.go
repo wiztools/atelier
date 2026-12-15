@@ -306,8 +306,14 @@ func TestTriagePromptListsAudioTools(t *testing.T) {
 		}
 	}
 	prompt := triageSystemPrompt(registry, nil, "/tmp/ws", false)
-	if !strings.Contains(prompt, "generate_speech, generate_sound, generate_voice, extend_audio, or add_sound_effects tool") {
-		t.Fatalf("audio-mode guidance should name all five audio tools:\n%s", prompt)
+	if !strings.Contains(prompt, "generate_speech, generate_dialogue, generate_sound, generate_voice, extend_audio, or add_sound_effects tool") {
+		t.Fatalf("audio-mode guidance should name all six audio tools:\n%s", prompt)
+	}
+	// A multi-speaker conversation is generate_dialogue's: the prompt names it
+	// for the planner and forbids the one-voice reading of a two-voice script,
+	// with the per-speaker fallback for when the tool is not offered.
+	if !strings.Contains(prompt, "A CONVERSATION between two or more voices is generate_dialogue's") {
+		t.Fatalf("audio-mode guidance should route a conversation to generate_dialogue:\n%s", prompt)
 	}
 	// In one recorded conversation, a "create tts voice" brief was routed to
 	// text as "not directly executable" and the reply invented a vocal spec

@@ -665,6 +665,11 @@ func configuredFalEndpointIDs(config AppConfig, extra ...string) []string {
 	if resolveAudioProvider(config) == "fal" {
 		ids = append(ids, resolveDefaultVoiceChangerModel(config))
 	}
+	// generate_dialogue follows SpeechProvider and only fal prices by estimate,
+	// so its endpoint joins the batch only on the fal route — the same rule.
+	if resolveSpeechProvider(config) == "fal" {
+		ids = append(ids, resolveDefaultDialogueModel(config))
+	}
 	ids = append(ids, extra...)
 	return ids
 }

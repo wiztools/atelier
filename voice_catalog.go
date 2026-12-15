@@ -161,6 +161,13 @@ func loadSpeechVoiceCatalog(ctx context.Context, config AppConfig, app *App, pro
 	}
 	prop, ok := speechVoiceProperty(schema, provider, model, loadFalOverrides(config.Storage.Root))
 	if !ok {
+		// A dialogue model publishes its voices wherever its shape keeps them
+		// (the turn list's items, speakers[] presets, speaker_N slots) — read
+		// that location before reporting no catalog, so a listing on a
+		// dialogue model names the voices generate_dialogue casts with.
+		prop, ok = dialogueVoiceProperty(schema, provider)
+	}
+	if !ok {
 		return catalog, nil
 	}
 	catalog.Patterns = append(catalog.Patterns, prop.Patterns...)

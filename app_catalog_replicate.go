@@ -325,6 +325,30 @@ func (a *App) ListReplicateSpeechModels() ([]ReplicateModel, error) {
 	return filtered, nil
 }
 
+// replicateDialogueModels is Replicate's verified dialogue list — curated and
+// static, the ListRunwareTranscribeModels precedent. Two reasons no catalog
+// walk can produce it: the official-only text-to-speech collection does not
+// file microsoft/vibevoice at all, and the dialogue mode of the Gemini
+// packaging is invisible in a schema until the second_voice input is read
+// alongside it. Each id's schema was read 2026-12-15 (the model's public
+// schema page); the community Dia (zsxkib/dia) is drivable by typing its id
+// but is not listed — the official-only rule the sound pickers follow.
+var replicateDialogueModels = []string{
+	defaultReplicateDialogueModel,
+	"google/gemini-3.8-flash-lite-tts",
+	"microsoft/vibevoice",
+}
+
+// ListReplicateDialogueModels returns the dialogue models for the
+// generate_dialogue picker shown when replicate is the SpeechProvider.
+func (a *App) ListReplicateDialogueModels() ([]ReplicateModel, error) {
+	models := make([]ReplicateModel, 0, len(replicateDialogueModels))
+	for _, id := range replicateDialogueModels {
+		models = append(models, ReplicateModel{ID: id})
+	}
+	return models, nil
+}
+
 // ListReplicateSoundEffectsVideoModels returns the video-to-sound models of
 // Replicate's video-editing collection for the Settings video-sound-effects
 // picker, shown when replicate is the AudioProvider (add_sound_effects

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -179,6 +180,15 @@ const (
 	// Quality-first like fal's elevenlabs multilingual default; the turbo
 	// sibling is a picker entry away.
 	defaultReplicateSpeechModel = "minimax/speech-2.8-hd"
+	// defaultReplicateDialogueModel is the multi-speaker dialogue model
+	// generate_dialogue uses when replicate is the SpeechProvider and none is
+	// configured — Google's Gemini 3.8 Flash TTS: text carries one "Name: what
+	// they say" line per turn, and voice plus second_voice (a 30-voice enum
+	// each) cast the exactly two speakers. Nothing in that schema marks the
+	// dialogue mode, so the id is what classifies it. Schema read from the
+	// model's public schema page 2026-12-15; mapped by
+	// resolveReplicateDialogueInput.
+	defaultReplicateDialogueModel = "google/gemini-3.8-flash-tts"
 	// maxReplicateTransientRetries is the number of times do() re-issues a
 	// request after a transient 5xx, matching the fal client's posture.
 	maxReplicateTransientRetries = 1
@@ -295,7 +305,8 @@ func (client ReplicateClient) videoFromPrediction(ctx context.Context, predictio
 // a terminal status, returning the final prediction object. The create goes to
 // the model-scoped route (POST /v1/models/{owner}/{name}/predictions), which
 // targets the model's latest version — official models are pinned by their
-// owners, so latest is the sanctioned target.
+// owners, so latest is the sanctioned target. A community model has no such
+// route and runs by its resolved version instead (createPrediction).
 func (client ReplicateClient) runPrediction(ctx context.Context, model string, input map[string]any) (replicatePrediction, error) {
 	prediction, err := client.createPrediction(ctx, model, input)
 	if err != nil {
@@ -328,9 +339,38 @@ func (client ReplicateClient) createPrediction(ctx context.Context, model string
 	if err != nil {
 		return replicatePrediction{}, err
 	}
+	// A model already known to be a community one goes straight to the version
+	// route: the model-scoped attempt below would only 404, and under the
+	// low-credit rate limit (one create per ten seconds) it would spend the
+	// one create this call has.
+	if route, known := replicateRouteFor(model); known && !route.official {
+		prediction, _, err := client.createVersionPrediction(ctx, owner, name, route.version, input)
+		return prediction, err
+	}
 	resp, err := client.do(ctx, http.MethodPost, "/v1/models/"+owner+"/"+name+"/predictions", body)
 	if err != nil {
-		return replicatePrediction{}, err
+		// The model-scoped route serves OFFICIAL models. A community model
+		// answers 404 there while its page and schema read perfectly well —
+		// microsoft/vibevoice (is_official false) did exactly that on
+		// 2026-12-15, so a model the dialogue picker lists could never run.
+		// It runs by version instead: resolve latest_version, then POST
+		// /v1/predictions with it, the route Replicate's own clients take
+		// after the same lookup.
+		var status *replicateStatusError
+		if !errors.As(err, &status) || status.Status != http.StatusNotFound {
+			return replicatePrediction{}, err
+		}
+		prediction, version, versionErr := client.createVersionPrediction(ctx, owner, name, "", input)
+		if versionErr != nil {
+			var versionStatus *replicateStatusError
+			if errors.As(versionErr, &versionStatus) && versionStatus.Status == http.StatusNotFound {
+				// The model itself is unknown: the first 404 names it.
+				return replicatePrediction{}, err
+			}
+			return replicatePrediction{}, versionErr
+		}
+		replicateRememberRoute(model, false, version)
+		return prediction, nil
 	}
 	defer resp.Body.Close()
 	var prediction replicatePrediction
@@ -338,6 +378,116 @@ func (client ReplicateClient) createPrediction(ctx context.Context, model string
 		return replicatePrediction{}, err
 	}
 	return prediction, nil
+}
+
+// replicateRoute says which prediction route serves a model: the
+// model-scoped one for an official model, the version route for a community
+// one (version is its latest_version id when that was read).
+type replicateRoute struct {
+	official bool
+	version  string
+}
+
+// replicateRoutes remembers each model's route for the process, filled by the
+// model payload reads (GetModelInputSchema) and by a model-scoped 404.
+var replicateRoutes = struct {
+	sync.Mutex
+	entries map[string]replicateRoute
+}{entries: map[string]replicateRoute{}}
+
+func replicateRouteFor(model string) (replicateRoute, bool) {
+	replicateRoutes.Lock()
+	defer replicateRoutes.Unlock()
+	route, ok := replicateRoutes.entries[model]
+	return route, ok
+}
+
+func replicateRememberRoute(model string, official bool, version string) {
+	replicateRoutes.Lock()
+	defer replicateRoutes.Unlock()
+	// The model-scoped 404 learns the version on its own fallback; a payload
+	// read that carries none keeps the one already known.
+	if version == "" {
+		version = replicateRoutes.entries[model].version
+	}
+	replicateRoutes.entries[model] = replicateRoute{official: official, version: version}
+}
+
+// replicateRateLimitRetryWait is how long a throttled version-route create
+// waits before its one retry. An account under $5 of credit may create one
+// prediction per ten seconds ("Your rate limit resets in ~10s").
+var replicateRateLimitRetryWait = 12 * time.Second
+
+// createVersionPrediction runs a model's version through POST /v1/predictions —
+// the route every model has, where the model-scoped route exists for official
+// models only. version is the version to run; empty resolves latest_version
+// from the model payload first.
+func (client ReplicateClient) createVersionPrediction(ctx context.Context, owner, name, version string, input map[string]any) (replicatePrediction, string, error) {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		resolved, err := client.latestVersion(ctx, owner, name)
+		if err != nil {
+			return replicatePrediction{}, "", err
+		}
+		version = resolved
+	}
+	body, err := json.Marshal(map[string]any{"version": version, "input": input})
+	if err != nil {
+		return replicatePrediction{}, version, err
+	}
+	resp, err := client.do(ctx, http.MethodPost, "/v1/predictions", body)
+	if err != nil {
+		var status *replicateStatusError
+		if !errors.As(err, &status) || status.Status != http.StatusTooManyRequests {
+			return replicatePrediction{}, version, err
+		}
+		// The model-scoped attempt that 404'd can have spent the one create a
+		// low-credit account gets per ten seconds. A throttled create was never
+		// accepted, so waiting and re-issuing is safe — the fal client's 429
+		// rule — and this route is otherwise unreachable for that account.
+		select {
+		case <-ctx.Done():
+			return replicatePrediction{}, version, ctx.Err()
+		case <-time.After(replicateRateLimitRetryWait):
+		}
+		if resp, err = client.do(ctx, http.MethodPost, "/v1/predictions", body); err != nil {
+			return replicatePrediction{}, version, err
+		}
+	}
+	defer resp.Body.Close()
+	var prediction replicatePrediction
+	if err := json.NewDecoder(resp.Body).Decode(&prediction); err != nil {
+		return replicatePrediction{}, version, err
+	}
+	return prediction, version, nil
+}
+
+// latestVersion reads a model's latest_version id.
+func (client ReplicateClient) latestVersion(ctx context.Context, owner, name string) (string, error) {
+	resp, err := client.do(ctx, http.MethodGet, "/v1/models/"+owner+"/"+name, nil)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var payload replicateModelPayload
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return "", err
+	}
+	if payload.LatestVersion == nil || strings.TrimSpace(payload.LatestVersion.ID) == "" {
+		return "", fmt.Errorf("the Replicate model %s/%s has no published version to run", owner, name)
+	}
+	return strings.TrimSpace(payload.LatestVersion.ID), nil
+}
+
+// replicateModelPayload is the part of GET /v1/models/{owner}/{name} Atelier
+// reads: the latest version's input schema, its id, and whether the model is
+// official (the model-scoped prediction route serves official models only).
+type replicateModelPayload struct {
+	IsOfficial    *bool `json:"is_official"`
+	LatestVersion *struct {
+		ID            string          `json:"id"`
+		OpenAPISchema json.RawMessage `json:"openapi_schema"`
+	} `json:"latest_version"`
 }
 
 func (client ReplicateClient) fetchPrediction(ctx context.Context, id string) (replicatePrediction, error) {
@@ -1404,16 +1554,17 @@ func (client ReplicateClient) GetModelInputSchema(ctx context.Context, model str
 		return nil, err
 	}
 	defer resp.Body.Close()
-	var payload struct {
-		LatestVersion *struct {
-			OpenAPISchema json.RawMessage `json:"openapi_schema"`
-		} `json:"latest_version"`
-	}
+	var payload replicateModelPayload
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		return nil, err
 	}
 	if payload.LatestVersion == nil || len(payload.LatestVersion.OpenAPISchema) == 0 {
 		return nil, fmt.Errorf("model %q has no published input schema", model)
+	}
+	// The same payload says which prediction route serves the model; remember
+	// it, so the create skips a model-scoped attempt that would only 404.
+	if payload.IsOfficial != nil {
+		replicateRememberRoute(model, *payload.IsOfficial, payload.LatestVersion.ID)
 	}
 	return payload.LatestVersion.OpenAPISchema, nil
 }
@@ -1472,21 +1623,39 @@ func (client ReplicateClient) do(ctx context.Context, method, path string, body 
 		if detail := replicateErrorDetail(message); detail != "" {
 			trimmed = detail
 		}
+		// Every refusal carries its status on the typed error so a caller can
+		// act on it (createPrediction's 404 fallback and 429 retry); the text
+		// is exactly what it was, prefixes included.
+		text := ""
 		switch resp.StatusCode {
 		case http.StatusUnauthorized:
-			return nil, fmt.Errorf("replicate authentication failed: %s", trimmed)
+			text = fmt.Sprintf("replicate authentication failed: %s", trimmed)
 		case http.StatusPaymentRequired:
-			return nil, fmt.Errorf("replicate credit exhausted: %s", trimmed)
+			text = fmt.Sprintf("replicate credit exhausted: %s", trimmed)
 		case http.StatusTooManyRequests:
-			return nil, fmt.Errorf("replicate rate limited: %s", trimmed)
+			text = fmt.Sprintf("replicate rate limited: %s", trimmed)
 		default:
 			// Name the method and endpoint: a bare "replicate returned 422"
 			// is opaque when several models are in play.
-			return nil, fmt.Errorf("replicate %s %s returned %s: %s", method, path, resp.Status, trimmed)
+			text = fmt.Sprintf("replicate %s %s returned %s: %s", method, path, resp.Status, trimmed)
 		}
+		return nil, &replicateStatusError{Status: resp.StatusCode, Method: method, Path: path, Message: text}
 	}
 	return resp, nil
 }
+
+// replicateStatusError is an API refusal: the shared-vocabulary prefixes (the
+// 401/402/429 ones the harness's remediation rules match) and the rest alike.
+// It carries the status so a caller can act on it; Error() reads exactly as
+// the untyped error did.
+type replicateStatusError struct {
+	Status  int
+	Method  string
+	Path    string
+	Message string
+}
+
+func (e *replicateStatusError) Error() string { return e.Message }
 
 // replicateErrorDetail extracts the {title, detail} pair Replicate's error
 // bodies carry (detail may itself be a string or an array of validation

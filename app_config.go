@@ -123,6 +123,13 @@ type ConfigFal struct {
 	AudioExtendModel  string `json:"audioExtendModel,omitempty"`
 	VoiceDesignModel  string `json:"voiceDesignModel,omitempty"`
 	VoiceChangerModel string `json:"voiceChangerModel,omitempty"`
+	// DialogueModel is the multi-speaker dialogue endpoint used by the
+	// generate_dialogue tool (ElevenLabs text-to-dialogue by default): a script
+	// of "Voice: text" lines becomes one conversation clip. It follows
+	// Models.SpeechProvider — offered only while that provider is fal, the
+	// SpeechProvider slots' rule — with a sibling slot on the Replicate and
+	// Runware configs.
+	DialogueModel string `json:"dialogueModel,omitempty"`
 	// TranscribeModel is the speech-to-text endpoint used by transcribe_audio
 	// when the transcription provider is fal (fal-ai/wizper by default). The
 	// local whisper CLI is the provider-independent alternative — see
@@ -245,6 +252,10 @@ type ConfigRunware struct {
 	SpeechModel            string `json:"speechModel,omitempty"`
 	SoundEffectsModel      string `json:"soundEffectsModel,omitempty"`
 	SoundEffectsVideoModel string `json:"soundEffectsVideoModel,omitempty"`
+	// DialogueModel is the multi-speaker dialogue model generate_dialogue uses
+	// when runware is the SpeechProvider (Gemini 3.8 Flash TTS's two-speaker
+	// mode by default) — the Runware sibling of ConfigFal.DialogueModel.
+	DialogueModel string `json:"dialogueModel,omitempty"`
 	// TranscribeModel is the speech-to-text model transcribe_audio uses when
 	// runware is the transcription provider (the Gemini text-inference family
 	// takes audio inputs; the transcript is plain text — no cue track).
@@ -330,6 +341,12 @@ type ConfigReplicate struct {
 	// The picker lists Replicate's text-to-speech collection, input-schema
 	// checked.
 	SpeechModel string `json:"speechModel,omitempty"`
+	// DialogueModel is the multi-speaker dialogue model generate_dialogue uses
+	// when replicate is the SpeechProvider (Google's Gemini 3.8 Flash TTS by
+	// default) — the Replicate sibling of ConfigFal.DialogueModel. The picker
+	// is a curated static list: the model's schema looks like any single-voice
+	// TTS endpoint, and only the id names the dialogue mode.
+	DialogueModel string `json:"dialogueModel,omitempty"`
 }
 
 // ConfigOpenAICompatible addresses a local server that speaks OpenAI's API
@@ -981,6 +998,11 @@ func mergeAppConfig(config AppConfig) AppConfig {
 	if strings.TrimSpace(config.Providers.Fal.AudioModel) != "" && strings.TrimSpace(config.Providers.Fal.VoiceDesignModel) == "" {
 		config.Providers.Fal.VoiceDesignModel = defaultFalVoiceDesignModel
 	}
+	// Seed the dialogue endpoint the same way, on the fal speech route only:
+	// anyone with speech configured gets generate_dialogue.
+	if config.Models.SpeechProvider == "fal" && strings.TrimSpace(config.Providers.Fal.AudioModel) != "" && strings.TrimSpace(config.Providers.Fal.DialogueModel) == "" {
+		config.Providers.Fal.DialogueModel = defaultFalDialogueModel
+	}
 	// Seed the video sound-effects endpoint the same way: anyone with speech
 	// configured gets add_sound_effects, so an "add sound effects to this video"
 	// ask routes to it without a Settings visit.
@@ -1021,6 +1043,23 @@ func mergeAppConfig(config AppConfig) AppConfig {
 	// for the voice, Mirelo SFX for text-to-audio and the video soundtrack).
 	if config.Models.SpeechProvider == "runware" && strings.TrimSpace(config.Providers.Runware.SpeechModel) == "" {
 		config.Providers.Runware.SpeechModel = defaultRunwareSpeechModel
+	}
+	// Seed the dialogue slot: generate_dialogue follows Models.SpeechProvider
+	// like generate_speech. Replicate and Runware pin their default the
+	// provider-selection way (the speech slots' rule there); fal stays opt-in
+	// per model like its AudioModel — the fal voice family lights up once
+	// speech is configured, so dialogue seeds the speech-implied way beside
+	// clone, design, and the sound slots below, not for a config that never
+	// set a speech model.
+	switch config.Models.SpeechProvider {
+	case "replicate":
+		if strings.TrimSpace(config.Providers.Replicate.DialogueModel) == "" {
+			config.Providers.Replicate.DialogueModel = defaultReplicateDialogueModel
+		}
+	case "runware":
+		if strings.TrimSpace(config.Providers.Runware.DialogueModel) == "" {
+			config.Providers.Runware.DialogueModel = defaultRunwareDialogueModel
+		}
 	}
 	if config.Models.AudioProvider == "runware" {
 		if strings.TrimSpace(config.Providers.Runware.SoundEffectsModel) == "" {

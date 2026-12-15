@@ -675,6 +675,10 @@ func (a *App) ListFalVideoRestyleModels() ([]FalModel, error) {
 // "speech"-family tag. Both audio pickers consult this predicate: the speech
 // lister merges matches in (the default elevenlabs TTS model is itself filed
 // only under text-to-audio), and the sound-effects lister filters them out.
+// The "dialogue" marker's job is that second one — keeping the multi-speaker
+// endpoints out of generate_sound's list; ListFalSpeechModels then removes
+// them again through isFalDialogueModel, since a dialogue endpoint cannot
+// speak a single voice (it requires a turn list and has no text input).
 // Mirrors isFalLipsyncModel / isFalUpscaleModel's defensive id+tags matching.
 func isFalSpeechModel(model FalModel) bool {
 	id := strings.ToLower(model.ID)
@@ -692,12 +696,54 @@ func isFalSpeechModel(model FalModel) bool {
 	return false
 }
 
+// isFalDialogueModel reports whether a fal catalog entry is a dialogue-ONLY
+// endpoint by id. It is what keeps those endpoints out of the single-voice
+// speech and voice-cloning pickers: fal files them under text-to-audio and
+// text-to-speech with no telling tag (ElevenLabs text-to-dialogue carries only
+// "audio"; Mureka's podcast endpoint nothing speech-like at all), and a speech
+// turn on one could only fail. It also covers the single-speaker VibeVoice
+// 0.5B, whose one text input is named `script` — not a speech synonym, so
+// generate_speech could never drive it either.
+func isFalDialogueModel(model FalModel) bool {
+	id := strings.ToLower(model.ID)
+	for _, marker := range []string{"dialogue", "podcast", "vibevoice"} {
+		if strings.Contains(id, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// isFalDialogueCandidate reports whether a fal catalog entry may be a dialogue
+// endpoint — the dialogue picker's PRE-filter. That is the dialogue-only ids
+// above PLUS the catalog's own "dialogue", "multi-speaker", and "podcast"
+// tags: Google's Gemini TTS carries "dialogue" where its id says nothing, and
+// it is dual-use (one voice through prompt + voice, two through speakers +
+// turns), so it belongs in the speech picker AND this one. The schema check in
+// ListFalDialogueModels is the verdict either way.
+func isFalDialogueCandidate(model FalModel) bool {
+	if isFalDialogueModel(model) {
+		return true
+	}
+	for _, tag := range model.Tags {
+		switch strings.ToLower(strings.TrimSpace(tag)) {
+		case "dialogue", "multi-speaker", "podcast":
+			return true
+		}
+	}
+	return false
+}
+
 // ListFalSpeechModels returns fal's text-to-speech catalog for the Settings
 // speech-model picker (the generate_speech tool's endpoint). fal files some
 // TTS endpoints only under the broader text-to-audio category (elevenlabs/tts,
 // kokoro, zonos, ...), so that category is fetched too and the
 // isFalSpeechModel matches are merged in — without it, the default speech
-// model would be missing from its own picker. Deduped by endpoint id.
+// model would be missing from its own picker. Deduped by endpoint id, and
+// dialogue endpoints removed: the picker once offered ElevenLabs
+// text-to-dialogue (its id matched the "dialogue" marker), and a speech turn
+// on it could only 422 — the endpoint requires a turn list and has no text
+// input, so resolveAudioBody sent {prompt, text} with none of what it needed.
 func (a *App) ListFalSpeechModels() ([]FalModel, error) {
 	speech, err := a.cachedFalCategoryModels(falTextToSpeechCategory)
 	if err != nil {
@@ -718,20 +764,62 @@ func (a *App) ListFalSpeechModels() ([]FalModel, error) {
 	merged := make([]FalModel, 0, len(speech)+len(audio))
 	seen := map[string]bool{}
 	for _, model := range speech {
-		if model.ID == "" || seen[model.ID] {
+		if model.ID == "" || seen[model.ID] || isFalDialogueModel(model) {
 			continue
 		}
 		seen[model.ID] = true
 		merged = append(merged, model)
 	}
 	for _, model := range audio {
-		if model.ID == "" || seen[model.ID] || !isFalSpeechModel(model) {
+		if model.ID == "" || seen[model.ID] || !isFalSpeechModel(model) || isFalDialogueModel(model) {
 			continue
 		}
 		seen[model.ID] = true
 		merged = append(merged, model)
 	}
 	return merged, nil
+}
+
+// ListFalDialogueModels returns fal's dialogue catalog for the Settings
+// dialogue-model picker (the generate_dialogue tool's endpoint). The
+// pre-filter (isFalDialogueCandidate — the dialogue-only ids plus the catalog's
+// dialogue tags) narrows both audio categories, then each candidate's schema
+// is checked for a dialogue shape through the same cache the resolver reads
+// (warming it for the first call) — the lipsync pickers' schema-check pattern.
+// A candidate whose schema could not be loaded stays listed (an unreachable
+// schema is no verdict); the default always leads so the dropdown never goes
+// bare.
+func (a *App) ListFalDialogueModels() ([]FalModel, error) {
+	dialogue := []FalModel{{ID: defaultFalDialogueModel}}
+	seen := map[string]bool{defaultFalDialogueModel: true}
+	config, err := loadAppConfig()
+	if err != nil {
+		return dialogue, nil
+	}
+	speech, speechErr := a.cachedFalCategoryModels(falTextToSpeechCategory)
+	audio, audioErr := a.cachedFalCategoryModels(falTextToAudioCategory)
+	if speechErr != nil && audioErr != nil {
+		return dialogue, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cache := newFalSchemaCache(a.client, config.Storage.Root)
+	for _, model := range append(append([]FalModel{}, speech...), audio...) {
+		// A retired endpoint (falRetiredDialogueEndpoints) is dropped even
+		// though the catalog lists it: the resolver refuses it up front, so
+		// offering it would only lead to a refusal.
+		if model.ID == "" || seen[model.ID] || falRetiredDialogueEndpoints[model.ID] || !isFalDialogueCandidate(model) {
+			continue
+		}
+		if schema := cache.Get(ctx, model.ID); schema != nil {
+			if flavor, _ := falDialogueFlavor(schema); flavor == "" {
+				continue
+			}
+		}
+		seen[model.ID] = true
+		dialogue = append(dialogue, model)
+	}
+	return dialogue, nil
 }
 
 // falAudioFallback is the static pair ListFalSpeechModels degrades to when a

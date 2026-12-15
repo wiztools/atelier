@@ -52,14 +52,14 @@ same(configValues(asConfig({providers: {local: {whisper: {chunkMinutes: 0}}}})).
 const fal = Object.fromEntries([
   'model', 'imageEditModel', 'videoModel', 'videoImageModel', 'videoKeyframeModel', 'videoExtendModel',
   'videoMotionModel', 'videoUpscaleModel', 'videoReframeModel', 'videoRestyleModel', 'videoCharacterModel', 'audioModel',
-  'soundEffectsModel', 'soundEffectsVideoModel', 'voiceDesignModel', 'voiceChangerModel', 'audioCloneModel', 'audioExtendModel',
+  'soundEffectsModel', 'soundEffectsVideoModel', 'voiceDesignModel', 'voiceChangerModel', 'dialogueModel', 'audioCloneModel', 'audioExtendModel',
   'transcribeModel', 'upscaleModel', 'inpaintModel', 'lipsyncImageModel', 'lipsyncVideoModel',
 ].map((field) => [field, `fal-ai/custom/${field}`]));
 const replicate = Object.fromEntries([
   'model', 'imageEditModel', 'upscaleModel', 'inpaintModel', 'videoUpscaleModel', 'videoRestyleModel',
   'videoReframeModel', 'videoExtendModel', 'videoModel', 'videoImageModel', 'transcribeModel',
   'lipsyncImageModel', 'lipsyncVideoModel', 'soundEffectsModel', 'soundEffectsVideoModel', 'audioExtendModel',
-  'speechModel',
+  'speechModel', 'dialogueModel',
 ].map((field) => [field, `owner/custom-${field}`]));
 const full = asConfig({
   airplaneMode: true,
@@ -78,7 +78,7 @@ const full = asConfig({
       videoExtendModel: 'google:3@1', videoUpscaleModel: 'bfl:flux@video-upscale-9',
       videoRestyleModel: 'bfl:flux@video-edit-9', videoCharacterModel: 'prunaai:p-video@9-replace', inpaintModel: 'bfl:9@9',
       lipsyncImageModel: 'veed:fabric@9', lipsyncVideoModel: 'klingai:9@9',
-      speechModel: 'minimax:speech@9.9', transcribeModel: 'google:gemini@9.9',
+      speechModel: 'minimax:speech@9.9', dialogueModel: 'google:gemini@9.8', transcribeModel: 'google:gemini@9.9',
       soundEffectsModel: 'mirelo:9@9',
       soundEffectsVideoModel: 'mirelo:9@8',
     },

@@ -378,6 +378,38 @@ type AudioGenerateRequest struct {
 	SourceAudio string `json:"sourceAudio,omitempty"`
 }
 
+// DialogueTurn is one line of generate_dialogue's script: the speaker label
+// the planner wrote before the colon (a catalog voice on most models), an
+// optional delivery direction from the "Voice (style): text" spelling, and the
+// words to speak. Delivery tags ([laughs], <laugh>, (sigh)) stay inside Text
+// in the configured model's own vocabulary.
+type DialogueTurn struct {
+	Speaker   string `json:"speaker"`
+	Direction string `json:"direction,omitempty"`
+	Text      string `json:"text"`
+}
+
+// DialogueSpeakerReference is a clip one speaker's voice is cloned from — the
+// reference-only dialogue models (Dia) take nothing else. Speaker is the
+// script's label, Audio the clip (a data URL before the gateway hosts it, a
+// uuid or URL after).
+type DialogueSpeakerReference struct {
+	Speaker string `json:"speaker"`
+	Audio   string `json:"audio"`
+}
+
+// DialogueGenerateRequest is the input to the generate_dialogue tool: a
+// multi-speaker script as parsed turns. It is provider-neutral by design —
+// dialogue follows Models.SpeechProvider like generate_speech, and each
+// backend's resolver writes the turns in its model's own spelling (a turn
+// list, "Speaker N:" prefixes, [Alias] or [S1]/[S2] line tags). References
+// carries the user's attached clips for the models that clone their speakers.
+type DialogueGenerateRequest struct {
+	Model      string                     `json:"model"`
+	Turns      []DialogueTurn             `json:"turns"`
+	References []DialogueSpeakerReference `json:"references,omitempty"`
+}
+
 // VoiceDesignRequest is the input to the generate_voice tool: Description is
 // the written voice profile ("a sweet, natural voice of an 8-year-old …") and
 // PreviewText the line the preview clip speaks — the two required inputs of

@@ -31,6 +31,7 @@ import {
   defaultFalVideoCharacterModel,
   defaultFalVideoUpscaleModel,
   defaultFalVoiceChangerModel,
+  defaultFalDialogueModel,
   defaultFalVoiceDesignModel,
   defaultImageAspectRatio,
   defaultImageSizePreset,
@@ -53,6 +54,7 @@ import {
   defaultRunwareLipsyncImageModel,
   defaultRunwareLipsyncVideoModel,
   defaultRunwareSpeechModel,
+  defaultRunwareDialogueModel,
   defaultRunwareTranscribeModel,
   defaultRunwareSoundEffectsModel,
   defaultRunwareSoundEffectsVideoModel,
@@ -62,6 +64,7 @@ import {
   defaultReplicateSoundEffectsModel,
   defaultReplicateSoundEffectsVideoModel,
   defaultReplicateSpeechModel,
+  defaultReplicateDialogueModel,
   defaultReplicateTranscribeModel,
   defaultReplicateUpscaleModel,
   defaultReplicateVideoExtendModel,
@@ -120,6 +123,7 @@ function configValues(config: main.AppConfig) {
   const nextRunwareLipsyncImageModel = config.providers?.runware?.lipsyncImageModel || defaultRunwareLipsyncImageModel;
   const nextRunwareLipsyncVideoModel = config.providers?.runware?.lipsyncVideoModel || defaultRunwareLipsyncVideoModel;
   const nextRunwareSpeechModel = config.providers?.runware?.speechModel || defaultRunwareSpeechModel;
+  const nextRunwareDialogueModel = config.providers?.runware?.dialogueModel || defaultRunwareDialogueModel;
   const nextRunwareTranscribeModel = config.providers?.runware?.transcribeModel || defaultRunwareTranscribeModel;
   const nextRunwareSoundEffectsModel = config.providers?.runware?.soundEffectsModel || defaultRunwareSoundEffectsModel;
   const nextRunwareSoundEffectsVideoModel = config.providers?.runware?.soundEffectsVideoModel || defaultRunwareSoundEffectsVideoModel;
@@ -148,6 +152,7 @@ function configValues(config: main.AppConfig) {
   const nextFalSoundEffectsVideoModel = config.providers?.fal?.soundEffectsVideoModel || defaultFalSoundEffectsVideoModel;
   const nextFalVoiceDesignModel = config.providers?.fal?.voiceDesignModel || defaultFalVoiceDesignModel;
   const nextFalVoiceChangerModel = config.providers?.fal?.voiceChangerModel || defaultFalVoiceChangerModel;
+  const nextFalDialogueModel = config.providers?.fal?.dialogueModel || defaultFalDialogueModel;
   const nextFalAudioExtendModel = config.providers?.fal?.audioExtendModel || defaultFalAudioExtendModel;
   const nextFalTranscribeModel = config.providers?.fal?.transcribeModel || defaultFalTranscribeModel;
   const nextReplicateTranscribeModel = config.providers?.replicate?.transcribeModel || defaultReplicateTranscribeModel;
@@ -168,6 +173,7 @@ function configValues(config: main.AppConfig) {
   const nextSpeechProvider: SpeechProviderID = config.models?.speechProvider === 'ollama' || config.models?.speechProvider === 'replicate' || config.models?.speechProvider === 'runware' ? config.models.speechProvider : 'fal';
   const nextOllamaSpeechModel = config.providers?.ollama?.models?.speech ?? '';
   const nextReplicateSpeechModel = config.providers?.replicate?.speechModel || defaultReplicateSpeechModel;
+  const nextReplicateDialogueModel = config.providers?.replicate?.dialogueModel || defaultReplicateDialogueModel;
   const nextAudioProvider: 'fal' | 'replicate' | 'runware' = config.models?.audioProvider === 'replicate' ? 'replicate' : config.models?.audioProvider === 'runware' ? 'runware' : 'fal';
   const nextReplicateSoundEffectsModel = config.providers?.replicate?.soundEffectsModel || defaultReplicateSoundEffectsModel;
   const nextReplicateSoundEffectsVideoModel = config.providers?.replicate?.soundEffectsVideoModel || defaultReplicateSoundEffectsVideoModel;
@@ -228,6 +234,7 @@ function configValues(config: main.AppConfig) {
     runwareLipsyncImageModel: nextRunwareLipsyncImageModel,
     runwareLipsyncVideoModel: nextRunwareLipsyncVideoModel,
     runwareSpeechModel: nextRunwareSpeechModel,
+    runwareDialogueModel: nextRunwareDialogueModel,
     runwareTranscribeModel: nextRunwareTranscribeModel,
     runwareSoundEffectsModel: nextRunwareSoundEffectsModel,
     runwareSoundEffectsVideoModel: nextRunwareSoundEffectsVideoModel,
@@ -256,6 +263,7 @@ function configValues(config: main.AppConfig) {
     falSoundEffectsVideoModel: nextFalSoundEffectsVideoModel,
     falVoiceDesignModel: nextFalVoiceDesignModel,
     falVoiceChangerModel: nextFalVoiceChangerModel,
+    falDialogueModel: nextFalDialogueModel,
     falAudioExtendModel: nextFalAudioExtendModel,
     falTranscribeModel: nextFalTranscribeModel,
     replicateTranscribeModel: nextReplicateTranscribeModel,
@@ -274,6 +282,7 @@ function configValues(config: main.AppConfig) {
     speechProvider: nextSpeechProvider,
     ollamaSpeechModel: nextOllamaSpeechModel,
     replicateSpeechModel: nextReplicateSpeechModel,
+    replicateDialogueModel: nextReplicateDialogueModel,
     replicateLipsyncImageModel: nextReplicateLipsyncImageModel,
     replicateLipsyncVideoModel: nextReplicateLipsyncVideoModel,
     audioProvider: nextAudioProvider,
@@ -334,6 +343,7 @@ function appConfigPayload(s: AppConfigValues & ConfigKeyFlags) {
         soundEffectsVideoModel: s.falSoundEffectsVideoModel,
         voiceDesignModel: s.falVoiceDesignModel,
         voiceChangerModel: s.falVoiceChangerModel,
+        dialogueModel: s.falDialogueModel,
         audioCloneModel: s.falAudioCloneModel,
         audioExtendModel: s.falAudioExtendModel,
         transcribeModel: s.falTranscribeModel,
@@ -357,6 +367,7 @@ function appConfigPayload(s: AppConfigValues & ConfigKeyFlags) {
         lipsyncImageModel: s.runwareLipsyncImageModel,
         lipsyncVideoModel: s.runwareLipsyncVideoModel,
         speechModel: s.runwareSpeechModel,
+        dialogueModel: s.runwareDialogueModel,
         transcribeModel: s.runwareTranscribeModel,
         soundEffectsModel: s.runwareSoundEffectsModel,
         soundEffectsVideoModel: s.runwareSoundEffectsVideoModel,
@@ -380,6 +391,7 @@ function appConfigPayload(s: AppConfigValues & ConfigKeyFlags) {
         soundEffectsVideoModel: s.replicateSoundEffectsVideoModel,
         audioExtendModel: s.replicateAudioExtendModel,
         speechModel: s.replicateSpeechModel,
+        dialogueModel: s.replicateDialogueModel,
       },
       openaiCompatible: {
         baseURL: s.openaiCompatibleBaseURL,

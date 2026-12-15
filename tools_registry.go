@@ -115,6 +115,12 @@ type HarnessToolExecutionContext struct {
 	// returns the preview clip plus the designed voice's reusable id (see
 	// VoiceDesignRequest), same transport shape as GenerateAudio.
 	GenerateVoiceDesign func(ctx context.Context, req VoiceDesignRequest) (GeneratedAudio, error)
+	// GenerateDialogue renders a multi-speaker script as one conversation clip
+	// — the generate_dialogue tool's backend. It takes the provider-neutral
+	// canonical request (parsed turns, plus reference clips for the models
+	// that clone their speakers) and routes by Models.SpeechProvider the way
+	// GenerateAudio does, returning the clip, same transport shape.
+	GenerateDialogue func(ctx context.Context, req DialogueGenerateRequest) (GeneratedAudio, error)
 	// ChangeVoice re-voices an attached recording as a named catalog voice —
 	// the change_voice tool's backend (ElevenLabs speech-to-speech on fal, the
 	// only provider). Same transport shape as GenerateAudio.
@@ -500,6 +506,19 @@ func defaultHarnessToolRegistry(ctx context.Context, config AppConfig, app *App)
 		// generate_speech call would speak on, and with speech unconfigured —
 		// or dropped by airplane mode on a cloud route — there is none to list.
 		definitions = append(definitions, listVoicesToolDefinition())
+	}
+	if dialogueGenerationConfigured(config) {
+		provider := resolveSpeechProvider(config)
+		model := resolveDefaultDialogueModel(config)
+		// The description teaches the model it will actually call: its
+		// flavor, limits, and voice catalog come from the schema at build
+		// time (the speechVoiceCatalogHint contract — call only past the
+		// gate, since the fetch loads the provider key).
+		schema := loadSpeechSchema(ctx, config, app, provider, model)
+		definitions = append(definitions, dialogueGenerationToolDefinition(provider,
+			dialogueFactsFor(provider, schema, model),
+			dialogueVoiceCatalog(provider, model, schema), videoAudioCapable))
+		definitions[len(definitions)-1].Description += " " + dialogueVoiceCatalogHint(provider, model, schema)
 	}
 	if soundEffectsGenerationConfigured(config) {
 		definitions = append(definitions, soundEffectsGenerationToolDefinition(resolveAudioProvider(config)))
@@ -2127,6 +2146,11 @@ func speechGenerationDescription(videoAudioCapable bool, provider string) string
 	default:
 		base = "Use this when the user asks to speak, narrate, or read text aloud (text-to-speech). The configured fal.ai speech model generates the clip and it is attached to the assistant reply. When the user attached an audio clip, the speech is generated in that voice (voice cloning) automatically; pass cloneVoice:false to keep the regular speech voice even though a clip is attached (e.g. the clip holds content to transcribe, not a voice to copy), or cloneVoice:true to require cloning. Naming a voice (voice) speaks in that named voice directly — a clip present in the turn is not cloned from unless cloneVoice:true is also passed."
 	}
+	// The boundary against generate_dialogue rides every provider: a
+	// multi-speaker script read in one voice is the failure it prevents, and
+	// the fallback (one call per speaker, joined) stays a real path where the
+	// dialogue tool is not offered.
+	base += " For a CONVERSATION between two or more voices use generate_dialogue when it is listed; when it is not, speak each speaker's lines in a separate call (one voice per call) and chain join_audios — never read a two-speaker script in one voice."
 	if !videoAudioCapable {
 		return base + lipsyncChain
 	}

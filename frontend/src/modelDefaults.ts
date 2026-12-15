@@ -62,6 +62,10 @@ const defaultFalVoiceDesignModel = 'fal-ai/minimax/voice-design';
 // offered only while the Audio Provider is fal.ai. Mirrors the Go constant in
 // fal_client.go.
 const defaultFalVoiceChangerModel = 'fal-ai/elevenlabs/voice-changer';
+// Dialogue endpoint (the generate_dialogue tool) — ElevenLabs' text-to-dialogue
+// speaks a multi-voice script, one "Voice: line" per turn. Offered only while
+// the Speech Provider is fal.ai. Mirrors the Go constant in fal_client.go.
+const defaultFalDialogueModel = 'fal-ai/elevenlabs/text-to-dialogue/eleven-v3';
 const defaultFalAudioExtendModel = 'fal-ai/stable-audio-25/inpaint';
 const defaultFalTranscribeModel = 'fal-ai/wizper';
 const defaultReplicateTranscribeModel = 'openai/whisper';
@@ -104,6 +108,10 @@ const defaultRunwareInpaintModel = 'bfl:1@2';
 const defaultRunwareLipsyncImageModel = 'veed:fabric@1.0-hosted';
 const defaultRunwareLipsyncVideoModel = 'klingai:7@1';
 const defaultRunwareSpeechModel = 'minimax:speech@2.8';
+// generate_dialogue's runware model — Gemini 3.8 Flash TTS in its two-speaker
+// mode (two voices, lines tagged [Speaker1]/[Speaker2]). Mirrors the Go
+// constant in runware_client.go.
+const defaultRunwareDialogueModel = 'google:gemini@3.8-flash-tts';
 // transcribe_audio's runware model — a Gemini text-inference model with audio
 // inputs (the transcript is plain text; no cue track). Mirrors the Go const
 // in runware_client.go.
@@ -130,6 +138,10 @@ const defaultReplicateSoundEffectsVideoModel = 'zsxkib/mmaudio';
 // text-to-speech collection's featured official endpoint (catalog voice ids,
 // an emotion enum, a 0.5–2 speed). Mirrors the Go constant.
 const defaultReplicateSpeechModel = 'minimax/speech-2.8-hd';
+// generate_dialogue's Replicate model — Google's Gemini TTS packaging with a
+// second voice (two-speaker mode: "Name: what they say" lines). Mirrors the
+// Go constant.
+const defaultReplicateDialogueModel = 'google/gemini-3.8-flash-tts';
 // extend_audio's Replicate continuation model — meta/musicgen continues an
 // attached clip forward within a ~30s total ceiling. Mirrors the Go constant
 // in replicate_client.go.
@@ -262,6 +274,7 @@ export {
   defaultFalSoundEffectsVideoModel,
   defaultFalVoiceDesignModel,
   defaultFalVoiceChangerModel,
+  defaultFalDialogueModel,
   defaultFalAudioExtendModel,
   defaultFalTranscribeModel,
   defaultReplicateTranscribeModel,
@@ -284,6 +297,7 @@ export {
   defaultRunwareLipsyncImageModel,
   defaultRunwareLipsyncVideoModel,
   defaultRunwareSpeechModel,
+  defaultRunwareDialogueModel,
   defaultRunwareTranscribeModel,
   defaultRunwareSoundEffectsModel,
   defaultRunwareSoundEffectsVideoModel,
@@ -299,6 +313,7 @@ export {
   defaultReplicateSoundEffectsModel,
   defaultReplicateSoundEffectsVideoModel,
   defaultReplicateSpeechModel,
+  defaultReplicateDialogueModel,
   defaultReplicateAudioExtendModel,
   defaultVideoDuration,
   defaultVideoAspectRatio,

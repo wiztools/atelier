@@ -613,8 +613,8 @@ func TestTriagePromptRoutesVoiceChange(t *testing.T) {
 		"when it is not listed, set needsTools false",
 		"Re-generating or re-speaking an earlier text-to-speech turn in a different voice",
 		"is generate_speech, NOT change_voice",
-		// Untouched: the pinned five-tool list and the retired name's absence.
-		"generate_speech, generate_sound, generate_voice, extend_audio, or add_sound_effects tool",
+		// Untouched: the pinned six-tool list and the retired name's absence.
+		"generate_speech, generate_dialogue, generate_sound, generate_voice, extend_audio, or add_sound_effects tool",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("triage prompt missing %q", want)

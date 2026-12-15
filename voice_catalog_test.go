@@ -613,10 +613,14 @@ func TestParseModelInputSchemaResolvesAllOfRefEnum(t *testing.T) {
 	schema, err := parseModelInputSchema([]byte(`{"components":{"schemas":{
 		"Input":{"type":"object","properties":{
 			"voice":{"allOf":[{"$ref":"#/components/schemas/voice"}],"default":"Rachel","description":"Voice choice"},
+			"second_voice":{"allOf":[{"$ref":"#/components/schemas/cog_voice"}],"default":"none","description":"Voice for the second speaker"},
+			"shared":{"$ref":"#/components/schemas/shape","description":"The image size"},
 			"speed":{"type":"number","allOf":[{"$ref":"#/components/schemas/bounds"}]},
 			"mixed":{"allOf":[{"$ref":"#/components/schemas/a"},{"$ref":"#/components/schemas/b"}]}
 		}},
 		"voice":{"type":"string","enum":["Rachel","Drew"]},
+		"cog_voice":{"type":"string","enum":["Kore","Puck"],"description":"An enumeration."},
+		"shape":{"type":"object","description":"Width and height in pixels.","properties":{"width":{"type":"integer"},"height":{"type":"integer"}}},
 		"bounds":{"minimum":0.5,"maximum":2},
 		"a":{"type":"string"},
 		"b":{"type":"integer"}
@@ -627,6 +631,19 @@ func TestParseModelInputSchemaResolvesAllOfRefEnum(t *testing.T) {
 	voice, _ := schema.property("voice")
 	if !reflect.DeepEqual(voice.Enum, []string{"Rachel", "Drew"}) || voice.Default != "Rachel" || voice.Type != "string" || voice.Description != "Voice choice" {
 		t.Errorf("voice = %+v, want the referenced enum with the property's default and description", voice)
+	}
+	// Replicate's live schema gives every enum component the boilerplate
+	// "An enumeration." and documents the input on the property beside the
+	// allOf: there the property's words must win, or every resolver reading a
+	// Cog enum's description reads the boilerplate.
+	second, _ := schema.property("second_voice")
+	if !reflect.DeepEqual(second.Enum, []string{"Kore", "Puck"}) || second.Description != "Voice for the second speaker" {
+		t.Errorf("second_voice = %+v, want the enum under the property's own description", second)
+	}
+	// A direct $ref is the shared shape's own documentation, and keeps
+	// precedence over a property that merely points at it.
+	if shared, _ := schema.property("shared"); shared.Description != "Width and height in pixels." {
+		t.Errorf("a direct $ref keeps its component's description: %+v", shared)
 	}
 	speed, _ := schema.property("speed")
 	if speed.Type != "number" || len(speed.Enum) != 0 || speed.Minimum != nil {

@@ -74,6 +74,10 @@ type SchemaProperty struct {
 	Nested   map[string]SchemaProperty // populated when Kind == schemaObject
 	Items    *SchemaProperty           // populated when Kind == schemaArray (may be nil)
 	MaxItems int                       // populated when Kind == schemaArray; 0 = unset
+	// MinItems is the array's declared lower bound (0 = unset) — the number of
+	// speakers a dialogue endpoint insists on (Runware's Gemini TTS takes
+	// exactly two: minItems and maxItems both 2).
+	MinItems int
 	// Minimum and Maximum carry the OpenAPI numeric bounds when declared, so a
 	// free numeric duration (no enum) can be presented as its real range —
 	// minimax/h3's integer 5–15 — instead of falling back to the generic
@@ -173,6 +177,7 @@ type openAPIProp struct {
 	Properties map[string]json.RawMessage `json:"properties"`
 	Items      json.RawMessage            `json:"items"`
 	MaxItems   int                        `json:"maxItems"`
+	MinItems   int                        `json:"minItems"`
 	AnyOf      []json.RawMessage          `json:"anyOf"`
 	OneOf      []json.RawMessage          `json:"oneOf"`
 	AllOf      []json.RawMessage          `json:"allOf"`
@@ -294,16 +299,23 @@ func toSchemaProperty(name string, raw json.RawMessage, components map[string]js
 	// default/description/examples overlaid. Only that shape is touched: a
 	// property carrying its own type or $ref, or a multi-branch allOf, parses
 	// as before.
+	cogEnum := false
 	if p.Ref == "" && p.Type == "" && len(p.AllOf) == 1 {
 		var branch openAPIProp
 		if json.Unmarshal(p.AllOf[0], &branch) == nil {
 			p.Ref = branch.Ref
+			cogEnum = p.Ref != ""
 		}
 	}
 	if p.Ref != "" && depth < schemaRefComponentsDepth {
 		if target, ok := schemaRefTarget(p.Ref, components); ok {
 			resolved := toSchemaProperty(name, target, components, depth+1)
-			if resolved.Description == "" {
+			// A Cog enum's component description is boilerplate ("An
+			// enumeration."); the property beside the allOf is where the input
+			// documents itself, so there the property's words win. A direct
+			// $ref's component is the shared shape's own documentation and
+			// keeps precedence.
+			if p.Description != "" && (resolved.Description == "" || cogEnum) {
 				resolved.Description = p.Description
 			}
 			carryAreaBounds(&resolved, p)
@@ -399,6 +411,7 @@ func toSchemaProperty(name string, raw json.RawMessage, components map[string]js
 	if p.Type == "array" {
 		sp.Kind = schemaArray
 		sp.MaxItems = p.MaxItems
+		sp.MinItems = p.MinItems
 		if len(p.Items) > 0 {
 			item := toSchemaProperty(name, p.Items, components, depth)
 			sp.Items = &item

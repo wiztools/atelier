@@ -2679,6 +2679,7 @@ func plannerMediaRoutingGuidance(registry HarnessToolRegistry) string {
 var promptAuthoredGenerationTools = []string{
 	"generate_image", "generate_video", "generate_speech", "generate_sound",
 	"generate_voice", "extend_audio", "add_sound_effects", "restyle_video",
+	"generate_dialogue",
 }
 
 // skillGuidesPlanner decides whether a selected SKILL.md's body should steer the
@@ -2747,7 +2748,7 @@ func generationModeRequiresToolCall(responseMode string, plan HarnessToolPlan, p
 	if len(priorResults) > 0 {
 		return ""
 	}
-	return fmt.Sprintf("responseMode %q was routed to tools, but the plan emits no tool call. A media turn cannot be completed without a tool call (e.g. generate_image/generate_video/generate_speech/generate_sound/extend_audio, lip_sync, or transcribe_audio). Set needsTools true and emit the relevant call.", responseMode)
+	return fmt.Sprintf("responseMode %q was routed to tools, but the plan emits no tool call. A media turn cannot be completed without a tool call (e.g. generate_image/generate_video/generate_speech/generate_dialogue/generate_sound/extend_audio, lip_sync, or transcribe_audio). Set needsTools true and emit the relevant call.", responseMode)
 }
 
 // triageTaskRequiresToolCall is the text-mode sibling of

@@ -118,6 +118,8 @@ export function ListEditSession(arg1:string):Promise<main.EditSessionState>;
 
 export function ListFalAudioExtendModels():Promise<Array<main.FalModel>>;
 
+export function ListFalDialogueModels():Promise<Array<main.FalModel>>;
+
 export function ListFalImageEditModels():Promise<Array<main.FalModel>>;
 
 export function ListFalLipsyncImageModels():Promise<Array<main.FalModel>>;
@@ -178,6 +180,8 @@ export function ListProjectConversations(arg1:string):Promise<Array<main.Convers
 
 export function ListReplicateAudioExtendModels():Promise<Array<main.ReplicateModel>>;
 
+export function ListReplicateDialogueModels():Promise<Array<main.ReplicateModel>>;
+
 export function ListReplicateImageEditModels():Promise<Array<main.ReplicateModel>>;
 
 export function ListReplicateLipsyncImageModels():Promise<Array<main.ReplicateModel>>;
@@ -209,6 +213,8 @@ export function ListReplicateVideoReframeModels():Promise<Array<main.ReplicateMo
 export function ListReplicateVideoRestyleModels():Promise<Array<main.ReplicateModel>>;
 
 export function ListReplicateVideoUpscaleModels():Promise<Array<main.ReplicateModel>>;
+
+export function ListRunwareDialogueModels():Promise<Array<main.RunwareModel>>;
 
 export function ListRunwareImageEditModels():Promise<Array<main.RunwareModel>>;
 
