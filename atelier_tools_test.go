@@ -77,6 +77,7 @@ func appToolRegistry(t *testing.T) HarnessToolRegistry {
 var appToolNames = []string{
 	"list_libraries", "create_library", "create_project", "rename_library",
 	"rename_project", "set_project_notes", "delete_library", "delete_project",
+	"save_skill", "save_tool",
 }
 
 func TestAppToolDefinitionsAreValid(t *testing.T) {

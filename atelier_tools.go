@@ -384,11 +384,12 @@ type ToolDeletedContainer struct {
 	Project *DeleteProjectResult `json:"project,omitempty"`
 }
 
-// appToolDefinitions builds Atelier's own tools. A broken declaration costs
+// appToolDefinitions builds Atelier's own tools — the library tree (appToolSpecs)
+// and the authoring pair (authorToolSpecs, author_tools.go). A broken declaration costs
 // only itself — it comes back as a load error the registry records, never a
 // panic at registry build — which TestAppToolDefinitionsAreValid pins to none.
 func appToolDefinitions() ([]HarnessToolDefinition, []string) {
-	specs := appToolSpecs()
+	specs := append(appToolSpecs(), authorToolSpecs()...)
 	definitions := make([]HarnessToolDefinition, 0, len(specs))
 	var problems []string
 	for _, spec := range specs {
