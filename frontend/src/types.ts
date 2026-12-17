@@ -101,10 +101,24 @@ type ToolPermissionEvent = {
   toolName: string;
   action: string;
   summary: string;
+  // The tool's human name ("Create library"), which the card turns into its
+  // question. Absent on events from before tools carried one.
+  title?: string;
   command?: string[];
   cwd?: string;
   path?: string;
   contentPreview?: string;
+};
+
+// LibrariesChangedEvent is atelier:libraries-changed's payload
+// (atelier_tools.go): a harness tool changed the library tree, so the
+// sidebar reveals it the moment the tool lands. Emitted only, never returned
+// by a binding, so it isn't in models.ts.
+type LibrariesChangedOp = 'created' | 'renamed' | 'notes' | 'deleted';
+type LibrariesChangedEvent = {
+  op: LibrariesChangedOp;
+  libraryId: string;
+  projectId?: string;
 };
 
 type UpdateAvailableEvent = {
@@ -325,6 +339,8 @@ export type {
   ChatChunk,
   ChatStreamDraft,
   ToolPermissionEvent,
+  LibrariesChangedOp,
+  LibrariesChangedEvent,
   UpdateAvailableEvent,
   LibraryArchiveOp,
   LibraryArchiveEvent,

@@ -20,6 +20,7 @@ import {notifications, notifyError, notifySuccess, savedFileAction, splitSavedPa
 import {
   libraryArchiveToastKey,
   View,
+  LibrariesChangedEvent,
   LibraryArchiveOp,
   LibraryArchiveEvent,
   ComposerDraft,
@@ -310,6 +311,25 @@ function useLibraries(env: LibrariesEnvironment) {
   // Deleting a library or project is a HARD delete — conversations and their
   // artifacts leave the disk — so the ⋮ item is a two-step confirm showing
   // what goes with it. The backend refuses while any member chat is running.
+  // Reconcile after a container delete — the ⋮ menu's confirm, or a
+  // tool-driven delete that atelier:libraries-changed reported: refresh what
+  // listed the members, drop session drafts for conversations that no longer
+  // exist, and reset the view if the open conversation was deleted with its
+  // project. Returns once the conversation list has been re-read.
+  async function reconcileAfterDelete() {
+    const remaining = await env.refreshConversations();
+    bumpLibrariesRefresh();
+    const liveIDs = new Set(remaining.map((item) => item.id));
+    for (const draftID of Object.keys(env.composerDraftsRef.current)) {
+      if (draftID !== '' && !liveIDs.has(draftID)) {
+        delete env.composerDraftsRef.current[draftID];
+      }
+    }
+    if (env.activeConversationID && !liveIDs.has(env.activeConversationID)) {
+      await env.resetWorkspace();
+    }
+  }
+
   async function confirmDeleteContainer(id: string) {
     if (containerBusy) {
       return;
@@ -323,19 +343,7 @@ function useLibraries(env: LibrariesEnvironment) {
       } else {
         await DeleteProject(id);
       }
-      const remaining = await env.refreshConversations();
-      bumpLibrariesRefresh();
-      // Drop session drafts for conversations that no longer exist, and reset
-      // the view if the open conversation was deleted with its project.
-      const liveIDs = new Set(remaining.map((item) => item.id));
-      for (const draftID of Object.keys(env.composerDraftsRef.current)) {
-        if (draftID !== '' && !liveIDs.has(draftID)) {
-          delete env.composerDraftsRef.current[draftID];
-        }
-      }
-      if (env.activeConversationID && !liveIDs.has(env.activeConversationID)) {
-        await env.resetWorkspace();
-      }
+      await reconcileAfterDelete();
     } catch (error) {
       notifyError(id.startsWith('lib_') ? "Couldn't delete the library" : "Couldn't delete the project", error);
     } finally {
@@ -609,6 +617,36 @@ function useLibraries(env: LibrariesEnvironment) {
       progress: {done: event.done, total: event.total},
     });
   }), []);
+
+  // A harness tool that changed the library tree (create_library, rename_,
+  // delete_…) reports it here, so the tree shows the change the moment the
+  // tool lands rather than when the turn ends — the chat:chunk refresh stays
+  // the backstop. A creation is revealed like a manual one (the library
+  // expanded, the project under it); a delete runs the same reconciliation
+  // the ⋮ menu's confirm does. The chat reply reports the outcome, so no
+  // toast. The listener is registered once; it reaches the current tree
+  // through the ref re-pointed every render (the empty-deps idiom).
+  const librariesChangedRef = useRef<(event: LibrariesChangedEvent) => void>(() => {});
+  librariesChangedRef.current = (event) => {
+    if (event?.op === 'deleted') {
+      void reconcileAfterDelete();
+      return;
+    }
+    if (event?.op === 'created' && event.libraryId) {
+      // Const locals: TypeScript narrows a const through a closure, never a
+      // property access.
+      const libraryID = event.libraryId;
+      const projectID = event.projectId;
+      setLibrariesOpen(true);
+      setExpandedLibraryIDs((current) => ({...current, [libraryID]: true}));
+      lastExpandedLibraryIDRef.current = libraryID;
+      if (projectID) {
+        setExpandedProjectIDs((current) => ({...current, [projectID]: true}));
+      }
+    }
+    bumpLibrariesRefresh();
+  };
+  useEffect(() => EventsOn('atelier:libraries-changed', (event: LibrariesChangedEvent) => librariesChangedRef.current(event)), []);
 
   return {
     libraries,

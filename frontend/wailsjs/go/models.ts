@@ -251,6 +251,7 @@ export namespace main {
 	}
 	export class ConfigTools {
 	    filesystem: ConfigFilesystemTool;
+	    disabledTools?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ConfigTools(source);
@@ -259,6 +260,7 @@ export namespace main {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.filesystem = this.convertValues(source["filesystem"], ConfigFilesystemTool);
+	        this.disabledTools = source["disabledTools"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

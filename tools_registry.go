@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -37,6 +38,22 @@ type HarnessToolDefinition struct {
 	NeedsPermission func(call HarnessToolCall) bool
 	Permission      func(call HarnessToolCall) ToolPermissionRequestEvent
 	Activity        func(result HarnessToolResult) HarnessToolActivity
+	// OpenParams lists the parameters that ride call.Params — the ones the
+	// format plan grammar frees under their own keys and the call decoder
+	// collects (see tool_define.go). Empty for the builtin tools, whose
+	// parameters are all call-struct fields.
+	OpenParams []ToolParam
+	// Triage is the tool's routing sentence for the triage prompt, carried
+	// only while the tool is registered (HarnessToolRegistry.TriageHints).
+	Triage string
+	// Source names where the definition came from — "Atelier", a tool pack's
+	// path — for load errors and listings.
+	Source string
+	// PermissionDetail optionally renders a call's approval card with the
+	// execution context in hand: the one-line summary and a detail line (a
+	// delete's blast radius, the content a save writes). The gateway applies
+	// it after Permission.
+	PermissionDetail func(tools HarnessToolExecutionContext, call HarnessToolCall) (summary, detail string)
 }
 
 type HarnessToolExecutionContext struct {
@@ -184,6 +201,21 @@ type HarnessToolExecutionContext struct {
 	// seedArtifactIDs carries the video composer's seeding (empty for every
 	// other editor, whose artifactID names the opened asset instead).
 	OpenEditor func(kind, conversationID, artifactID string, seedArtifactIDs []string) error
+	// DeleteLibrary and DeleteProject are delete_library / delete_project's
+	// guarded paths: the App's lock and streaming refusal around the hard
+	// delete (app_conversations.go). Nil in a context with no App, where the
+	// delete tools fail rather than deleting without the guard.
+	DeleteLibrary func(storage ConfigStorage, libraryID string) (DeleteLibraryResult, error)
+	DeleteProject func(storage ConfigStorage, projectID string) (DeleteProjectResult, error)
+	// LibrariesChanged lets the library tools tell the UI the tree changed
+	// (the atelier:libraries-changed event). Advisory; nil is a no-op.
+	LibrariesChanged func(event LibrariesChangedEvent)
+	// ToolNames is the set of tools registered for this turn, for the tool
+	// whose job is to add one: save_tool refuses a name the registry already
+	// holds, because a tool pack never overrides a compiled tool. The gateway
+	// fills it from its registry; empty in a hand-built context, where
+	// save_tool falls back to the compiled names alone.
+	ToolNames map[string]bool
 }
 
 // ToolImageResult carries generated images as data URLs. The Images field is
@@ -461,7 +493,184 @@ type ToolAudioFile struct {
 type HarnessToolRegistry struct {
 	definitions []HarnessToolDefinition
 	byName      map[string]HarnessToolDefinition
+	// openParams maps each open parameter name a registered tool declares to
+	// the plan-grammar slot every tool declaring that name shares
+	// (toolParamGrammarSchema) — the union harnessToolPlanSchema frees beside
+	// the builtin call fields. A name has one shape for the whole registry,
+	// which is what lets every parameter stay flat on the call object.
+	openParams map[string]any
+	// LoadErrors records the tools that failed to register — a broken tool
+	// pack file, a name or parameter collision — one sentence each naming the
+	// source. Never fatal: a bad extension costs only itself.
+	LoadErrors []string
 }
+
+// Source labels for load errors and listings.
+const (
+	toolSourceBuiltin = "the built-in tools"
+	toolSourceAtelier = "Atelier"
+)
+
+// toolSource is one place the registry's tools come from. build returns its
+// definitions plus a load error per definition it could not build; registered
+// is the set of tool names the sources before it already registered, which a
+// source that reads names from off disk refuses to reuse.
+type toolSource struct {
+	label string
+	build func(ctx context.Context, config AppConfig, app *App, registered map[string]bool) ([]HarnessToolDefinition, []string)
+}
+
+// toolSources lists where tools come from, in registration order: the
+// built-in tools, then Atelier's own tools (atelier_tools.go). Nothing shadows — see
+// registryAssembly.add — so the order only decides which definition a
+// collision message names first.
+func toolSources() []toolSource {
+	return []toolSource{
+		{label: toolSourceBuiltin, build: func(ctx context.Context, config AppConfig, app *App, _ map[string]bool) ([]HarnessToolDefinition, []string) {
+			return builtinToolDefinitions(ctx, config, app), nil
+		}},
+		{label: toolSourceAtelier, build: func(context.Context, AppConfig, *App, map[string]bool) ([]HarnessToolDefinition, []string) {
+			return appToolDefinitions()
+		}},
+	}
+}
+
+// registryAssembly accumulates one registry build. Sources add their
+// definitions in order and nothing shadows: a second definition of a tool
+// name is a load error, never an override, because a definition that quietly
+// replaced another could quietly lower its permission gate too.
+type registryAssembly struct {
+	definitions []HarnessToolDefinition
+	byName      map[string]HarnessToolDefinition
+	openParams  map[string]any
+	loadErrors  []string
+	disabled    map[string]bool
+}
+
+func newRegistryAssembly(disabled []string) *registryAssembly {
+	assembly := &registryAssembly{
+		byName:     map[string]HarnessToolDefinition{},
+		openParams: map[string]any{},
+		disabled:   map[string]bool{},
+	}
+	for _, name := range disabled {
+		if name = strings.TrimSpace(name); name != "" {
+			assembly.disabled[name] = true
+		}
+	}
+	return assembly
+}
+
+// add registers one definition, or records why it could not: no name, a name
+// already registered, or an open parameter declared in a shape another tool
+// already gave that name (the grammar has one slot per parameter name).
+func (a *registryAssembly) add(definition HarnessToolDefinition, label string) {
+	name := strings.TrimSpace(definition.Name)
+	// A definition's own Source (a tool pack's path) is more specific than
+	// its source's label; stamped back so later collision messages can name it.
+	source := strings.TrimSpace(definition.Source)
+	if source == "" {
+		source = strings.TrimSpace(label)
+	}
+	if source == "" {
+		source = "an unknown source"
+	}
+	definition.Source = source
+	if name == "" {
+		a.loadErrors = append(a.loadErrors, fmt.Sprintf("a tool from %s has no name and was skipped", source))
+		return
+	}
+	if a.disabled[name] {
+		return
+	}
+	if previous, exists := a.byName[name]; exists {
+		a.loadErrors = append(a.loadErrors, fmt.Sprintf("tool %q from %s was skipped: it is already registered from %s (tools.disabledTools removes one; nothing overrides it)", name, source, previous.Source))
+		return
+	}
+	for _, param := range definition.OpenParams {
+		existing, exists := a.openParams[param.Name]
+		if !exists {
+			continue
+		}
+		if !reflect.DeepEqual(existing, toolParamGrammarSchema(param)) {
+			a.loadErrors = append(a.loadErrors, fmt.Sprintf("tool %q from %s was skipped: its parameter %q is already declared with another shape — a parameter name has one shape across every tool", name, source, param.Name))
+			return
+		}
+	}
+	// Committed only once every parameter passed, so a rejected tool leaves
+	// no slot behind.
+	for _, param := range definition.OpenParams {
+		a.openParams[param.Name] = toolParamGrammarSchema(param)
+	}
+	a.definitions = append(a.definitions, definition)
+	a.byName[name] = definition
+}
+
+// registeredNames is the set of tool names registered so far, handed to the
+// next source so it can refuse to reuse one.
+func (a *registryAssembly) registeredNames() map[string]bool {
+	names := make(map[string]bool, len(a.byName))
+	for name := range a.byName {
+		names[name] = true
+	}
+	return names
+}
+
+func (a *registryAssembly) registry() HarnessToolRegistry {
+	return HarnessToolRegistry{
+		definitions: a.definitions,
+		byName:      a.byName,
+		openParams:  a.openParams,
+		LoadErrors:  a.loadErrors,
+	}
+}
+
+func newHarnessToolRegistry(definitions []HarnessToolDefinition) HarnessToolRegistry {
+	assembly := newRegistryAssembly(nil)
+	for _, definition := range definitions {
+		assembly.add(definition, definition.Source)
+	}
+	return assembly.registry()
+}
+
+// TriageHints renders the routing sentences of the registered tools that
+// carry one, under a shared preamble: the triage model learns from the
+// registry itself which asks are Atelier's own to perform. Empty — and the
+// triage prompt byte-identical — when no registered tool carries a hint.
+func (r HarnessToolRegistry) TriageHints() string {
+	var lines []string
+	for _, definition := range r.definitions {
+		if hint := strings.TrimSpace(definition.Triage); hint != "" {
+			lines = append(lines, "- "+definition.Name+": "+hint)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "The tools below act on Atelier itself or extend what it can do, and no model can see or change that unaided. A request to do any of these is never answered from knowledge or by describing where to click: set needsTools true with responseMode \"text\", name the tool in toolTask, and carry the exact names the user stated. Never set mediaEdit or imageEdit for them and never route them to a generation mode.\n" + strings.Join(lines, "\n")
+}
+
+// defaultHarnessToolRegistry builds the per-turn tool catalog from every tool
+// source (toolSources). ctx and app reach the sources that need capability
+// introspection — a nil app or failed schema lookup degrades gracefully to the
+// generic tool wording, so callers without an App (tests, the gateway's
+// rebuild path) pass nil safely. The registry is built once per engine via
+// sync.Once, so the schema reads and the tool-pack directory scans happen at
+// most once per stream.
+func defaultHarnessToolRegistry(ctx context.Context, config AppConfig, app *App) HarnessToolRegistry {
+	assembly := newRegistryAssembly(config.Tools.DisabledTools)
+	for _, source := range toolSources() {
+		definitions, loadErrors := source.build(ctx, config, app, assembly.registeredNames())
+		assembly.loadErrors = append(assembly.loadErrors, loadErrors...)
+		for _, definition := range definitions {
+			assembly.add(definition, source.label)
+		}
+	}
+	return assembly.registry()
+}
+
+// builtinToolDefinitions is the compiled tool set: filesystem, editors, and
+// the media families, each behind its capability gate.
 
 func newHarnessToolExecutionContext(config AppConfig) HarnessToolExecutionContext {
 	return HarnessToolExecutionContext{
@@ -470,13 +679,7 @@ func newHarnessToolExecutionContext(config AppConfig) HarnessToolExecutionContex
 	}
 }
 
-// defaultHarnessToolRegistry builds the per-turn tool catalog. ctx and app are
-// used only for capability introspection (videoModelSupportsAudio) — a nil app
-// or failed schema lookup degrades gracefully to the generic tool wording, so
-// callers without an App (tests, the gateway's rebuild path) pass nil safely.
-// The registry is built once per engine via sync.Once, so the schema reads happen
-// at most once per stream against the disk-backed cache (7-day TTL).
-func defaultHarnessToolRegistry(ctx context.Context, config AppConfig, app *App) HarnessToolRegistry {
+func builtinToolDefinitions(ctx context.Context, config AppConfig, app *App) []HarnessToolDefinition {
 	definitions := filesystemToolDefinitions(config.Tools.Filesystem)
 	// open_editor is unconditional: the built-in editors are a UI surface with
 	// no keys, CLI, or model behind them, so an editor-open ask is always
@@ -566,7 +769,7 @@ func defaultHarnessToolRegistry(ctx context.Context, config AppConfig, app *App)
 	if videoCharacterReplaceConfigured(config) {
 		definitions = append(definitions, videoCharacterReplaceToolDefinition(config))
 	}
-	return newHarnessToolRegistry(definitions)
+	return definitions
 }
 
 // videoModelSupportsAudio reports whether any configured video model exposes a
@@ -4861,14 +5064,6 @@ func filesystemToolDefinitions(fsConfig ConfigFilesystemTool) []HarnessToolDefin
 		},
 	}
 	return definitions
-}
-
-func newHarnessToolRegistry(definitions []HarnessToolDefinition) HarnessToolRegistry {
-	byName := make(map[string]HarnessToolDefinition, len(definitions))
-	for _, definition := range definitions {
-		byName[definition.Name] = definition
-	}
-	return HarnessToolRegistry{definitions: definitions, byName: byName}
 }
 
 func (r HarnessToolRegistry) Get(name string) (HarnessToolDefinition, bool) {

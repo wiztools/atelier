@@ -573,6 +573,11 @@ type ConfigAudioGeneration struct {
 
 type ConfigTools struct {
 	Filesystem ConfigFilesystemTool `json:"filesystem"`
+	// DisabledTools removes tools from the registry by name, whatever source
+	// they come from — a builtin the user does not want offered (a destructive
+	// delete), or a tool pack kept but switched off. A config-file setting;
+	// the Settings screen round-trips the tools section untouched.
+	DisabledTools []string `json:"disabledTools,omitempty"`
 }
 
 type ConfigFilesystemTool struct {
@@ -1189,7 +1194,27 @@ func mergeToolsConfig(tools ConfigTools, defaults ConfigTools) ConfigTools {
 	if len(tools.Filesystem.AllowedCommands) == 0 {
 		tools.Filesystem.AllowedCommands = append([]string{}, defaults.Filesystem.AllowedCommands...)
 	}
+	// DisabledTools is deliberately not defaulted: nothing is disabled until
+	// the user names it, and an empty list must stay empty rather than inherit
+	// a default that would then need un-setting.
+	tools.DisabledTools = normalizeDisabledTools(tools.DisabledTools)
 	return tools
+}
+
+// normalizeDisabledTools trims and deduplicates the disabled tool names, so a
+// name written twice or with stray whitespace still matches one tool.
+func normalizeDisabledTools(names []string) []string {
+	var normalized []string
+	seen := map[string]bool{}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		normalized = append(normalized, name)
+	}
+	return normalized
 }
 
 func defaultFilesystemToolAllowedCommands() []string {

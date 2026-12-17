@@ -613,6 +613,31 @@ const SCENARIO = [
   ['settings-models', `__smoke.click('button[aria-selected]', 'Models')`, 1200],
   ['settings-tools', `__smoke.click('button[aria-selected]', 'Tools')`, 1000],
   ['settings-general', `__smoke.click('button[aria-selected]', 'General')`, 1000],
+  // A harness tool that created a library and a project (create_library)
+  // reports it on atelier:libraries-changed. The tree re-reads the listing
+  // and reveals the new library the moment the event lands — expanded, the
+  // project under it — rather than at the end of the turn. Settings is left
+  // first and the chat search (open since the search step, which hides the
+  // Libraries section) is dismissed with Escape so the tree is on screen; the
+  // emitting step marks the stub's read counter so the next one can prove the
+  // re-read happened after the event.
+  ['libraries-tool-back', `__smoke.click('.back-button')`, 1000],
+  ['libraries-tool-search-closed', `__smoke.key('[aria-label="Search conversation history"]', 'Escape')`, 600],
+  ['libraries-tool-created', `(() => {
+    window.__atelier.libraryEventMark = window.__atelier.libraryReads || 0;
+    window.__atelier.addLibrary({
+      id: 'lib_2', name: 'Films', createdAt: '2026-11-06T10:00:00Z', updatedAt: '2026-11-06T10:00:00Z',
+      projects: [{id: 'proj_2', libraryId: 'lib_2', name: 'Horror', notes: '', createdAt: '2026-11-06T10:00:00Z', updatedAt: '2026-11-06T10:00:00Z'}],
+    });
+    window.__atelier.emit('atelier:libraries-changed', {op: 'created', libraryId: 'lib_2', projectId: 'proj_2'});
+    return true;
+  })()`, 400],
+  ['libraries-tool-revealed', `(() => {
+    const library = __smoke.find('.library-row.open .container-open', 'Films');
+    const project = library ? library.closest('.library-item')?.querySelector('.project-row.open .container-open') : null;
+    const reread = (window.__atelier.libraryReads || 0) > window.__atelier.libraryEventMark;
+    return !!project && project.textContent.includes('Horror') && reread;
+  })()`, 600],
 ];
 
 // Installed on every document (it survives vite's dependency-optimization

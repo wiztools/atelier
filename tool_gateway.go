@@ -144,6 +144,11 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 		gw.registry = defaultHarnessToolRegistry(context.Background(), config, app)
 	}
 	gateway := gw
+	names := map[string]bool{}
+	for _, name := range gateway.registry.Names() {
+		names[name] = true
+	}
+	gateway.tools.ToolNames = names
 	if app != nil {
 		gateway.permissionRequester = app.toolPermission
 		// schemaCache is category-agnostic (keyed by model id, used by both
@@ -2233,6 +2238,14 @@ func newToolGateway(app *App, config AppConfig, registry ...HarnessToolRegistry)
 			}
 			return nil
 		}
+		// Atelier's own library tools (atelier_tools.go): the hard deletes
+		// run through the App's lock and streaming refusal, and every
+		// mutation reaches the sidebar through the libraries-changed event.
+		// Unlike the editor launch this event is advisory — the record is
+		// already on disk — so an undeliverable one changes nothing.
+		gateway.tools.DeleteLibrary = app.deleteLibraryGuarded
+		gateway.tools.DeleteProject = app.deleteProjectGuarded
+		gateway.tools.LibrariesChanged = app.emitLibrariesChangedEvent
 	}
 	// Local whisper transcription needs neither an API key nor an HTTP client,
 	// so it wires outside the app block (tests pass a nil app). The runner
@@ -2319,6 +2332,16 @@ func (g ToolGateway) requestPermission(ctx context.Context, req ToolExecutionReq
 	if definition.Permission != nil {
 		event = definition.Permission(call)
 	}
+	if definition.PermissionDetail != nil {
+		// A context-aware card: the definition reads storage to say what the
+		// call will do (a delete's blast radius, the content a save writes).
+		summary, detail := definition.PermissionDetail(g.tools, call)
+		if strings.TrimSpace(summary) != "" {
+			event.Summary = summary
+		}
+		event.ContentPreview = detail
+	}
+	event.Title = definition.Title
 	if strings.TrimSpace(event.Summary) == "" {
 		event.Summary = definition.Title
 	}

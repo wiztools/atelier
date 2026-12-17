@@ -391,6 +391,14 @@ type HarnessToolCall struct {
 	Saturation int     `json:"saturation,omitempty"`
 	Grayscale  bool    `json:"grayscale,omitempty"`
 	Sepia      bool    `json:"sepia,omitempty"`
+	// Params carries a defined tool's OPEN parameters — the ones that are not
+	// builtin call fields (see tool_define.go). On the wire and in persisted
+	// history they ride the call object flat under their own keys like every
+	// other parameter, which is what the custom MarshalJSON/UnmarshalJSON on
+	// this type are for: the decoder collects the keys no field answers to
+	// here, and the encoder flattens them back. json:"-" keeps the field
+	// itself off the wire and out of the generated bindings.
+	Params map[string]any `json:"-"`
 }
 
 type HarnessToolResult struct {
@@ -2904,8 +2912,10 @@ The filesystem tools and run_command operate on real files on this machine; path
 
 // harnessToolPlanSchema is sent as the Ollama structured-output format for
 // planner calls, so plan responses are grammar-constrained to valid JSON.
+// A defined tool's open parameters join the builtin call fields here — see
+// declareOpenPlanParams.
 func harnessToolPlanSchema(registry HarnessToolRegistry) map[string]any {
-	return map[string]any{
+	schema := map[string]any{
 		"type":                 "object",
 		"additionalProperties": false,
 		"required":             []string{"brief", "needsTools", "reason", "toolCalls"},
@@ -3076,6 +3086,45 @@ func harnessToolPlanSchema(registry HarnessToolRegistry) map[string]any {
 			},
 		},
 	}
+	return declareOpenPlanParams(schema, registry)
+}
+
+// declareOpenPlanParams frees the registry's open parameters in the plan
+// grammar: every parameter a defined tool declares rides the call object flat
+// like the builtin fields above, under one shared slot per name (see
+// HarnessToolRegistry.openParams). With no defined tool registered the union
+// is empty and the grammar is byte-identical to the builtin one.
+func declareOpenPlanParams(schema map[string]any, registry HarnessToolRegistry) map[string]any {
+	if len(registry.openParams) == 0 {
+		return schema
+	}
+	properties, ok := planSchemaCallItemProperties(schema)
+	if !ok {
+		return schema
+	}
+	for name, paramSchema := range registry.openParams {
+		properties[name] = paramSchema
+	}
+	return schema
+}
+
+// planSchemaCallItemProperties returns the plan grammar's toolCalls item
+// properties — the map a call's flat parameter keys are declared in.
+func planSchemaCallItemProperties(schema map[string]any) (map[string]any, bool) {
+	root, ok := schema["properties"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	toolCalls, ok := root["toolCalls"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	items, ok := toolCalls["items"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	properties, ok := items["properties"].(map[string]any)
+	return properties, ok
 }
 
 // preparedResponseRequest builds the ChatRequest sent to the final response
@@ -3700,7 +3749,9 @@ var kwargPattern = regexp.MustCompile(`([A-Za-z_]+)\s*[:=]\s*('([^']*)'|"([^"]*)
 // applyKwargs parses key=value pairs from a call's argument string (Python-style
 // kwargs) and maps them onto the HarnessToolCall fields. Both the JSON field
 // names (content, aspectRatio) and Python-style names (prompt, aspect_ratio) are
-// accepted, since observed dialects use both. Unrecognized keys are ignored.
+// accepted, since observed dialects use both. A key none of the builtin fields
+// answer to becomes an open parameter (call.Params), so the dialects fill a
+// defined tool's parameters the way a JSON plan would.
 func applyKwargs(call *HarnessToolCall, args string) {
 	for _, m := range kwargPattern.FindAllStringSubmatch(args, -1) {
 		// The regex captures the value four ways (single-quoted, double-quoted,
@@ -3724,7 +3775,7 @@ func applyKwargs(call *HarnessToolCall, args string) {
 // accepting both JSON field names (content, aspectRatio) and Python-style names
 // (prompt, aspect_ratio). Shared by applyKwargs (paren/brace kwarg dialects) and
 // the XML tool-block recovery so all dialects fill the same fields identically.
-// Unrecognized keys are ignored.
+// A key no builtin field answers to lands in call.Params as an open parameter.
 func setToolCallField(call *HarnessToolCall, key, raw string) {
 	switch key {
 	case "content", "prompt":
@@ -3829,6 +3880,8 @@ func setToolCallField(call *HarnessToolCall, key, raw string) {
 		call.Count = kwargInt(raw)
 	case "columns":
 		call.Columns = kwargInt(raw)
+	default:
+		setUnrecognizedParam(call, key, raw)
 	}
 }
 

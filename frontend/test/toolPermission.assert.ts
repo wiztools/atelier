@@ -17,10 +17,13 @@ function permission(fields: Partial<ToolPermissionEvent> & {toolName: string}): 
   return {id: 'perm_1', action: 'execute', summary: 'tool summary', ...fields};
 }
 
-// The dialog title names the two gated actions and falls back to a generic ask.
+// The dialog title names the two gated actions, asks with a tool's own name
+// when it carries one, and falls back to a generic ask.
 same(toolPermissionTitle(permission({toolName: 'run_command'})), 'Run command?', 'run_command title');
 same(toolPermissionTitle(permission({toolName: 'write_file'})), 'Write file?', 'write_file title');
 same(toolPermissionTitle(permission({toolName: 'generate_image'})), 'Allow tool action?', 'other tools get the generic title');
+same(toolPermissionTitle(permission({toolName: 'create_library', title: 'Create library'})), 'Create library?', "a tool's own name becomes the question");
+same(toolPermissionTitle(permission({toolName: 'run_command', title: 'Ignored'})), 'Run command?', 'the built-in titles win over a carried name');
 
 // The one-line summary: a command's first two words, else the target path
 // shortened to ~, else the backend's own summary.
