@@ -27,6 +27,16 @@
     id: 'lib_1', name: 'Studio', createdAt: at(1), updatedAt: at(1),
     projects: [{id: 'proj_1', libraryId: 'lib_1', name: 'Campaign', notes: 'Render video at 9:16.', createdAt: at(1), updatedAt: at(1)}],
   }];
+  // The Tools tab's tool-pack report, in the shape Go builds it: the two
+  // roots, one pack that loads, and one file that does not — the listing
+  // names the loader's reason beside the file instead of leaving it missing.
+  const toolPacks = {
+    roots: ['/Users/ana/.atelier/tools', '/Users/ana/work/.atelier/tools'],
+    tools: [
+      {name: 'notify', title: 'Send a notification', path: '/Users/ana/.atelier/tools/notify.json', scope: 'global', command: '/Users/ana/.atelier/tools/notify.sh'},
+      {path: '/Users/ana/work/.atelier/tools/broken.json', scope: 'workspace', error: 'not a tool pack: json: unknown field "params"'},
+    ],
+  };
   // One saved comic revision and one saved composition join the image: both
   // are @-mentionable (their cards carry the reference button and the typed
   // menu lists each under its own glyph).
@@ -127,6 +137,12 @@
       cbs.forEach((cb) => cb(payload));
       return cbs.length;
     },
+    // A tool-driven creation lands the way Go's would: the record on disk
+    // (here, the listing the next ListLibraries answers) and then the
+    // atelier:libraries-changed event. The session calls both in one step.
+    addLibrary(library) {
+      libraries.push(library);
+    },
   };
   // cancelledSave answers a save-dialog binding as cancelled — the empty
   // path trackSave keeps silent — recording the request so a step can read
@@ -142,7 +158,13 @@
     LoadUIState: () => ({sidebar: {chatsCollapsed: false, librariesCollapsed: false, expandedLibraries: ['lib_1'], expandedProjects: ['proj_1']}, settings: {lastTab: 'providers'}}),
     DefaultDocumentPaperSize: () => 'a4',
     ListConversations: () => conversations,
-    ListLibraries: () => libraries,
+    // The library tree's read is counted on the side: the runner empties the
+    // call log after every step, so a later step proves a re-read happened
+    // after some event against this counter, not against the log.
+    ListLibraries: () => {
+      window.__atelier.libraryReads = (window.__atelier.libraryReads || 0) + 1;
+      return libraries;
+    },
     ListProjectConversations: (id) => conversations.filter((c) => c.projectId === id),
     // A rename writes the record the way Go does — the title cleaned (inner
     // whitespace collapsed) and the record marked updated — and answers with
@@ -164,6 +186,7 @@
     CheckOllama: (url) => ({online: true, baseURL: url || 'http://localhost:11434', version: '0.6.0'}),
     ListModels: () => [{name: 'qwen3:8b', size: 5000000000, family: 'qwen3', parameter: '8B', capabilities: ['completion', 'tools']}],
     DetectLocalTools: () => ({binaries: [], transcriptionProvider: 'fal'}),
+    ListToolPacks: () => toolPacks,
     StreamChat: (req) => {
       window.__atelier.lastStream = req;
       return {requestID: req.requestID, conversationId: req.conversationId || 'conv_new'};

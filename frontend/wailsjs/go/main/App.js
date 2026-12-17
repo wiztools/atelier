@@ -502,6 +502,10 @@ export function ListToolFiles(arg1) {
   return window['go']['main']['App']['ListToolFiles'](arg1);
 }
 
+export function ListToolPacks() {
+  return window['go']['main']['App']['ListToolPacks']();
+}
+
 export function LoadUIState() {
   return window['go']['main']['App']['LoadUIState']();
 }

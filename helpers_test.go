@@ -23,12 +23,15 @@ import (
 // ProviderRegistry.Resolve and checkForUpdates stay machine-independent — the
 // developer's own config.json must not decide whether a test sees airplane
 // mode on. Tests that exercise the airplane path re-pin via
-// pinAirplaneDiskConfig (airplane_mode_test.go). And it pins the machine's
+// pinAirplaneDiskConfig (airplane_mode_test.go). It pins the machine's
 // locale away, so the export's default paper never follows the developer's
 // region; tests that exercise it re-pin document.SystemLocale
-// (document_paper_test.go).
+// (document_paper_test.go). And it pins the tool-pack roots to none, so the
+// developer's own ~/.atelier/tools never adds a tool to a registry a test
+// builds; tool_packs_test.go restores the real roots per test.
 func TestMain(m *testing.M) {
 	localBinaryLookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	toolPackRoots = func(string) []string { return nil }
 	airplaneDiskConfig = func() (AppConfig, bool) { return AppConfig{}, false }
 	document.SystemLocale = func() string { return "" }
 	os.Exit(m.Run())

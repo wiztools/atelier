@@ -64,7 +64,7 @@ const replicate = Object.fromEntries([
 const full = asConfig({
   airplaneMode: true,
   storage: {root: '/data/atelier'},
-  tools: {workspaceRoot: '/work'},
+  tools: {workspaceRoot: '/work', disabledTools: ['list_voices', 'notify']},
   updates: {autoCheck: false, manifestUrl: 'https://example.invalid/manifest.json'},
   providers: {
     ollama: {baseURL: 'http://ollama.lan:11434', numCtx: 32768, models: {primary: 'qwen3:32b', harness: 'qwen3:8b', image: 'x/flux', speech: 'phonon-en'}},
@@ -121,4 +121,7 @@ const autoPayload = appConfigPayload({...defaults, ...keys});
 assert(autoPayload.generation.video.resolution === undefined, 'an automatic video resolution is omitted');
 same(autoPayload.providers.local.whisper.chunkMinutes, 0, 'chunking off saves as 0');
 same(autoPayload.generation.mediaTimeoutSeconds, 900, 'the timeout saves in seconds');
+// The tools section rides through untouched, so a hand-edited disabledTools
+// list survives an unrelated settings save (the updates rule above it).
+same(payload.tools?.disabledTools, ['list_voices', 'notify'], 'the disabled tool list survives a settings save');
 same([autoPayload.storage, autoPayload.tools, autoPayload.updates], [undefined, undefined, undefined], 'unloaded sections are omitted');

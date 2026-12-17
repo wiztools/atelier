@@ -210,12 +210,15 @@ type ChatStreamEvent struct {
 }
 
 type ToolPermissionRequestEvent struct {
-	ID             string   `json:"id"`
-	RequestID      string   `json:"requestID,omitempty"`
-	ConversationID string   `json:"conversationId,omitempty"`
-	ToolName       string   `json:"toolName"`
-	Action         string   `json:"action"`
-	Summary        string   `json:"summary"`
+	ID             string `json:"id"`
+	RequestID      string `json:"requestID,omitempty"`
+	ConversationID string `json:"conversationId,omitempty"`
+	ToolName       string `json:"toolName"`
+	Action         string `json:"action"`
+	Summary        string `json:"summary"`
+	// Title is the tool's human name ("Create library"), which the card turns
+	// into its question. Empty on a definition that carries none.
+	Title          string   `json:"title,omitempty"`
 	Command        []string `json:"command,omitempty"`
 	Cwd            string   `json:"cwd,omitempty"`
 	Path           string   `json:"path,omitempty"`

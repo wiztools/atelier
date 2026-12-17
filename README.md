@@ -43,6 +43,50 @@ All file and command operations are scoped to a configurable, per-conversation w
 
 Drop a `SKILL.md` file into `~/.agents/skills/<name>/` or `~/.atelier/skills/<name>/` and the harness can auto-select it and inject its instructions into the planner — domain-specific workflows without hardcoding them.
 
+### Atelier tools
+
+Chat can drive Atelier itself. Ask for a library with projects in it and the records land in the sidebar the moment the tool runs — there is nothing to click through:
+
+| Tool | Access | Notes |
+| --- | --- | --- |
+| `list_libraries` | read-only | The libraries and the projects in each, with their ids and names. |
+| `create_library` | gated | Creates a library, optionally with the named projects inside it — one call for the whole ask. |
+| `create_project`, `rename_library`, `rename_project`, `set_project_notes` | gated | The rest of the tree. |
+| `delete_library`, `delete_project` | gated | Hard deletes; the approval card shows what goes with them. |
+| `save_skill`, `save_tool` | gated | Ask chat to write a skill or a tool for you (below). |
+
+Libraries and projects are addressed by name or id. A name that matches nothing — or two things — comes back as an error listing the candidates, never a guess, and the reply says so.
+
+### Tool packs
+
+A tool pack is a JSON file that adds one command-backed tool to chat. Drop it into `~/.atelier/tools/` (every conversation) or `<workspace>/.atelier/tools/` (that workspace only) and it joins the next turn — no restart:
+
+```json
+{
+  "name": "notify",
+  "title": "Send a notification",
+  "description": "Shows a notification with a title and a message. Use when the user asks to be notified or reminded about something.",
+  "triage": "asking to send a notification or set a reminder",
+  "params": [
+    {"name": "title", "type": "string", "required": true, "description": "The headline.", "example": "Build finished"},
+    {"name": "message", "type": "string", "description": "The body.", "example": "All tests passed."}
+  ],
+  "run": {"command": "./notify.sh", "args": ["-t", "{title}", "-m", "{message}"]}
+}
+```
+
+- `name` is snake_case. `description` says when to call it; `triage` (optional) is one sentence telling the router which requests belong to it.
+- `params` are flat: `string`, `integer`, `number`, `boolean`, or `stringList`. A required one carries an `example`.
+- `run.command` is exec'd directly — no shell. A relative path resolves beside the pack file (ship the script with it); a bare name resolves on `PATH`. With `run.args`, each `{param}` receives that parameter's value; with none, the command reads every parameter as one JSON object on stdin. `run.cwd` (inside the workspace) and `run.timeoutMs` are optional.
+- **Every call asks for approval**, with the exact command on the card. A pack can never replace a built-in tool, and a file that doesn't parse is skipped with its reason shown in Settings → Tools.
+- To have chat write one, put the script in `.atelier/tools/` and ask: *"save this as a tool"* (`save_tool`). It is refused — with the reason — if it would not load.
+
+Settings → Tools lists every pack from both folders. To switch any tool off by name, built-in or not, list it under `tools.disabledTools` in `config.json`:
+
+```json
+"tools": { "disabledTools": ["list_voices", "notify"] }
+```
+
 ## Human-in-the-loop editors
 
 Chat gets you a first draft; the editors are where you take over. Open any generated or attached asset in its editor from its chip in the chat or the assets panel, or just ask ("open this in the video editor"). No editor overwrites its source: each edit lands as a new result or revision you can compare, keep, or discard.

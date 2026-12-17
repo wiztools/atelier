@@ -252,6 +252,8 @@ export function ListRunwareVideoUpscaleModels():Promise<Array<main.RunwareModel>
 
 export function ListToolFiles(arg1:main.ToolFileListRequest):Promise<main.ToolFileListResult>;
 
+export function ListToolPacks():Promise<main.ToolPackReport>;
+
 export function LoadUIState():Promise<main.UIState>;
 
 export function MoveConversationToProject(arg1:string,arg2:string):Promise<main.ConversationSummary>;

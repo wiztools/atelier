@@ -1172,6 +1172,57 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Tool packs section on the Tools tab: the heading row carries the section's
+   Re-scan button (the registry re-reads the disk each turn, so the listing is
+   the one thing that needs refreshing by hand), and each pack is a two-line
+   row — the tool's name and title, then its scope, file, and command. A file
+   that failed to load is a single error-colored line naming the reason. */
+.tool-packs-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.tool-packs-heading h3 {
+  margin: 0;
+}
+
+.tool-packs-heading button {
+  flex-shrink: 0;
+}
+
+.tool-pack-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.tool-pack-list > div {
+  display: grid;
+  gap: 2px;
+}
+
+.tool-pack-list > div > span:first-child {
+  font-size: 13px;
+}
+
+.tool-pack-list code {
+  padding: 1px 5px;
+  border: 1px solid #303438;
+  border-radius: 4px;
+  background: #121415;
+  font-size: 12px;
+}
+
+.tool-pack-error {
+  font-size: 12px;
+  color: #f0a09a;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .workspace-picker {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

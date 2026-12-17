@@ -5,12 +5,18 @@
 import type {ToolPermissionEvent} from './types';
 import {shortenHomePath} from './utils';
 
+// The dialog title names the two gated built-in actions, asks with a tool's
+// own name when it carries one ("Create library?"), and falls back to a
+// generic ask.
 function toolPermissionTitle(permission: ToolPermissionEvent): string {
   if (permission.toolName === 'run_command') {
     return 'Run command?';
   }
   if (permission.toolName === 'write_file') {
     return 'Write file?';
+  }
+  if (permission.title) {
+    return `${permission.title}?`;
   }
   return 'Allow tool action?';
 }

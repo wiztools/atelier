@@ -145,20 +145,27 @@ func (a *App) RenameLibrary(libraryID string, name string) (LibrarySummary, erro
 // conversation is streaming: an in-flight append would write turns into a
 // directory this call just removed.
 func (a *App) DeleteLibrary(libraryID string) (DeleteLibraryResult, error) {
-	a.editSubmitMu.Lock()
-	defer a.editSubmitMu.Unlock()
 	config, err := loadReadyConfig()
 	if err != nil {
 		return DeleteLibraryResult{}, err
 	}
-	projectIDs, err := libraryProjectIDs(config.Storage, libraryID)
+	return a.deleteLibraryGuarded(config.Storage, libraryID)
+}
+
+// deleteLibraryGuarded is DeleteLibrary for a caller that already holds the
+// storage — the delete_library tool's hook, wired by the tool gateway — with
+// the same lock and streaming refusal as the bound method.
+func (a *App) deleteLibraryGuarded(storage ConfigStorage, libraryID string) (DeleteLibraryResult, error) {
+	a.editSubmitMu.Lock()
+	defer a.editSubmitMu.Unlock()
+	projectIDs, err := libraryProjectIDs(storage, libraryID)
 	if err != nil {
 		return DeleteLibraryResult{}, err
 	}
-	if a.conversationsStreamingInProjects(config.Storage, projectIDs) {
+	if a.conversationsStreamingInProjects(storage, projectIDs) {
 		return DeleteLibraryResult{}, errors.New("a conversation in this library is still running; wait for it to finish before deleting")
 	}
-	return deleteLibrary(config.Storage, libraryID)
+	return deleteLibrary(storage, libraryID)
 }
 
 func (a *App) CreateProject(libraryID string, name string) (ProjectSummary, error) {
@@ -191,16 +198,22 @@ func (a *App) SetProjectNotes(projectID string, notes string) (ProjectSummary, e
 // DeleteProject hard-deletes a project and every conversation in it, with the
 // same streaming refusal as DeleteLibrary.
 func (a *App) DeleteProject(projectID string) (DeleteProjectResult, error) {
-	a.editSubmitMu.Lock()
-	defer a.editSubmitMu.Unlock()
 	config, err := loadReadyConfig()
 	if err != nil {
 		return DeleteProjectResult{}, err
 	}
-	if a.conversationsStreamingInProjects(config.Storage, map[string]bool{projectID: true}) {
+	return a.deleteProjectGuarded(config.Storage, projectID)
+}
+
+// deleteProjectGuarded is deleteLibraryGuarded's project sibling — the
+// delete_project tool's hook.
+func (a *App) deleteProjectGuarded(storage ConfigStorage, projectID string) (DeleteProjectResult, error) {
+	a.editSubmitMu.Lock()
+	defer a.editSubmitMu.Unlock()
+	if a.conversationsStreamingInProjects(storage, map[string]bool{projectID: true}) {
 		return DeleteProjectResult{}, errors.New("a conversation in this project is still running; wait for it to finish before deleting")
 	}
-	return deleteProject(config.Storage, projectID)
+	return deleteProject(storage, projectID)
 }
 
 // ListProjectConversations returns the project's conversations, newest-first,

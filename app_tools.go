@@ -173,6 +173,17 @@ func (a *App) requestToolPermission(ctx context.Context, event ToolPermissionReq
 	}
 }
 
+// ListToolPacks reports the tool packs on disk for Settings → Tools: the
+// directories read, and each pack file's status, so a pack that failed to load
+// is visible there instead of only missing from the catalog.
+func (a *App) ListToolPacks() (ToolPackReport, error) {
+	config, err := loadReadyConfig()
+	if err != nil {
+		return ToolPackReport{}, err
+	}
+	return toolPackReport(context.Background(), config, a), nil
+}
+
 // DetectLocalTools reports the locally installed CLI media tools (whisper
 // today — see local_tools.go) for the Settings Transcription section: which
 // binaries were found, where, and which transcription provider the current
