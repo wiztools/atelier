@@ -27,6 +27,16 @@
     id: 'lib_1', name: 'Studio', createdAt: at(1), updatedAt: at(1),
     projects: [{id: 'proj_1', libraryId: 'lib_1', name: 'Campaign', notes: 'Render video at 9:16.', createdAt: at(1), updatedAt: at(1)}],
   }];
+  // The Tools tab's tool-pack report, in the shape Go builds it: the two
+  // roots, one pack that loads, and one file that does not — the listing
+  // names the loader's reason beside the file instead of leaving it missing.
+  const toolPacks = {
+    roots: ['/Users/ana/.atelier/tools', '/Users/ana/work/.atelier/tools'],
+    tools: [
+      {name: 'notify', title: 'Send a notification', path: '/Users/ana/.atelier/tools/notify.json', scope: 'global', command: '/Users/ana/.atelier/tools/notify.sh'},
+      {path: '/Users/ana/work/.atelier/tools/broken.json', scope: 'workspace', error: 'not a tool pack: json: unknown field "params"'},
+    ],
+  };
   // One saved comic revision and one saved composition join the image: both
   // are @-mentionable (their cards carry the reference button and the typed
   // menu lists each under its own glyph).
@@ -176,6 +186,7 @@
     CheckOllama: (url) => ({online: true, baseURL: url || 'http://localhost:11434', version: '0.6.0'}),
     ListModels: () => [{name: 'qwen3:8b', size: 5000000000, family: 'qwen3', parameter: '8B', capabilities: ['completion', 'tools']}],
     DetectLocalTools: () => ({binaries: [], transcriptionProvider: 'fal'}),
+    ListToolPacks: () => toolPacks,
     StreamChat: (req) => {
       window.__atelier.lastStream = req;
       return {requestID: req.requestID, conversationId: req.conversationId || 'conv_new'};

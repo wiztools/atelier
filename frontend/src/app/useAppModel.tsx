@@ -114,6 +114,7 @@ import {useConversations} from '../sidebar/useConversations';
 import {useEditors} from '../editor/useEditors';
 import {useChatStream} from '../chat/useChatStream';
 import {useLocalTools} from '../settings/useLocalTools';
+import {useToolPacks} from '../settings/useToolPacks';
 import {useDurationOptions} from '../settings/useDurationOptions';
 import {useOverlays} from '../ui/useOverlays';
 import {useAssets} from '../assets/useAssets';
@@ -340,6 +341,7 @@ export function useAppModel() {
   // Every other failure is an action result and toasts instead.
   const [startupError, setStartupError] = useState('');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('providers');
+  const {toolPacksReport, toolPacksScanning, toolPacksFailed, rescanToolPacks} = useToolPacks({configLoaded, toolsTabOpen: settingsTab === 'tools'});
   // Per-conversation model-override editing state: the draft is a snapshot of
   // the effective selection taken when the conversation-models view opens
   // (the panel edits it; the record is the truth it converges to), and the
@@ -2854,6 +2856,10 @@ export function useAppModel() {
     openRouterModels,
     redetectLocalTools,
     localToolsDetecting,
+    toolPacksReport,
+    toolPacksScanning,
+    toolPacksFailed,
+    rescanToolPacks,
     ffprobeStatus,
     ffmpegStatus,
     magickStatus,

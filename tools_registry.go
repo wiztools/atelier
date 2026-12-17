@@ -507,21 +507,23 @@ type HarnessToolRegistry struct {
 
 // Source labels for load errors and listings.
 const (
-	toolSourceBuiltin = "the built-in tools"
-	toolSourceAtelier = "Atelier"
+	toolSourceBuiltin  = "the built-in tools"
+	toolSourceAtelier  = "Atelier"
+	toolSourceToolPack = "a tool pack"
 )
 
 // toolSource is one place the registry's tools come from. build returns its
 // definitions plus a load error per definition it could not build; registered
 // is the set of tool names the sources before it already registered, which a
-// source that reads names from off disk refuses to reuse.
+// source that reads names from off disk (the tool packs) refuses to reuse.
 type toolSource struct {
 	label string
 	build func(ctx context.Context, config AppConfig, app *App, registered map[string]bool) ([]HarnessToolDefinition, []string)
 }
 
 // toolSources lists where tools come from, in registration order: the
-// built-in tools, then Atelier's own tools (atelier_tools.go). Nothing shadows — see
+// built-in tools, Atelier's own tools (atelier_tools.go, author_tools.go), then
+// the tool packs on disk (tool_packs.go). Nothing shadows — see
 // registryAssembly.add — so the order only decides which definition a
 // collision message names first.
 func toolSources() []toolSource {
@@ -531,6 +533,9 @@ func toolSources() []toolSource {
 		}},
 		{label: toolSourceAtelier, build: func(context.Context, AppConfig, *App, map[string]bool) ([]HarnessToolDefinition, []string) {
 			return appToolDefinitions()
+		}},
+		{label: toolSourceToolPack, build: func(_ context.Context, config AppConfig, _ *App, registered map[string]bool) ([]HarnessToolDefinition, []string) {
+			return toolPackToolDefinitions(config, registered)
 		}},
 	}
 }

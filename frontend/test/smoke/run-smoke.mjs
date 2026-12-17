@@ -612,6 +612,17 @@ const SCENARIO = [
   ['settings-providers', `__smoke.click('.settings-button')`, 1500],
   ['settings-models', `__smoke.click('button[aria-selected]', 'Models')`, 1200],
   ['settings-tools', `__smoke.click('button[aria-selected]', 'Tools')`, 1000],
+  // The Tools tab lists the tool packs on disk — each with its scope, file,
+  // and command — and names a file's load error instead of leaving it out.
+  ['settings-tool-packs', `(() => {
+    const section = __smoke.find('.tool-packs-heading')?.closest('.settings-section');
+    if (!section) return false;
+    const text = section.textContent.replace(/\\s+/g, ' ');
+    return text.includes('~/.atelier/tools') && text.includes('~/work/.atelier/tools')
+      && text.includes('notify Send a notification')
+      && text.includes('global · ~/.atelier/tools/notify.json → ~/.atelier/tools/notify.sh')
+      && text.includes('~/work/.atelier/tools/broken.json — not a tool pack: json: unknown field "params"');
+  })()`, 600],
   ['settings-general', `__smoke.click('button[aria-selected]', 'General')`, 1000],
   // A harness tool that created a library and a project (create_library)
   // reports it on atelier:libraries-changed. The tree re-reads the listing

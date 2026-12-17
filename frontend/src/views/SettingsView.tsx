@@ -619,6 +619,44 @@ export function SettingsView({app}: {app: AppModel}) {
                     ) : null}
                   </div>
                 </section>
+
+                <section className="settings-section">
+                  <div className="tool-packs-heading">
+                    <h3>
+                      Tool Packs{' '}
+                      <InfoHint
+                        label="Tool packs"
+                        text="A tool pack is a JSON file that adds one tool to chat: a name, a description the planner reads, its parameters, and the command it runs. Drop a file into either folder and it joins the next turn — no restart. Every pack tool runs a command, so every call asks first, with the command on the card. A pack can never replace a built-in tool: a file that reuses a name, or does not parse, is listed here with the reason and skipped. To switch any tool off by name, list it under tools.disabledTools in config.json — or ask chat to save a tool for you."
+                      />
+                    </h3>
+                    <button type="button" onClick={app.rescanToolPacks} disabled={app.toolPacksScanning}>
+                      {app.toolPacksScanning ? 'Scanning…' : 'Re-scan'}
+                    </button>
+                  </div>
+                  <div className="storage-list">
+                    <div>
+                      <span>Global</span>
+                      <code>{shortenHomePath(app.toolPacksReport?.roots?.[0] ?? '~/.atelier/tools')}</code>
+                    </div>
+                    <div>
+                      <span>Workspace</span>
+                      <code>{shortenHomePath(app.toolPacksReport?.roots?.[1] ?? '<workspace>/.atelier/tools')}</code>
+                    </div>
+                  </div>
+                  <div className="tool-pack-list">
+                    {asArray(app.toolPacksReport?.tools).map((entry) => entry.error ? (
+                      <span key={entry.path} className="tool-pack-error">{shortenHomePath(entry.path)} — {entry.error}</span>
+                    ) : (
+                      <div key={entry.path}>
+                        <span><code>{entry.name}</code> {entry.title}</span>
+                        <span className="hint">{entry.scope === 'workspace' ? 'workspace' : 'global'} · {shortenHomePath(entry.path)} → {shortenHomePath(entry.command ?? '')}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {!asArray(app.toolPacksReport?.tools).length ? (
+                    <span className="hint">{app.toolPacksFailed ? 'The tool packs could not be read.' : app.toolPacksReport ? 'No tool packs in either folder.' : 'Scanning tool packs…'}</span>
+                  ) : null}
+                </section>
                 </>
                 ) : null}
 
